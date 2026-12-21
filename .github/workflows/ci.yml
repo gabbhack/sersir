@@ -1,0 +1,62 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '27 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: ${{ matrix.mode }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["latest","bench"]' || '["pinned"]') }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: sersir
+          persist-credentials: false
+      - uses: ./sersir/.github/actions/nimony
+        with:
+          track: ${{ matrix.mode == 'latest' && 'latest' || 'pinned' }}
+      - if: matrix.mode != 'bench'
+        run: sersir/tools/ci.sh test sersir
+      - if: matrix.mode == 'bench'
+        run: sersir/tools/ci.sh bench sersir | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+
+  integration:
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: sersir
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: gabbhack/sersir_json
+          ref: 3d509de18f6c0cd1295289bc55384d6b8a59f7c5
+          token: ${{ secrets.SERSIR_READ_TOKEN }}
+          path: sersir_json
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: gabbhack/sersir_msgpack
+          ref: 01b09c34f76efcbe7ef9d6e00640edeef45be1be
+          token: ${{ secrets.SERSIR_READ_TOKEN }}
+          path: sersir_msgpack
+          persist-credentials: false
+      - uses: ./sersir/.github/actions/nimony
+        with:
+          track: pinned
+      - run: sersir/tools/ci.sh integration sersir_json sersir_msgpack
