@@ -1,7 +1,7 @@
 import std/[assertions, result]
 import sersir, named, packed
 from markedmodels import User, Box, Request, Response, make, Local, Base, first, Unmarked, PublicChild
-from markedmodels import Custom, writeShift, readShift
+from markedmodels import Custom
 from otherpragma import ForeignMarker, ForeignField
 
 type Other = object

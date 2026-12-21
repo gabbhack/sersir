@@ -8,7 +8,8 @@ type
     where*: LineInfo
   Options* = object
     writeName, readName, style, origin: string
-    owner*: string
+    owner*, source*, label*: string
+    generic: NifCursor
     depth*: int
     renameWrite, renameRead, privateWrite, privateRead: bool
     aliases: seq[string]
@@ -100,11 +101,15 @@ proc marked*(decl: TypeDecl; origin, direction: string): bool =
     if annotation(p, origin) in ["serde", direction]: return true
   result = false
 
+proc genericHead*(decl: TypeDecl): NifCursor =
+  result = default(NifCursor)
+  if decl.typevars.kind == TagLit and decl.typevars.tagText == "at": result = decl.typevars.firstChild
+
 proc sourceModule*(decl: TypeDecl): string =
   # A specialization may be emitted in a client module. Use the symbol of
   # the generic declaration to identify the owner of the source fields.
-  if decl.typevars.kind == TagLit and decl.typevars.tagText == "at":
-    result = moduleId(decl.typevars.firstChild.symText)
+  if decl.genericHead.hasMore:
+    result = moduleId(decl.genericHead.symText)
   else:
     result = moduleId(decl.name.symText)
 
@@ -194,11 +199,32 @@ proc options(pragmas: NifCursor; name, origin: string; onType: bool): Options {.
   if result.codec.hasMore and (result.writer.hasMore or result.reader.hasMore):
     bad(pragmas, "deserWith conflicts with directional hooks")
 
+proc fieldPragmas(body: NifCursor; name: NifCursor): NifCursor =
+  result = default(NifCursor)
+  # Nimony 0.6.5 can coalesce custom pragmas on a specialized field.
+  # Recover only its annotations from the generic definition; the concrete
+  # field symbol, visibility, type and branch still come from the instance.
+  if body.otherKind in {FldU, GfldU}:
+    let source = body.asLocal
+    if source.name.kind == SymbolDef and source.name.info.lineCol == name.info.lineCol and
+        source.name.symId.symBasename == name.symId.symBasename:
+      return source.pragmas
+  elif body.typeKind == ObjectT or body.stmtKind in {CaseS, StmtsS} or body.otherKind in {OfU, ElseU}:
+    for child in body.children:
+      result = fieldPragmas(child, name)
+      if result.hasMore: return
+
 proc addField(m: var Layout; owner: Options; n: NifCursor; gate: int; discriminator: bool) {.raises: SchemaError.} =
   if n.otherKind notin {FldU, GfldU}: bad(n, "expected a field")
   let decl = n.asLocal
   let name = spelling(decl.name)
-  var o = options(decl.pragmas, name, owner.origin, false)
+  var pragmas = decl.pragmas
+  if owner.generic.hasMore and pragmas.kind != DotToken:
+    let original = fieldPragmas(owner.generic, decl.name)
+    if original.hasMore: pragmas = original
+  var o = options(pragmas, name, owner.origin, false)
+  o.source = owner.source
+  o.label = owner.label & "." & name
   if decl.exported.kind == DotToken:
     o.owner = owner.owner
     o.noWrite = o.noWrite or owner.privateWrite
@@ -342,6 +368,11 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
     let decl = hierarchy[i]
     let owner = decl.sourceModule
     var opts = options(decl.pragmas, spelling(decl.name), origin, true)
+    opts.label = spelling(decl.name)
+    opts.source = owner
+    if decl.genericHead.hasMore:
+      let head = findTypeDecl(declarations, decl.genericHead.symId)
+      if head.hasMore: opts.generic = head.asTypeDecl.body
     opts.depth = i
     # The registering module can see its own ancestors' private fields.
     # An external ancestor must opt in itself for the requested direction.

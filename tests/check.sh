@@ -210,3 +210,10 @@ type Item {.serde(denyUnknownFields, onUnknownKeys(report)).} = object
 var input = reader(@[])
 discard decode(input, Item)
 NIM
+reject privateHandler 'cannot resolve serializeWith(secret) on Hidden.id' <<'NIM'
+import sersir, packed
+from handlers import Hidden
+proc secret[S: Serializer](v: int; s: var S) = discard
+var w: PackedWriter
+discard encode(w, Hidden(id: 1))
+NIM

@@ -9,6 +9,7 @@ import sersir/[layout, protocol]
 type Code = object
   base: int
   text: string
+  checks: seq[NifCursor]
   slots: seq[tuple[node: NifCursor, depth: int]]
 
 proc slot(c: var Code; n: NifCursor; depth = 0): string =
@@ -74,6 +75,39 @@ proc name(c: var Code; field: Field): string =
   else: tree.addIdent field.name
   result = c.slot(snapshot(tree), if field.opts.owner != "": field.opts.depth else: 0)
 
+proc qualify(dest: var NifBuilder; c: var Code; n: NifCursor; opts: Options; role: string) =
+  if n.kind == Ident and n.identText notin ["true", "false", "nil"]:
+    let path = n.info.filePath
+    let file = path[path.rfind('/') + 1 .. ^1]
+    let module = if file.endsWith(".nim"): file[0 .. ^5] else: file
+    var q = createTree()
+    q.withTree DotX, n.info:
+      q.addIdent module
+      q.addSubtree n
+    let symbol = snapshot(q)
+    var check = createTree()
+    check.withTree CallS, n.info:
+      check.bindSym "ssCheckHook"
+      check.addStrLit opts.source
+      check.addStrLit role & "(" & n.identText & ") on " & opts.label
+      check.addSubtree symbol
+    c.checks.add snapshot(check)
+    dest.addSubtree symbol
+  elif n.kind == TagLit and n.tagText notin ["dot", "quoted"]:
+    dest.openTree(n.tagId, n.info)
+    var first = true
+    for child in n.children:
+      if first and n.tagText in ["infix", "prefix", "kv"]: dest.addSubtree child
+      else: dest.qualify(c, child, opts, role)
+      first = false
+    dest.closeTree()
+  else: dest.addSubtree n
+
+proc hook(c: var Code; n: NifCursor; opts: Options; role: string): string =
+  var tree = createTree()
+  tree.qualify(c, n, opts, role)
+  result = c.slot(snapshot(tree))
+
 func gate(id: int): string =
   if id == 0: "true" else: "ssGate" & $id
 
@@ -102,9 +136,9 @@ proc select(c: var Code; choice: Choice; selector: string; indent: int) =
 proc writeValue(c: var Code; f: Field; indent: int) =
   let v = c.access(f)
   if f.opts.codec.hasMore:
-    c.line(indent, "serialize(" & c.slot(f.opts.codec) & ", " & v & ", ssWriter)")
+    c.line(indent, "serialize(" & c.hook(f.opts.codec, f.opts, "deserWith") & ", " & v & ", ssWriter)")
   elif f.opts.writer.hasMore:
-    c.line(indent, c.slot(f.opts.writer) & "(" & v & ", ssWriter)")
+    c.line(indent, c.hook(f.opts.writer, f.opts, "serializeWith") & "(" & v & ", ssWriter)")
   else:
     c.line(indent, "serialize(ssWriter, " & v & ")")
 
@@ -144,7 +178,7 @@ proc writeRecord(c: var Code; m: Layout) =
     var includeIf = gate(f.gate)
     if m.tagPrefix and f.discriminator: includeIf.add " and compiles(ssWriter.namedFields())"
     if f.opts.predicate.hasMore:
-      let pred = c.slot(f.opts.predicate)
+      let pred = c.hook(f.opts.predicate, f.opts, "skipSerializeIf")
       includeIf.add " and not " & pred & "(" & c.access(f) & ")"
     c.line(2, "let ssWrite" & $i & " = " & includeIf)
     c.line(2, "if ssWrite" & $i & ": inc ssCount")
@@ -253,9 +287,9 @@ func seen(i: int): string = "present(" & value(i) & ")"
 proc readValue(c: var Code; f: Field; i, indent: int) =
   let store = value(i) & " = filled[" & c.slot(f.decl.typ) & "]("
   if f.opts.codec.hasMore:
-    c.line(indent, store & "deserialize(" & c.slot(f.opts.codec) & ", ssReader))")
+    c.line(indent, store & "deserialize(" & c.hook(f.opts.codec, f.opts, "deserWith") & ", ssReader))")
   elif f.opts.reader.hasMore:
-    let hook = c.slot(f.opts.reader)
+    let hook = c.hook(f.opts.reader, f.opts, "deserializeWith")
     let generic = hook & "[" & c.slot(f.decl.typ) & ", typeof(ssReader)](ssReader)"
     c.line(indent, "when compiles(" & generic & "): " & store & generic & ")")
     c.line(indent, "else: " & store & hook & "(ssReader))")
@@ -297,7 +331,7 @@ proc emitRead(c: var Code; schema: Schema; m: Layout) =
   c.line(6, "of -2: ignoreValue(ssReader)")
   c.line(6, "else:")
   if schema.opts.unknown.hasMore:
-    c.line(8, c.slot(schema.opts.unknown) & "(" & c.literal(schema.name) & ", ssPath)")
+    c.line(8, c.hook(schema.opts.unknown, schema.opts, "onUnknownKeys") & "(" & c.literal(schema.name) & ", ssPath)")
   if schema.opts.strict: c.line(8, "reject(unknownField, \"unknown field\")")
   else: c.line(8, "ignoreValue(ssReader)")
   c.line(4, "inc ssIndex")
@@ -310,7 +344,7 @@ proc fieldValue(c: var Code; f: Field; i, indent: int): string =
     if not f.opts.fallback.hasMore:
       c.line(indent+2, store & "default(" & typ & "))")
     else:
-      let provider = c.slot(f.opts.fallback)
+      let provider = c.hook(f.opts.fallback, f.opts, "defaultValue")
       if f.opts.fallback.kind == Ident:
         let generic = provider & "[" & typ & "]()"
         c.line(indent+2, "when compiles(" & generic & "): " & store & generic & ")")
@@ -405,7 +439,9 @@ proc generate*(dest: var NifBuilder; m: Schema; writing: bool) =
   var code = Code(base: -2)
   if writing: code.emitWriter(m)
   else: code.emitReader(m)
-  dest.splice(parseStmt(code.text, m.model.info), code)
+  dest.withTree StmtsS, m.model.info:
+    for check in code.checks: dest.addSubtree check
+    dest.splice(parseStmt(code.text, m.model.info), code)
 
 proc register*(dest: var NifBuilder; model: NifCursor; decl: TypeDecl;
                writing, reading: bool) =

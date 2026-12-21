@@ -2,7 +2,7 @@
 import sersir/[core, borrow, layout]
 import sersir/plugin/markers
 from std/result import Result, Ok, Err
-export markers except ssWriteBody, ssReadBody
+export markers except ssWriteBody, ssReadBody, ssCheckHook
 export core, borrow, Result, Ok, Err
 
 template writeFlag[T](model: typedesc[T]): typedesc

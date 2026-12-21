@@ -42,8 +42,27 @@ proc requestSelectors(node, defs: NifCursor; missing: var seq[SymId]) =
   if node.typeKind == ObjectT or node.stmtKind in {CaseS, StmtsS} or node.otherKind in {OfU, ElseU}:
     for child in node.children: requestSelectors(child, defs, missing)
 
+proc checkHook(input: NifCursor): NifBuilder {.raises: SchemaError.} =
+  # Nimony preserves raw arguments of custom pragmas, even for typed formals.
+  # Check the resolved owner as well as qualifying the call: two modules may
+  # have the same basename. Never accept a client replacement by accident.
+  var arg = callArgs(input)
+  let owner = arg.stringValue
+  skip arg
+  let label = arg.stringValue
+  skip arg
+  template check(sym: NifCursor) =
+    if sym.kind != Symbol or moduleId(sym.symText) != owner:
+      bad(arg, "cannot resolve " & label & "; export the handler from the model module and import that module")
+  if arg.kind == TagLit and arg.tagText in ["ochoice", "cchoice"]:
+    for sym in arg.children: check(sym)
+  else: check(arg)
+  result = createTree()
+  result.withTree StmtsS, input.info: discard
+
 proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   let op = pluginName(input)
+  if op == "ssCheckHook": return checkHook(input)
   if op in ["deriveSerde", "deriveSerialize", "deriveDeserialize"]:
     return registerModels(input, defs, op)
   let model = callArgs(input)
@@ -74,6 +93,9 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
       result.addIdent(if decl.marked(origin, direction): "bool" else: "int")
       return
     if decl.body.typeKind != ObjectT: bad(arg, "expected an object or ref object")
+    if decl.genericHead.hasMore:
+      let head = decl.genericHead.symId
+      if not findDecl(defs, head).hasMore and head notin missing: missing.add head
     hierarchy.add decl
     requestSelectors(decl.body, defs, missing)
     arg = decl.body.firstChild
