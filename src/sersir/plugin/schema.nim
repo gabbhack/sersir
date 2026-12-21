@@ -224,21 +224,45 @@ proc fieldPragmas(body: NifCursor; name: NifCursor): NifCursor =
       if result.hasMore: return
 
 proc specialize(dest: var NifBuilder; n, parameters, arguments: NifCursor) =
-  # The recovered pragmas still refer to the declaration's type/static
-  # parameters. Substitute only those exact symbols, never identifiers.
-  if n.kind == Symbol:
+  # Nimony preserves parameter symbols in field pragmas but can leave
+  # identifiers in type pragmas. Only bind those in expression positions.
+  let name = if n.exprKind == QuotedX: n.firstChild else: n
+  if name.kind in {Symbol, Ident}:
     var arg = arguments
     for param in parameters.children:
       if not arg.hasMore: break
-      if param.firstChild.symId == n.symId:
+      let id = param.firstChild.symId
+      if (name.kind == Symbol and name.symId == id) or
+          (name.kind == Ident and name.identText == id.symBasename):
         dest.addSubtree arg
         return
       skip arg
-  if n.kind == TagLit:
+  if n.kind != TagLit or n.exprKind == QuotedX:
+    dest.addSubtree n
+  else:
     dest.openTree(n.tagId, n.info)
-    for child in n.children: dest.specialize(child, parameters, arguments)
+    var first = true
+    for child in n.children:
+      if (first and n.tagText in ["kv", "vv"]) or (not first and n.exprKind == DotX):
+        dest.addSubtree child
+      else: dest.specialize(child, parameters, arguments)
+      first = false
     dest.closeTree()
-  else: dest.addSubtree n
+
+proc specialize(opts: var Options; generic, instance: NifCursor) =
+  if not generic.hasMore: return
+  let parameters = generic.asTypeDecl.typevars
+  template substitute(expr: untyped) =
+    if expr.hasMore:
+      var tree = createTree()
+      tree.specialize(expr, parameters, instance)
+      expr = snapshot(tree)
+  substitute(opts.fallback)
+  substitute(opts.unknown)
+  substitute(opts.writer)
+  substitute(opts.reader)
+  substitute(opts.predicate)
+  substitute(opts.codec)
 
 proc addField(m: var Layout; owner: Options; n: NifCursor; gate: int; discriminator: bool) {.raises: SchemaError.} =
   if n.otherKind notin {FldU, GfldU}: bad(n, "expected a field")
@@ -248,11 +272,9 @@ proc addField(m: var Layout; owner: Options; n: NifCursor; gate: int; discrimina
   if owner.generic.hasMore and pragmas.kind != DotToken:
     let generic = owner.generic.asTypeDecl
     let original = fieldPragmas(generic.body, decl.name)
-    if original.hasMore:
-      var tree = createTree()
-      tree.specialize(original, generic.typevars, owner.instance)
-      pragmas = snapshot(tree)
+    if original.hasMore: pragmas = original
   var o = options(pragmas, name, owner.origin, false, owner.label)
+  o.specialize(owner.generic, owner.instance)
   o.source = owner.source
   if decl.exported.kind == DotToken:
     o.owner = owner.owner
@@ -408,8 +430,10 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
       let head = findTypeDecl(declarations, decl.genericHead.symId)
       if head.hasMore:
         opts.generic = head
-        opts.instance = decl.genericHead
-        skip opts.instance
+        var instance = decl.genericHead
+        skip instance
+        opts.instance = instance
+        opts.specialize(head, instance)
     opts.depth = i
     # The registering module can see its own ancestors' private fields.
     # An external ancestor must opt in itself for the requested direction.
