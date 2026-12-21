@@ -3,6 +3,8 @@
 import plugins, nimparser
 import std/[strutils, parseutils, algorithm]
 import schema
+import markers
+import sersir/[layout, protocol]
 
 type Code = object
   base: int
@@ -28,6 +30,32 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: Code) =
     var i = 0
     discard parseInt(n.identText, i, 5)
     dest.addSubtree c.slots[i].node
+  elif n.kind == Ident:
+    # Bind only the skeleton. Preserve open lookup for adapter operations and
+    # value codecs; never walk substituted user expressions as generated code.
+    case n.identText
+    of "ssWriteBody": dest.bindSym "ssWriteBody"
+    of "ssReadBody": dest.bindSym "ssReadBody"
+    of "emptySlot": dest.bindSym "emptySlot"
+    of "filled": dest.bindSym "filled"
+    of "present": dest.bindSym "present"
+    of "takeField": dest.bindSym "takeField"
+    of "requireNamed": dest.bindSym "requireNamed"
+    of "ignoreValue": dest.bindSym "ignoreValue"
+    of "openVariant": dest.bindSym "openVariant"
+    of "closeVariant": dest.bindSym "closeVariant"
+    of "readVariant": dest.bindSym "readVariant"
+    of "finishVariant": dest.bindSym "finishVariant"
+    of "atPath": dest.bindSym "atPath"
+    of "reject": dest.bindSym "reject"
+    of "SerdeFailure": dest.bindSym "SerdeFailure"
+    of "Serializer": dest.bindSym "Serializer"
+    of "Deserializer": dest.bindSym "Deserializer"
+    of "missingField": dest.bindSym "missingField"
+    of "duplicateField": dest.bindSym "duplicateField"
+    of "unknownField": dest.bindSym "unknownField"
+    of "invalidValue": dest.bindSym "invalidValue"
+    else: dest.addSubtree n
   elif n.kind == TagLit:
     dest.openTree(n.tagId, n.info)
     for child in n.children: dest.splice(child, c)
@@ -396,11 +424,11 @@ proc register*(dest: var NifBuilder; model: NifCursor; decl: TypeDecl;
   if writing:
     c.line(0, "proc serialize*[ssAdapter: Serializer" & params &
         "](ssWriter: var ssAdapter; ssObj: " & typ & ")" & body)
-    c.line(2, "ssWriteBody(" & typ & ", SersirOrigin, " & site & ")")
+    c.line(2, "ssWriteBody(" & typ & ", " & site & ")")
   if reading:
     c.line(0, "proc deserialize*[ssAdapter: Deserializer" & params &
         "](ssReader: var ssAdapter; ssType: typedesc[" & typ & "]): " & typ & body)
-    c.line(2, "ssReadBody(" & typ & ", SersirOrigin, " & site & ")")
+    c.line(2, "ssReadBody(" & typ & ", " & site & ")")
   let code = parseStmt(c.text, model.info)
   if code.stmtKind == StmtsS:
     for item in code.children: dest.splice(item, c)

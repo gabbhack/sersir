@@ -1,6 +1,12 @@
 ## Typed plugin: register explicit overloads, decide marker constraints, or
 ## instantiate one codec body. All requests use Nimony's declaration cache.
-import plugins, schema, generate
+import plugins, schema, generate, markers
+
+proc markerModule(): string =
+  # Match our pragmas by symbol owner, not by spelling at the use site.
+  var marker = createTree()
+  marker.bindSym "serde"
+  result = moduleId(snapshot(marker).symText)
 
 proc registerModels(input, defs: NifCursor; op: string): NifBuilder {.raises: SchemaError.} =
   var models: seq[NifCursor] = @[]
@@ -43,8 +49,7 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   let model = callArgs(input)
   var anchor = model
   skip anchor
-  if anchor.kind != Symbol: bad(input, "expected marker origin")
-  let origin = moduleId(anchor.symText)
+  let origin = markerModule()
   let writing = op in ["writeFlag", "ssWriteBody"]
   let direction = if writing: "serialize" else: "deserialize"
   var hierarchy: seq[TypeDecl] = @[]
@@ -73,7 +78,6 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
     requestSelectors(decl.body, defs, missing)
     arg = decl.body.firstChild
   if missing.len != 0: return needTypes(missing)
-  skip anchor
   if anchor.kind != StrLit: bad(input, "expected registration site")
   let schema = analyze(model, defs, hierarchy, origin, direction, anchor.stringValue)
   result = createTree()
