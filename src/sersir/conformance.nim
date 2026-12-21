@@ -2,8 +2,8 @@
 ## Pass a generic writer `write(x)` and/or reader `read(input, T)` returning
 ## Result[..., SerdeError]. Keep independent wire fixtures in the adapter repo.
 import std/[assertions, opt, result, tables]
-import sersir/[derive, maps]
-export derive, maps
+import sersir, sersir/maps
+export sersir, maps
 
 # Do not hide checks behind `assert`: even -d:noAssertions must run the suite.
 proc fail(test, message: string) {.noreturn.} =

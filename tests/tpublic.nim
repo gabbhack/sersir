@@ -5,3 +5,6 @@ when declared(emptySlot) or declared(filled) or declared(present) or declared(ta
     declared(readVariant) or declared(finishVariant) or declared(ssWriteBody) or declared(ssReadBody) or
     declared(ssCheckHook) or declared(ssWriteFlag) or declared(ssReadFlag) or declared(SersirOrigin):
   {.error: "generator symbol in the public import".}
+when declared(some) or declared(isSome) or declared(Table) or declared(encodePairs) or
+    declared(checkWriter) or declared(matchField):
+  {.error: "unrelated module in the public import".}
