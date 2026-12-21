@@ -6,10 +6,13 @@
   Group multiple options in `serdeOptions(...)` or `serde(...)`. Choose either
   strictness or `onUnknownKeys`, not both.
 - Register each direction once. An alias refers to the same model. Keep
-  explicit registrations in a single module.
+  explicit registrations in a single module. A value and its `ref` can
+  have separate registrations.
 - Export hooks used across modules from the model module. A type-only import
-  now resolves those hooks without importing each name. Client replacements
-  for private hooks are rejected. See [annotations](docs/annotations.md#hooks).
+  suffices, including nested models. Quoted and plain names follow the
+  same rule. See [annotations](docs/annotations.md#hooks).
+- A known field and its aliases share one duplicate check, including fields
+  excluded from reading. The error path uses the repeated spelling.
 - Generated helpers, slots and marker predicates are not public API. Use
   `sersir` for models, `sersir/protocol` for adapters, `sersir/conformance`
   for tests. Field errors include model context at specialization.

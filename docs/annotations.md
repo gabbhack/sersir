@@ -80,6 +80,12 @@ fail. A default never recovers from malformed input or replaces an explicit
 `null`. Pair conditional omission with a read default when needed. A private
 field is not a secret unless you exclude it.
 
+A bare factory name requests `factory[T]()`. A value expression such as
+`high(int)`, `default(int)`, `newSeq[int](3)` or `some(3)` is evaluated
+only when needed. Unqualified names in these expressions resolve in the
+model module, then `system` and `std/opt`. Use a model-local factory for
+expressions that depend on other imports.
+
 ## Unknown keys
 
 Both registration styles skip unknown keys by default. Use `denyUnknownFields`
@@ -87,8 +93,8 @@ on an explicitly registered type or `serde(denyUnknownFields)` to reject them
 with `unknownField`. Combining it with `onUnknownKeys` is an error. Explicitly
 ignored keys are known and skipped even in strict mode; they never trigger a
 callback. Skipping without adapter support fails with `unsupportedValue`.
-A repeated known key or alias gives `duplicateField`. A missing required
-field gives `missingField`.
+A repeated known key or alias gives `duplicateField` at the second spelling,
+even for an excluded field. A missing required field gives `missingField`.
 
 ## Hooks
 
@@ -106,13 +112,12 @@ the key is a runtime string. The callback may return to skip or call
 `reject(unknownField, message)` to fail.
 
 Declare unqualified hooks, predicates and default providers beside the model.
-For cross-module use, export them. `from models import User` suffices:
-generated calls qualify the name and verify its owner. A matching client
-procedure cannot stand in for a private hook. Use the original module name,
-not an import alias. Private hooks work within the model module. Custom pragma
-arguments are not closures: prefer a named factory for compound defaults;
-explicitly qualified paths still need to be visible. See the [type-only
-import test](../tests/thandlers.nim).
+Export them for cross-module use. Plain and backtick-quoted names bind to
+the declaring module, even through a nested model. A matching client
+procedure cannot stand in for a private hook. Private hooks work within
+the model module. Explicit module paths must be visible where the codec is
+instantiated. See the [type-only import](../tests/thandlers.nim) and
+[transitive import](../tests/ttransitive.nim) tests.
 
 ```nim
 import sersir

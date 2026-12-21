@@ -189,7 +189,9 @@ fallback uses a generated string `case`. See [named fixtures](tests/named.nim).
 
 The [typed plugin](src/sersir/plugin/derivecodec.nim) handles two requests
 before generating a body. For a marker, a concept checks the requested
-direction against the **resolved pragma symbol**. For explicit registration,
+direction against the **resolved pragma symbol**. Its predicate returns a
+private nominal type. The automatic body verifies the marker independently;
+a client procedure of the same name is not a registration. For explicit registration,
 the plugin emits overloads for the listed types. Both paths instantiate the
 same [schema](src/sersir/plugin/schema.nim) and [generator](src/sersir/plugin/generate.nim)
 for a concrete model, adapter and direction. There is no runtime registry.

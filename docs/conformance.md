@@ -103,7 +103,7 @@ source tools/nimony.sh pinned   # or latest
 tools/format.sh --check
 tests/check.sh --check-only
 tools/ci.sh test              # format, check, C/native debug + release, negatives, examples
-tools/ci.sh bench             # C release; allocation checks on fixed inputs only
+tools/ci.sh bench             # C/native release; allocation checks on fixed inputs only
 ```
 
 No adapter checkout is required. With both adapter checkouts,
@@ -117,3 +117,9 @@ pinned benchmark smoke tests. Only the exact compiler build is cached. Private
 cross-checkouts need an owner-provisioned `SERSIR_READ_TOKEN` with read-only
 Contents on the two adapters (core CI) or just the core (adapter CI). Checkout
 does not persist credentials. Never use `pull_request_target` for these tests.
+
+Refresh private checkout pins with each coordinated change. First commit
+adapter code and tests. Pin those full commit SHAs in the core integration
+job, then pin the tested core commit in each adapter workflow. Only CI
+files may differ from a pinned test tree. After a squash merge, refresh
+pins to reachable commits on `main` and rerun integration.

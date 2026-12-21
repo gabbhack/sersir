@@ -103,12 +103,15 @@ The reader resolves selectors before computing the record width. For
   `Box`. Use `deriveSerde(Box[int])` instead to select one specialization.
   The directional forms accept the same arguments. Register a given type
   and direction once. A family overlaps every instance; distinct instances
-  can coexist. An alias does not introduce a new model. Keep the registering
-  module in scope. Duplicate explicit registrations are checked within it.
+  can coexist. `Alias = Payload` shares the registration of `Payload`;
+  `Link = ref Payload` has a separate overload. Keep the registering module
+  in scope. Duplicate explicit registrations are checked within it.
 - Register in the declaring module to include private fields. Explicit
   registration of a third-party type cannot grant access to hidden fields.
-  An external base with private fields must opt into the requested direction.
-  Use a public representation or manual codecs for opaque types.
+  A writer can omit such fields with `skipPrivate` or `skipSerializing`.
+  It still needs access to branch selectors. A reader constructs the object,
+  including skipped fields. An external base must authorize access to any
+  private fields needed in that direction.
 - For marked models, importing the outer type and `sersir` suffices for nested
   types and constructors. Declare and export [hooks](annotations.md#hooks)
   in the module that owns the annotated field.
