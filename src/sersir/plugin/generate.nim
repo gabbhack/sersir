@@ -119,7 +119,8 @@ proc checked(c: var Code; f: Field; test, message: string; indent: int) =
 proc writeValue(c: var Code; f: Field; indent: int) =
   let v = c.access(f)
   if f.opts.codec.hasMore:
-    let call = "serialize(" & c.hook(f.opts.codec, f.opts, "deserWith") & ", " & v & ", ssWriter)"
+    let op = c.slot(c.bindings.codecOperation(f, "serialize"))
+    let call = op & "(" & c.hook(f.opts.codec, f.opts, "deserWith") & ", " & v & ", ssWriter)"
     c.checked(f, call, "invalid deserWith writer", indent)
     c.line(indent, call)
   elif f.opts.writer.hasMore:
@@ -278,7 +279,8 @@ proc readValue(c: var Code; f: Field; i, indent: int) =
   let slot = "filled[" & c.slot(f.decl.typ) & "]("
   let store = value(i) & " = "
   if f.opts.codec.hasMore:
-    let expr = slot & "deserialize(" & c.hook(f.opts.codec, f.opts, "deserWith") & ", ssReader))"
+    let op = c.slot(c.bindings.codecOperation(f, "deserialize"))
+    let expr = slot & op & "(" & c.hook(f.opts.codec, f.opts, "deserWith") & ", ssReader))"
     c.checked(f, expr, "invalid deserWith reader", indent)
     c.line(indent, store & expr)
   elif f.opts.reader.hasMore:

@@ -96,7 +96,7 @@ proc checkBinding*(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   skip arg
   template check(sym: NifCursor) =
     if sym.kind != Symbol or moduleId(sym.symText) != owner:
-      bad(arg, "cannot resolve " & label & "; export the handler from the model module")
+      bad(input, "cannot resolve " & label & "; export the handler from the model module")
   case owner
   of ".":
     # A missing field can turn `obj.name` into a call to a client proc.
@@ -313,3 +313,13 @@ proc implicitDefault*(c: var Bindings; f: Field): NifCursor =
     call.addIdent "default"
     call.addSubtree f.decl.typ
   result = c.expression(snapshot(call), c.scope(f.decl.name, f.opts, "default(T)"))
+
+proc codecOperation*(c: var Bindings; f: Field; operation: string): NifCursor =
+  # The codec witness and both operations form one explicit selection.
+  let s = c.scope(f.opts.codec, f.opts, "deserWith")
+  var name = createTree()
+  name.withTree DotX, f.opts.codec.info:
+    name.addIdent s.module
+    name.addIdent operation
+  result = snapshot(name)
+  c.verify(result, s.owner, "deserWith " & operation & " on " & s.label)

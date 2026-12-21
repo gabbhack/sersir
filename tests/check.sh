@@ -417,6 +417,20 @@ type
 deriveSerialize(Link[int])
 deriveSerde(Alias)
 NIM
+reject missingExplicitWriter 'cannot resolve deserWith serialize on Unimplemented.n' <<'NIM'
+import sersir, packed
+from settings import Unimplemented
+proc serialize[C; S: Serializer](c: typedesc[C]; v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v)
+var w: PackedWriter
+discard encode(w, Unimplemented(n: 2))
+NIM
+reject missingExplicitReader 'cannot resolve deserWith deserialize on Unimplemented.n' <<'NIM'
+import sersir, packed
+from settings import Unimplemented
+proc deserialize[C; D: Deserializer](c: typedesc[C]; d: var D): int {.raises: SerdeFailure.} = deserialize(d, int)
+var r = reader(@[])
+discard decode(r, Unimplemented)
+NIM
 reject invalidEnumMember 'expected a field in defaultValue on Config.mode' <<'NIM'
 import sersir, named
 type Mode = enum easy, hard

@@ -29,3 +29,6 @@ type
     count* {.defaultValue.}: int
     pair* {.skipped.}: (int, int)
     nums* {.skipped.}: array[2, int]
+  MissingCodec* = object
+  Unimplemented* {.serde.} = object
+    n* {.deserWith(MissingCodec).}: int

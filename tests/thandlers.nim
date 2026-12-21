@@ -11,6 +11,10 @@ func fallback(): int = 99
 proc report(name, key: string) = assert false
 type Offset = object
 
+# Explicit witnesses must not dispatch to broader client overloads.
+proc serialize[C; S: Serializer](c: typedesc[C]; v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v + 99)
+proc deserialize[C; D: Deserializer](c: typedesc[C]; d: var D): int {.raises: SerdeFailure.} = deserialize(d, int) - 99
+
 var keys: KeyWriter
 assert encode(keys, Row[int](id: 1, other: 2, count: 0, value: 3)).get(@[]) == @["id", "other", "value"]
 var d = script(@["id", "other"], @[2, 3])
@@ -54,3 +58,17 @@ var parentKeys, childKeys: KeyWriter
 assert encode(parentKeys, Child(x: 0, y: 0)).get(@[]) == @["y"]
 assert encode(childKeys, Child(x: 1, y: 1)).get(@[]) == @["x"]
 when declared(hide): {.error: "inherited hook leaked".}
+
+# Ordinary value codecs remain open, including inside a generated record.
+type
+  Local = distinct int
+  Open {.serde.} = object
+    n: Local
+
+proc serialize[S: Serializer](s: var S; n: Local) {.raises: SerdeFailure.} = serialize(s, int(n) + 10)
+proc deserialize[D: Deserializer](d: var D; t: typedesc[Local]): Local {.raises: SerdeFailure.} =
+  Local(deserialize(d, int) - 10)
+var plainWriter: PackedWriter
+assert encode(plainWriter, Open(n: Local(2))).get(@[]) == @[12'u8]
+var plainReader = reader([12'u8])
+assert int(decode(plainReader, Open).get(default(Open)).n) == 2
