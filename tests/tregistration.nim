@@ -119,7 +119,7 @@ assert encode(summaryWriter, Summary(entryId: 7)).get(@[]) == @["entry_id"]
 var emptyInput = script(@[], @[])
 assert decode(emptyInput, Incoming).get(default(Incoming)).count == 11
 
-# Override the explicit reader's strict default with a callback.
+# Notify the callback before skipping the unknown value.
 var lastKey {.threadvar.}: string
 proc report(model, key: string) = lastKey = model & "." & key
 type OpenRecord {.onUnknownKeys(report).} = object

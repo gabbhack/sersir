@@ -12,7 +12,7 @@ type
     depth*: int
     renameWrite, renameRead, privateWrite, privateRead: bool
     aliases: seq[string]
-    noWrite*, noRead*, hasDefault*, untagged*: bool
+    strict*, noWrite*, noRead*, hasDefault*, untagged*: bool
     fallback*, predicate*, writer*, reader*, codec*, unknown*: NifCursor
   Field* = object
     decl*: Local
@@ -37,7 +37,6 @@ type
     namedOnly*: bool
   Schema* = object
     model*: NifCursor
-    strict*: bool
     name*: string
     opts*: Options
     layouts*: seq[Layout]
@@ -139,11 +138,11 @@ proc options(pragmas: NifCursor; name, origin: string; onType: bool): Options {.
     if key in used: bad(p, "duplicate pragma " & key)
     used.add key
     let needsType = key in ["skipPrivate", "skipPrivateSerializing", "skipPrivateDeserializing",
-                            "renameAll", "onUnknownKeys"]
+                            "renameAll", "onUnknownKeys", "denyUnknownFields"]
     if key != "defaultValue" and needsType != onType: bad(p, "misplaced pragma " & key)
     case key
     of "skipped", "skipSerializing", "skipDeserializing", "untagged", "skipPrivate",
-       "skipPrivateSerializing", "skipPrivateDeserializing":
+       "skipPrivateSerializing", "skipPrivateDeserializing", "denyUnknownFields":
       if args.len != 0: bad(p, key & " takes no arguments")
     of "defaultValue":
       if args.len > 1: bad(p, "defaultValue takes at most one argument")
@@ -179,6 +178,7 @@ proc options(pragmas: NifCursor; name, origin: string; onType: bool): Options {.
     of "serializeWith": result.writer = args[0]
     of "deserializeWith": result.reader = args[0]
     of "deserWith": result.codec = args[0]
+    of "denyUnknownFields": result.strict = true
     of "onUnknownKeys": result.unknown = args[0]
     of "defaultValue":
       result.hasDefault = true
@@ -187,6 +187,8 @@ proc options(pragmas: NifCursor; name, origin: string; onType: bool): Options {.
       if nodes.len != 1: bad(p, "untagged excludes other tag annotations")
       result.untagged = true
     else: bad(p, "unknown pragma " & key)
+  if result.strict and result.unknown.hasMore:
+    bad(pragmas, "conflicting annotations on " & name & ": denyUnknownFields cannot be combined with onUnknownKeys")
   if result.renameRead and result.aliases.len != 0:
     bad(pragmas, "aliases conflicts with renameDeserialize or renamed")
   if result.codec.hasMore and (result.writer.hasMore or result.reader.hasMore):
@@ -346,7 +348,6 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
     if owner == registration or decl.marked(origin, direction): opts.owner = owner
     parts.add Part(owner: opts, body: decl.body)
   result.opts = parts[^1].owner
-  result.strict = not automatic and not result.opts.unknown.hasMore
   var sum = default(NifCursor)
   for part in parts:
     var field = part.body.firstChild

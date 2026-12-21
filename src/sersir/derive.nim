@@ -16,6 +16,7 @@ template renameAll*(style: untyped) {.pragma.}
 template skipPrivate*() {.pragma.}
 template skipPrivateSerializing*() {.pragma.}
 template skipPrivateDeserializing*() {.pragma.}
+template denyUnknownFields*() {.pragma.}
 template onUnknownKeys*(hook: untyped) {.pragma.}
 
 # Field annotations. defaultValue also applies to the whole record.

@@ -270,7 +270,7 @@ proc emitRead(c: var Code; schema: Schema; m: Layout) =
   c.line(6, "else:")
   if schema.opts.unknown.hasMore:
     c.line(8, c.slot(schema.opts.unknown) & "(" & c.literal(schema.name) & ", ssPath)")
-  if schema.strict: c.line(8, "reject(unknownField, \"unknown field\")")
+  if schema.opts.strict: c.line(8, "reject(unknownField, \"unknown field\")")
   else: c.line(8, "ignoreValue(ssReader)")
   c.line(4, "inc ssIndex")
 

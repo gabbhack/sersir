@@ -113,13 +113,17 @@ template checkRoundTrips*(write, read: untyped) {.untyped.} =
 
 # Opt-in profiles. Keep write and read checks independent wherever possible.
 type
-  Pair = object
+  Registered = object
+    a: int
+  Marked {.serde.} = object
+    a: int
+  Pair {.denyUnknownFields.} = object
     a, b: int
   Lookup = object
   AfterSkip = object
   MapProbe = object
 
-deriveSerde(Pair)
+deriveSerde(Pair, Registered)
 
 template checkNamedReader*(read, reordered, duplicate, missing, unknown: untyped) {.untyped.} =
   ## Read {b: 2, a: 1}; then exercise duplicate, absent and escaped unknown names.
@@ -172,6 +176,10 @@ proc deserialize*[D: Deserializer](d: var D; t: typedesc[AfterSkip]): AfterSkip 
 template checkSkip*(read, nested: untyped) {.untyped.} =
   ## The skipped value must not eat the following field or stop inside a child.
   discard success("names/skip", read(nested, AfterSkip))
+  block:
+    let registered = success("names/registered", read(nested, Registered))
+    let marked = success("names/marked", read(nested, Marked))
+    if registered.a != 1 or marked.a != 1: fail("names/skip", "lost field after unknown child")
 
 template checkMapWriter*(write, expected: untyped) {.untyped.} =
   ## A single pair fixes iteration order even for unordered tables.

@@ -202,3 +202,11 @@ reject noModels 'sersir: expected at least one model' <<'NIM'
 import sersir
 deriveSerde()
 NIM
+reject conflictingPolicy 'denyUnknownFields cannot be combined with onUnknownKeys' <<'NIM'
+import sersir, packed
+proc report(model, key: string) = discard
+type Item {.serde(denyUnknownFields, onUnknownKeys(report)).} = object
+  id: int
+var input = reader(@[])
+discard decode(input, Item)
+NIM
