@@ -20,10 +20,10 @@ Use `name(arg)` or `name: arg` for one field argument.
 import sersir
 
 type
-  User {.serde(renameAll(SnakeCase), skipPrivate).} = object
+  User {.serde(renameAll(SnakeCase), denyUnknownFields, skipPrivate).} = object
     firstName* {.aliases("name", SnakeCase).}: string
     token: string
-  Entry {.serdeOptions(renameAll(SnakeCase), skipPrivate).} = object
+  Entry {.serdeOptions(renameAll(SnakeCase), denyUnknownFields, skipPrivate).} = object
     itemId*: int
     cache: string
 
@@ -80,6 +80,34 @@ fail. A default never recovers from malformed input or replaces an explicit
 `null`. Pair conditional omission with a read default when needed. A private
 field is not a secret unless you exclude it.
 
+A bare factory name requests `factory[T]()`; a bare constant supplies its
+value. Only a missing or excluded field evaluates its default.
+
+`defaultValue` accepts literals, names, parentheses, calls (including named
+arguments), prefix and infix operators, constructors, tuples, array literals
+and selectors such as `settings.n`, `Mode.hard` and `State.Start(n: 4)`.
+An enum or sum type alias can select a member of its underlying type.
+A selector cannot stand for a call to a client function.
+
+Values resolve in the model module, then `system`, then `std/opt`. For calls
+and operators, Nimony chooses an applicable overload from those modules, not
+from the client. This includes implicit `default(T)` for `defaultValue`,
+`skipped` and `skipDeserializing`. Export a custom `default` alongside the
+model for cross-module use. Use `system` or `opt` for explicit qualification.
+For indexing, control flow, method syntax or other imports, put the expression
+in a function beside the model and use `defaultValue: makeDefault()`.
+See [default tests](../tests/tdefaults.nim).
+
+## Unknown keys
+
+Both registration styles skip unknown keys by default. Use `denyUnknownFields`
+on an explicitly registered type or `serde(denyUnknownFields)` to reject them
+with `unknownField`. Combining it with `onUnknownKeys` is an error. Explicitly
+ignored keys are known and skipped even in strict mode; they never trigger a
+callback. Skipping without adapter support fails with `unsupportedValue`.
+A repeated known key or alias gives `duplicateField` at the second spelling,
+even for an excluded field. A missing required field gives `missingField`.
+
 ## Hooks
 
 | Annotation | Scope | Generated operation |
@@ -92,14 +120,31 @@ field is not a secret unless you exclude it.
 A field hook handles exactly one **value**, not the key, separator or entire
 message. Use `var S` / `var D` and declare `{.raises: SerdeFailure.}` if needed.
 `deserWith` excludes both directional hooks. The model name is a string literal;
-the key is a runtime string. Marked readers skip unknown keys by default.
-Explicit registrations reject them by default. `onUnknownKeys` replaces either
-policy: return to skip or call `reject(unknownField, message)` to fail.
-Explicitly ignored fields do not trigger this callback.
+the key is a runtime string. The callback may return to skip or call
+`reject(unknownField, message)` to fail.
 
-Nimony stores pragma arguments as written. Hook names, default factories and
-predicates must be in scope where the codec is instantiated. Export them and
-import them with the model across modules. See [example](../tests/markedmodels.nim).
+Declare hooks and predicates beside the model. Use a plain or backtick-quoted
+name, optionally qualified by the declaring module. Explicit specializations
+such as `skipSerializeIf(omit[int])` and `deserWith(Offset[Tag])` bind both
+the head and its arguments. `deserializeWith(read[int])` calls `read[int](reader)`
+without adding more type arguments. Record and field options use the same
+[concrete type and static arguments](../tests/tspecialize.nim).
+
+For `deserWith`, declare `Codec` and the selected `serialize` / `deserialize`
+overloads in the model module. Export them for cross-module use. With
+[`deserWith(C)`](../tests/tcodecparam.nim), the codec type must belong to
+the module declaring the field. For `C = Shift[int]`, the declaration of
+`Shift` determines ownership, not the instantiation site. Client overloads
+cannot replace or supply a missing operation. Ordinary field codecs without
+a hook still use open overload resolution.
+
+Export hooks, default providers and referenced types for cross-module use.
+Importing the outer type is enough; nested models and inherited fields keep
+their own bindings, even when two modules have the same filename. A client
+symbol cannot stand in for a private hook. Private hooks work within the
+model module. See the [binding](../tests/tbinding.nim),
+[type-only import](../tests/thandlers.nim) and
+[transitive import](../tests/ttransitive.nim) tests.
 
 ```nim
 import sersir

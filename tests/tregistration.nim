@@ -1,7 +1,7 @@
 import std/[assertions, result]
 import sersir, named, packed
 from markedmodels import User, Box, Request, Response, make, Local, Base, first, Unmarked, PublicChild
-from markedmodels import Custom, writeShift, readShift
+from markedmodels import Custom
 from otherpragma import ForeignMarker, ForeignField
 
 type Other = object
@@ -119,7 +119,7 @@ assert encode(summaryWriter, Summary(entryId: 7)).get(@[]) == @["entry_id"]
 var emptyInput = script(@[], @[])
 assert decode(emptyInput, Incoming).get(default(Incoming)).count == 11
 
-# Override the explicit reader's strict default with a callback.
+# Notify the callback before skipping the unknown value.
 var lastKey {.threadvar.}: string
 proc report(model, key: string) = lastKey = model & "." & key
 type OpenRecord {.onUnknownKeys(report).} = object
@@ -129,3 +129,94 @@ deriveDeserialize(OpenRecord)
 var extra = script(@["extra", "value"], @[2, 4])
 assert decode(extra, OpenRecord).get(default(OpenRecord)).value == 4
 assert lastKey == "OpenRecord.extra" and extra.skipped == 1
+
+# Registration is per direction, including when a marker supplies one half.
+type
+  Split = object
+    id: int
+  Half {.serialize.} = object
+    id: int
+  Choice[T] = object
+    value: T
+  Inner[T] = object
+    child: Choice[T]
+  Outer[T: SomeSignedInt] = object
+    item: Inner[T]
+  Another = object
+    id: int
+  Also = Another
+deriveSerialize(Split)
+deriveDeserialize(Split, Half)
+deriveSerde(Choice[bool], Choice[int], Inner, Outer, Also)
+roundTrip(Split(id: 5), @[5'u8])
+roundTrip(Half(id: 3), @[3'u8])
+roundTrip(Choice[bool](value: true), @[1'u8])
+roundTrip(Outer[int](item: Inner[int](child: Choice[int](value: 7))), @[7'u8])
+roundTrip(Another(id: 9), @[9'u8])
+
+# Ref is part of the overload identity; ordinary aliases are not.
+type
+  Payload = object
+    n: int
+  Link = ref Payload
+  Entry[T] = ref object
+    n: T
+  Pick[T] = ref object
+    n: T
+  ValueOnly = object
+    n: int
+  NotRegistered = ref ValueOnly
+
+deriveSerde(Payload, Link, Entry, Pick[int], ValueOnly)
+when NotRegistered is Serializable[PackedWriter]: {.error: "value registered a reference".}
+when NotRegistered is Deserializable[PackedReader]: {.error: "value registered a reference".}
+when Pick[bool] is Serializable[PackedWriter]: {.error: "unregistered ref specialization".}
+when Pick[bool] is Deserializable[PackedReader]: {.error: "unregistered ref specialization".}
+roundTrip(Payload(n: 4), @[4'u8])
+roundTrip(Link(n: 5), @[5'u8])
+roundTrip(Entry[int](n: 6), @[6'u8])
+roundTrip(Pick[int](n: 7), @[7'u8])
+
+# An external writer can omit a private field without access to it.
+from markedmodels import PublicOnly, PublicWrite, Excluded
+deriveSerialize(PublicOnly, PublicWrite, Excluded)
+var visible, writeOnly, skippedField: KeyWriter
+assert encode(visible, PublicOnly(id: 1)).get(@[]) == @["id"]
+assert encode(writeOnly, PublicWrite(id: 2)).get(@[]) == @["id"]
+assert encode(skippedField, Excluded(id: 3)).get(@[]) == @["id"]
+
+type
+  Marked {.serde.} = object
+    n: int
+  UnmarkedRef = ref Marked
+  Both[K, V] = object
+    v: V
+  Narrow[V] = ref Both[int, V]
+  Different = ref Both[bool, int]
+deriveSerde(Narrow[int])
+roundTrip(Narrow[int](v: 8), @[8'u8])
+when Different is Serializable[PackedWriter]: {.error: "unrelated ref registered".}
+when UnmarkedRef is Serializable[PackedWriter]: {.error: "inherited write marker".}
+when UnmarkedRef is Deserializable[PackedReader]: {.error: "inherited read marker".}
+
+# Nimony passes a specialized ref alias as `ref Val[int]`. The marker
+# registers Val[int] itself, not this reference or a sibling specialization.
+type
+  Val[T] {.serde.} = object
+    id: T
+  ValLink[T] = ref Val[T]
+
+deriveSerde(ValLink[int])
+deriveDeserialize(ValLink[bool])
+roundTrip(Val[int](id: 4), @[4'u8])
+roundTrip(ValLink[int](id: 5), @[5'u8])
+var linkInput = reader([1'u8])
+case decode(linkInput, ValLink[bool])
+of Ok(item): assert item.id
+of Err(e): assert false, e.message
+when ValLink[bool] is Serializable[PackedWriter]: {.error: "read-only reference registered for writing".}
+when ValLink[byte] is Deserializable[PackedReader]: {.error: "unregistered reference accepted".}
+
+# Import the explicit family registration; the witness is specialized here.
+from handlers import ExplicitParam, GenericOffset, serialize, deserialize
+roundTrip(ExplicitParam[GenericOffset[int]](n: 9), @[10'u8])

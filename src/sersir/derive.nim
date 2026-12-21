@@ -1,75 +1,43 @@
 ## Model annotations and explicit registration share one typed NIF generator.
 import sersir/[core, borrow, layout]
+import sersir/plugin/markers
 from std/result import Result, Ok, Err
-export core, borrow, layout, Result, Ok, Err
+export markers except ssWriteBody, ssReadBody, ssCheckBinding, ssBindExpr
+export core, borrow, Result, Ok, Err
 
-# Type options live inside the direction marker. Nimony preserves untyped
-# pragma arguments. Keep the two directional names distinct from codec calls.
-template serde*(options: varargs[untyped]) {.pragma.}
-template serialize*() {.pragma.}
-template deserialize*() {.pragma.}
+# Structural concept lookup also considers client procedures. A matching
+# name and a bool result must not opt an unrelated type into derivation.
+type Registration = object
 
-# Type options for explicit registration. Use one grouped pragma when a type
-# needs several options: Nimony 0.6.5 drops subsequent custom type pragmas.
-template serdeOptions*(options: varargs[untyped]) {.pragma.}
-template renameAll*(style: untyped) {.pragma.}
-template skipPrivate*() {.pragma.}
-template skipPrivateSerializing*() {.pragma.}
-template skipPrivateDeserializing*() {.pragma.}
-template onUnknownKeys*(hook: untyped) {.pragma.}
-
-# Field annotations. defaultValue also applies to the whole record.
-template renamed*(name: untyped) {.pragma.}
-template renameSerialize*(name: untyped) {.pragma.}
-template renameDeserialize*(name: untyped) {.pragma.}
-template aliases*(names: varargs[untyped]) {.pragma.}
-template defaultValue*(value: varargs[untyped]) {.pragma.}
-template skipped*() {.pragma.}
-template skipSerializing*() {.pragma.}
-template skipDeserializing*() {.pragma.}
-template skipSerializeIf*(predicate: untyped) {.pragma.}
-template serializeWith*(writer: untyped) {.pragma.}
-template deserializeWith*(reader: untyped) {.pragma.}
-template deserWith*(codec: untyped) {.pragma.}
-template untagged*() {.pragma.}
-
-# Pass a symbol from this module so the plugin can distinguish our pragmas
-# from unrelated annotations with the same spelling, even after re-export.
-type SersirOrigin* = object
-template writeFlag[T, U](model: typedesc[T]; origin: typedesc[U]): typedesc
+template writeFlag[T, R](model: typedesc[T]; token: typedesc[R]): typedesc
     {.plugin: "plugin/derivecodec".}
-template readFlag[T, U](model: typedesc[T]; origin: typedesc[U]): typedesc
+template readFlag[T, R](model: typedesc[T]; token: typedesc[R]): typedesc
     {.plugin: "plugin/derivecodec".}
 
-# Concepts inspect signatures, not bodies. The plugin returns bool only when
+# Concepts inspect signatures, not bodies. The plugin returns Registration only when
 # the model opts into that direction. Never install a catch-all object codec.
-proc ssWriteFlag*[T: object](x: T): writeFlag(T, SersirOrigin) {.untyped.} =
-  default(writeFlag(T, SersirOrigin))
-proc ssReadFlag*[T: object](x: T): readFlag(T, SersirOrigin) {.untyped.} =
-  default(readFlag(T, SersirOrigin))
-proc ssWriteFlag*[T: object](x: ref T): writeFlag(T, SersirOrigin) {.untyped.} =
-  default(writeFlag(T, SersirOrigin))
-proc ssReadFlag*[T: object](x: ref T): readFlag(T, SersirOrigin) {.untyped.} =
-  default(readFlag(T, SersirOrigin))
+proc ssWriteFlag*[T: object](x: T): writeFlag(T, Registration) {.untyped.} =
+  default(writeFlag(T, Registration))
+proc ssReadFlag*[T: object](x: T): readFlag(T, Registration) {.untyped.} =
+  default(readFlag(T, Registration))
+proc ssWriteFlag*[T: object](x: ref T): writeFlag(ref T, Registration) {.untyped.} =
+  default(writeFlag(ref T, Registration))
+proc ssReadFlag*[T: object](x: ref T): readFlag(ref T, Registration) {.untyped.} =
+  default(readFlag(ref T, Registration))
 
 type
   WriteMarked = concept
-    proc ssWriteFlag(x: Self): bool
+    proc ssWriteFlag(x: Self): Registration
   ReadMarked = concept
-    proc ssReadFlag(x: Self): bool
-
-template ssWriteBody*[T, U](model: typedesc[T]; origin: typedesc[U]; site: static[string])
-    {.plugin: "plugin/derivecodec".}
-template ssReadBody*[T, U](model: typedesc[T]; origin: typedesc[U]; site: static[string])
-    {.plugin: "plugin/derivecodec".}
+    proc ssReadFlag(x: Self): Registration
 
 proc serialize*[ssAdapter: Serializer; T: WriteMarked](ssWriter: var ssAdapter; ssObj: T)
     {.untyped, raises: SerdeFailure.} =
-  ssWriteBody(T, SersirOrigin, "")
+  ssWriteBody(T, "", system)
 
 proc deserialize*[ssAdapter: Deserializer; T: ReadMarked](ssReader: var ssAdapter; ssType: typedesc[T]): T
     {.untyped, raises: SerdeFailure.} =
-  ssReadBody(T, SersirOrigin, "")
+  ssReadBody(T, "", system)
 
 # Register named types, generic families or individual specializations.
 # Emit only the requested overloads; instantiate bodies on demand.

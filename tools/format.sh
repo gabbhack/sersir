@@ -1,11 +1,11 @@
 #!/bin/sh
 # nimpretty is a Nim tool. Check the result with Nimony before committing.
 set -eu
-cd "$(dirname "$0")/.."
+cd "${2:-$(dirname "$0")/..}"
 mode=${1:---check}
 case "$mode" in
   --write|--check) ;;
-  *) echo "usage: $0 [--check|--write]" >&2; exit 2 ;;
+  *) echo "usage: $0 [--check|--write] [package]" >&2; exit 2 ;;
 esac
 pretty=${NIMPRETTY:-nimpretty}
 tmp=$(mktemp -d)

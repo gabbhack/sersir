@@ -26,7 +26,7 @@ Within this version:
 - Bump the protocol before incompatible changes. Test reader and writer
   independently with [conformance fixtures](docs/conformance.md).
 
-Generated symbols, staging slots and `sersir/plugin/*` are implementation
+`sersir/derive`, `sersir/layout`, generated symbols and `sersir/plugin/*` are implementation
 details. Borrowed document APIs are experimental. A model or adapter change
 can still break wire compatibility: field order, aliases, sum tags, numeric
 ranges and limits must be tested separately. Version a persistent wire format
@@ -50,6 +50,23 @@ at its own boundary.
 at compile time. Neither the core nor generated code imports an adapter.
 A format package imports Sersir, not another format. Keep file handles,
 stream buffers, text policies and concrete entry points in that package.
+
+## Import boundaries
+
+| Import | Audience and exports |
+|---|---|
+| `sersir` | Models: [annotations](docs/annotations.md), `deriveSerde`, `deriveSerialize`, `deriveDeserialize`, `encode`, `decode`, `decodeBorrowed`, `Result`, `Ok`, `Err`. |
+| Same import | Codecs: `serialize`, `deserialize`, `readChars`, `readByteSlice`, the protocol and [span/document operations](docs/ownership.md). No blanket `std` exports. |
+| `sersir/protocol` | Adapters: version, `UnknownCount`, `FieldKey`, `Serializer`, `Deserializer`, `Encoder`, `Decoder`, `Serializable`, `Deserializable`, `MapSerializer`, `MapDeserializer`, `ErrorKind`, `SerdeError`, `SerdeFailure`, `reject`, `diagnostic`, `atPath`. No model generator. |
+| `sersir/keys` | Named adapters: `matchField`. |
+| `sersir/maps`, `sersir/series` | Opt-in collection overloads and traversal. |
+| `sersir/conformance` | Adapter tests: [public fixture checks](docs/conformance.md), model API and maps. |
+
+`derive` exports two predicates for generic concept lookup, excluded from the
+facade. Generated skeletons bind implementation symbols at definition time;
+ordinary value codecs and adapter operations use open overload resolution.
+An explicit `deserWith` selects both the witness and its operations in the
+model module. See [hooks](docs/annotations.md#hooks).
 
 ## Implement a model
 
@@ -174,13 +191,16 @@ fallback uses a generated string `case`. See [named fixtures](tests/named.nim).
 
 The [typed plugin](src/sersir/plugin/derivecodec.nim) handles two requests
 before generating a body. For a marker, a concept checks the requested
-direction against the **resolved pragma symbol**. For explicit registration,
+direction against the **resolved pragma symbol**. Its predicate returns a
+private nominal type. The automatic body verifies the marker independently;
+a client procedure of the same name is not a registration. For explicit registration,
 the plugin emits overloads for the listed types. Both paths instantiate the
 same [schema](src/sersir/plugin/schema.nim) and [generator](src/sersir/plugin/generate.nim)
 for a concrete model, adapter and direction. There is no runtime registry.
 
 The plugin requests semantic type declarations from the compiler, including
-specialized ancestors and enum selectors. User expressions remain NIF nodes.
+specialized ancestors and enum selectors. User expressions remain NIF nodes. Recover field annotations from the generic
+declaration if specialization coalesces them; use concrete types and visibility.
 Fixed layouts have constant widths and indices. Conditional
 writers evaluate predicates once. Readers stage fields in `FieldSlot[T]`:
 missing is distinct from present `none`, and neither staging nor extraction
