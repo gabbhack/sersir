@@ -371,3 +371,17 @@ type Node[T] = ref object
 deriveSerialize(Node)
 deriveSerde(Node[int])
 NIM
+reject privateConstructor 'sersir: private field PublicOnly.internal' <<'NIM'
+import sersir, named
+from markedmodels import PublicOnly
+deriveDeserialize(PublicOnly)
+var r = script(@[], @[])
+discard decode(r, PublicOnly)
+NIM
+reject privateDispatch 'sersir: private field HiddenTag.kind' <<'NIM'
+import sersir, named
+from markedmodels import HiddenTag
+deriveSerialize(HiddenTag)
+var w: KeyWriter
+discard encode(w, default(HiddenTag))
+NIM

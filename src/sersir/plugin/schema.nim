@@ -11,7 +11,7 @@ type
     owner*, source*, label*: string
     generic: NifCursor
     depth*: int
-    renameWrite, renameRead, privateWrite, privateRead: bool
+    renameWrite, renameRead, privateWrite, privateRead, reading: bool
     aliases: seq[string]
     strict*, noWrite*, noRead*, hasDefault*, untagged*: bool
     fallback*, predicate*, writer*, reader*, codec*, unknown*: NifCursor
@@ -231,8 +231,10 @@ proc addField(m: var Layout; owner: Options; n: NifCursor; gate: int; discrimina
     o.owner = owner.owner
     o.noWrite = o.noWrite or owner.privateWrite
     o.noRead = o.noRead or owner.privateRead
-  if decl.exported.kind == DotToken and o.owner == "":
-    bad(n, "private field " & o.label & "; register the model in its declaring module or export the field")
+    # Reading constructs even excluded fields. Writing only touches emitted
+    # fields and selectors (including an untagged selector used for dispatch).
+    if o.owner == "" and (owner.reading or discriminator or not o.noWrite):
+      bad(n, "private field " & o.label & "; register the model in its declaring module or export the field")
   o.depth = owner.depth
   if o.untagged:
     if not discriminator: bad(n, "untagged requires a discriminator: " & o.label)
@@ -378,6 +380,7 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
     let owner = decl.sourceModule
     var opts = options(decl.pragmas, spelling(decl.name), origin, true)
     opts.source = owner
+    opts.reading = direction == "deserialize"
     if decl.genericHead.hasMore:
       let head = findTypeDecl(declarations, decl.genericHead.symId)
       if head.hasMore: opts.generic = head.asTypeDecl.body

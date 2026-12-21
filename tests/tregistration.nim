@@ -176,3 +176,11 @@ roundTrip(Payload(n: 4), @[4'u8])
 roundTrip(Link(n: 5), @[5'u8])
 roundTrip(Entry[int](n: 6), @[6'u8])
 roundTrip(Pick[int](n: 7), @[7'u8])
+
+# An external writer can omit a private field without access to it.
+from markedmodels import PublicOnly, PublicWrite, Excluded
+deriveSerialize(PublicOnly, PublicWrite, Excluded)
+var visible, writeOnly, skippedField: KeyWriter
+assert encode(visible, PublicOnly(id: 1)).get(@[]) == @["id"]
+assert encode(writeOnly, PublicWrite(id: 2)).get(@[]) == @["id"]
+assert encode(skippedField, Excluded(id: 3)).get(@[]) == @["id"]

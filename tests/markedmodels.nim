@@ -42,3 +42,18 @@ type Custom* {.serde.} = object
 
 type PrivateBox*[T] = object
   secret: T
+
+type
+  PublicOnly* {.skipPrivate.} = object
+    id*: int
+    internal: string
+  PublicWrite* {.skipPrivateSerializing.} = object
+    id*: int
+    internal: string
+  Excluded* = object
+    id*: int
+    internal {.skipSerializing.}: string
+  HiddenTag* {.skipPrivate.} = object
+    case kind {.untagged.}: bool
+    of true: a*: int
+    else: b*: int
