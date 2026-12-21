@@ -5,27 +5,31 @@ from std/result import Result, Ok, Err
 export markers except ssWriteBody, ssReadBody, ssCheckHook
 export core, borrow, Result, Ok, Err
 
-template writeFlag[T](model: typedesc[T]): typedesc
+# Structural concept lookup also considers client procedures. A matching
+# name and a bool result must not opt an unrelated type into derivation.
+type Registration = object
+
+template writeFlag[T, R](model: typedesc[T]; token: typedesc[R]): typedesc
     {.plugin: "plugin/derivecodec".}
-template readFlag[T](model: typedesc[T]): typedesc
+template readFlag[T, R](model: typedesc[T]; token: typedesc[R]): typedesc
     {.plugin: "plugin/derivecodec".}
 
-# Concepts inspect signatures, not bodies. The plugin returns bool only when
+# Concepts inspect signatures, not bodies. The plugin returns Registration only when
 # the model opts into that direction. Never install a catch-all object codec.
-proc ssWriteFlag*[T: object](x: T): writeFlag(T) {.untyped.} =
-  default(writeFlag(T))
-proc ssReadFlag*[T: object](x: T): readFlag(T) {.untyped.} =
-  default(readFlag(T))
-proc ssWriteFlag*[T: object](x: ref T): writeFlag(T) {.untyped.} =
-  default(writeFlag(T))
-proc ssReadFlag*[T: object](x: ref T): readFlag(T) {.untyped.} =
-  default(readFlag(T))
+proc ssWriteFlag*[T: object](x: T): writeFlag(T, Registration) {.untyped.} =
+  default(writeFlag(T, Registration))
+proc ssReadFlag*[T: object](x: T): readFlag(T, Registration) {.untyped.} =
+  default(readFlag(T, Registration))
+proc ssWriteFlag*[T: object](x: ref T): writeFlag(T, Registration) {.untyped.} =
+  default(writeFlag(T, Registration))
+proc ssReadFlag*[T: object](x: ref T): readFlag(T, Registration) {.untyped.} =
+  default(readFlag(T, Registration))
 
 type
   WriteMarked = concept
-    proc ssWriteFlag(x: Self): bool
+    proc ssWriteFlag(x: Self): Registration
   ReadMarked = concept
-    proc ssReadFlag(x: Self): bool
+    proc ssReadFlag(x: Self): Registration
 
 proc serialize*[ssAdapter: Serializer; T: WriteMarked](ssWriter: var ssAdapter; ssObj: T)
     {.untyped, raises: SerdeFailure.} =

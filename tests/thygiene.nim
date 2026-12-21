@@ -36,3 +36,11 @@ let item = decode(d, Explicit[int, int]).get(default(Explicit[int, int]))
 assert item.ssNif0 == 4 and item.ssValue0 == 6 and d.skipped == 1
 var w: PackedWriter
 assert encode(w, Hit(ssObj: ssIndex)).get(@[]) == @[0'u8, 42]
+
+# Structural concept candidates in the client cannot opt a model in.
+type Data = object
+  id: int
+proc ssWriteFlag(d: Data): bool = false
+proc ssReadFlag(d: Data): bool = false
+when Data is Serializable[PackedWriter]: {.error: "spurious serialize registration".}
+when Data is Deserializable[PackedReader]: {.error: "spurious deserialize registration".}

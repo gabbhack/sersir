@@ -521,7 +521,8 @@ proc register*(dest: var NifBuilder; model: NifCursor; decl, target, source: Typ
   # when invoked in the declaring source file. Instantiation may be elsewhere.
   let here = model.info.filePath
   let local = here != "" and here == source.name.info.filePath
-  let site = c.literal(if local: source.sourceModule else: "")
+  # Reserve the empty site for the automatic (pragma-checked) entry point.
+  let site = c.literal(if local: source.sourceModule else: "<external>")
   let modelName = c.slot(model)
   let typ = if decl.isGeneric: "ssModel" else: modelName
   let params = if decl.isGeneric: "; ssModel: " & modelName else: ""

@@ -366,8 +366,11 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
               origin, direction, site: string): Schema {.raises: SchemaError.} =
   # The compiler already instantiated each base, including constrained and
   # static parameters. Visit the base first to preserve positional order.
-  let automatic = hierarchy[0].marked(origin, direction)
-  let registration = if automatic: hierarchy[0].sourceModule else: site
+  # Only explicit overloads supply a registration site. Check the pragma
+  # again here: a structural concept match is not authorization to derive.
+  if site == "" and not hierarchy[0].marked(origin, direction):
+    bad(model, "missing " & direction & " registration for " & spelling(hierarchy[0].name))
+  let registration = if site == "": hierarchy[0].sourceModule else: site
   result = Schema(model: model, location: hierarchy[0].name.info, name: spelling(hierarchy[0].name))
   var parts: seq[Part] = @[]
   for i in countdown(hierarchy.high, 0):

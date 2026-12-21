@@ -116,7 +116,8 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
       continue
     if op in ["writeFlag", "readFlag"]:
       result = createTree()
-      result.addIdent(if decl.marked(origin, direction): "bool" else: "int")
+      if decl.marked(origin, direction): result.addSubtree anchor
+      else: result.addIdent "int"
       return
     if decl.body.typeKind != ObjectT: bad(arg, "expected an object or ref object")
     if decl.genericHead.hasMore:

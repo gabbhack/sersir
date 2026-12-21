@@ -335,3 +335,9 @@ type User {.serde.} = object
 var w: PackedWriter
 discard encode(w, User(id: 1))
 NIM
+reject unmarkedBody 'sersir: missing serialize registration for Data' <<'NIM'
+import sersir/plugin/markers
+type Data = object
+  id*: int
+ssWriteBody(Data, "")
+NIM
