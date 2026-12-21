@@ -10,7 +10,10 @@
   have separate registrations.
 - Export hooks used across modules from the model module. A type-only import
   suffices, including nested models. Quoted and plain names follow the
-  same rule. See [annotations](docs/annotations.md#hooks).
+  same rule. Explicit generic hooks, default operators and field selections
+  bind at the model. Move expressions outside the supported
+  [annotation syntax](docs/annotations.md#presence-and-visibility) into a
+  model-local function rather than relying on client imports.
 - A known field and its aliases share one duplicate check, including fields
   excluded from reading. The error path uses the repeated spelling.
 - Generated helpers, slots and marker predicates are not public API. Use

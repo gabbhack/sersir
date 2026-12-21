@@ -80,11 +80,17 @@ fail. A default never recovers from malformed input or replaces an explicit
 `null`. Pair conditional omission with a read default when needed. A private
 field is not a secret unless you exclude it.
 
-A bare factory name requests `factory[T]()`. A value expression such as
-`high(int)`, `default(int)`, `newSeq[int](3)` or `some(3)` is evaluated
-only when needed. Unqualified names in these expressions resolve in the
-model module, then `system` and `std/opt`. Use a model-local factory for
-expressions that depend on other imports.
+A bare factory name requests `factory[T]()`; a bare constant supplies its
+value. Only a missing or excluded field evaluates its default.
+
+`defaultValue` accepts literals, names, parentheses, calls (including
+`high(int)`, `newSeq[int](3)` and `some(3)`), prefix and infix operators,
+constructors, tuples, array literals and field selection (`settings.n`).
+Names and operators resolve in the model module, then `system`, then
+`std/opt`. Explicit `system` and `opt` qualifiers select those modules.
+A field selector must denote a field, not a call in the importing module.
+For indexing, control flow, method syntax or other imports, put the expression
+in a function beside the model and use `defaultValue: makeDefault()`.
 
 ## Unknown keys
 
@@ -111,12 +117,19 @@ message. Use `var S` / `var D` and declare `{.raises: SerdeFailure.}` if needed.
 the key is a runtime string. The callback may return to skip or call
 `reject(unknownField, message)` to fail.
 
-Declare unqualified hooks, predicates and default providers beside the model.
-Export them for cross-module use. Plain and backtick-quoted names bind to
-the declaring module, even through a nested model. A matching client
-procedure cannot stand in for a private hook. Private hooks work within
-the model module. Explicit module paths must be visible where the codec is
-instantiated. See the [type-only import](../tests/thandlers.nim) and
+Declare hooks and predicates beside the model. Use a plain or backtick-quoted
+name, optionally qualified by the declaring module. Explicit specializations
+such as `skipSerializeIf(omit[int])` and `deserWith(Offset[Tag])` bind both
+the head and its arguments. `deserializeWith(read[int])` calls `read[int](reader)`
+without adding more type arguments. References to model parameters in field
+annotations use the concrete specialization.
+
+Export hooks, default providers and referenced types for cross-module use.
+Importing the outer type is enough; nested models and inherited fields keep
+their own bindings, even when two modules have the same filename. A client
+symbol cannot stand in for a private hook. Private hooks work within the
+model module. See the [binding](../tests/tbinding.nim),
+[type-only import](../tests/thandlers.nim) and
 [transitive import](../tests/ttransitive.nim) tests.
 
 ```nim
