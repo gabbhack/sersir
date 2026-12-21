@@ -1,0 +1,131 @@
+import std/[assertions, result]
+import sersir, named, packed
+from markedmodels import User, Box, Request, Response, make, Local, Base, first, Unmarked, PublicChild
+from markedmodels import Custom, writeShift, readShift
+from otherpragma import ForeignMarker, ForeignField
+
+type Other = object
+  id: int
+when Other is Serializable[PackedWriter]: {.error: "unmarked write".}
+when Other is Deserializable[PackedReader]: {.error: "unmarked read".}
+when Response is Deserializable[PackedReader]: {.error: "write-only type accepted for reading".}
+when Request is Serializable[PackedWriter]: {.error: "read-only type accepted for writing".}
+
+# Only pragmas defined by Sersir can opt a model in or change a wire name.
+when ForeignMarker is Serializable[PackedWriter]: {.error: "foreign write".}
+when ForeignMarker is Deserializable[PackedReader]: {.error: "foreign read".}
+deriveSerialize(ForeignField)
+var unrelated: KeyWriter
+assert encode(unrelated, ForeignField(value: 6)).get(@[]) == @["value"]
+
+var keys: KeyWriter
+assert encode(keys, make()).get(@[""]) == @["user_id", "n"]
+var fields = script(@["password", "user_id"], @[42, 7])
+let user = decode(fields, User).get(default(User))
+assert user.userId == 7 and user.visits == 3 and user.password == 42
+
+var w: PackedWriter
+let bytes = encode(w, Box[Response](item: Response(id: 5, token: "secret"))).get(@[0'u8])
+assert bytes == @[5'u8]
+var d = reader(bytes)
+assert decode(d, Box[Request]).get(default(Box[Request])).item.id == 5
+
+# A type-only import must not require exporting the fields of a registered type.
+var localReader = reader(@[3'u8])
+let local = decode(localReader, Local).get(default(Local))
+var localWriter: PackedWriter
+assert encode(localWriter, local).get(@[]) == @[3'u8]
+
+var inheritedReader = reader(@[1'u8, 2])
+let inherited = decode(inheritedReader, PublicChild).get(default(PublicChild))
+var inheritedWriter: PackedWriter
+assert encode(inheritedWriter, inherited).get(@[]) == @[1'u8, 2]
+
+type Child {.serde.} = object of Base[int]
+  last: int
+var childReader = reader(@[4'u8, 8])
+let child = decode(childReader, Child).get(default(Child))
+assert first(child) == 4 and child.last == 8
+var childWriter: PackedWriter
+assert encode(childWriter, child).get(@[]) == @[4'u8, 8]
+
+type
+  Number[T: SomeSignedInt] = object
+    n: T
+  Fixed[N: static[int]] = object
+    items: array[N, byte]
+  Selected[T] = object
+    item: T
+  Outcome[T] = object
+    case
+    of Success: val: T
+    of Failure: discard
+  Alias = Outcome[int]
+  Profile {.renameAll(SnakeCase).} = object
+    userId: int
+  Output {.serdeOptions(renameAll(SnakeCase), skipPrivate).} = object
+    publicId*: int
+    hidden: int
+  Input {.defaultValue: 9.} = object
+    x {.aliases("n").}: int
+
+# No opt-in required in the imported type's own source.
+deriveSerde(Unmarked, Number, Fixed, Selected[int], Outcome, Profile)
+deriveSerialize(Output)
+deriveDeserialize(Input)
+when Selected[bool] is Serializable[PackedWriter]: {.error: "unregistered specialization".}
+when Output is Deserializable[PackedReader]: {.error: "write-only registration".}
+when Input is Serializable[PackedWriter]: {.error: "read-only registration".}
+
+var namedOut: KeyWriter
+assert encode(namedOut, Output(publicId: 6, hidden: 7)).get(@[]) == @["public_id"]
+var namedProfile: KeyWriter
+assert encode(namedProfile, Profile(userId: 7)).get(@[]) == @["user_id"]
+var profileIn = script(@["user_id"], @[7])
+assert decode(profileIn, Profile).get(default(Profile)).userId == 7
+var namedIn = script(@["n"], @[6])
+assert decode(namedIn, Input).get(default(Input)).x == 6
+var missing = script(@[], @[])
+assert decode(missing, Input).get(default(Input)).x == 9
+
+template roundTrip(value, wire: untyped) {.untyped.} =
+  block:
+    var writer = default(PackedWriter)
+    let bytes = encode(writer, value).get(@[])
+    assert bytes == wire
+    var input = reader(bytes)
+    case decode(input, typeof(value))
+    of Ok(item):
+      var again = default(PackedWriter)
+      assert encode(again, item).get(@[]) == wire
+    of Err(e): assert false, e.message
+
+roundTrip(Unmarked(value: 3), @[3'u8])
+roundTrip(Number[int8](n: 7), @[7'u8])
+roundTrip(Fixed[2](items: [5'u8, 8]), @[2'u8, 5, 8])
+roundTrip(Selected[int](item: 5), @[5'u8])
+roundTrip(Alias.Success(val: 2), @[0'u8, 2])
+roundTrip(Custom(id: 5), @[6'u8])
+
+# Direction markers carry options without competing with codec calls.
+type
+  Summary {.serialize(renameAll(SnakeCase)).} = object
+    entryId: int
+  Incoming {.deserialize(defaultValue(11)).} = object
+    count: int
+
+var summaryWriter: KeyWriter
+assert encode(summaryWriter, Summary(entryId: 7)).get(@[]) == @["entry_id"]
+var emptyInput = script(@[], @[])
+assert decode(emptyInput, Incoming).get(default(Incoming)).count == 11
+
+# Override the explicit reader's strict default with a callback.
+var lastKey {.threadvar.}: string
+proc report(model, key: string) = lastKey = model & "." & key
+type OpenRecord {.onUnknownKeys(report).} = object
+  value: int
+
+deriveDeserialize(OpenRecord)
+var extra = script(@["extra", "value"], @[2, 4])
+assert decode(extra, OpenRecord).get(default(OpenRecord)).value == 4
+assert lastKey == "OpenRecord.extra" and extra.skipped == 1

@@ -1,0 +1,27 @@
+#!/bin/sh
+# nimpretty is a Nim tool. Check the result with Nimony before committing.
+set -eu
+cd "$(dirname "$0")/.."
+mode=${1:---check}
+case "$mode" in
+  --write|--check) ;;
+  *) echo "usage: $0 [--check|--write]" >&2; exit 2 ;;
+esac
+pretty=${NIMPRETTY:-nimpretty}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+status=0
+find src tests bench -type f -name '*.nim' > "$tmp/files"
+while IFS= read -r file; do
+  rm -f "$tmp/out.nim"
+  "$pretty" --indent:2 --maxLineLen:120 --out:"$tmp/out.nim" "$file" </dev/null
+  if ! cmp -s "$file" "$tmp/out.nim"; then
+    if [ "$mode" = --write ]; then
+      cp "$tmp/out.nim" "$file"
+    else
+      echo "needs formatting: $file" >&2
+      status=1
+    fi
+  fi
+done < "$tmp/files"
+exit "$status"

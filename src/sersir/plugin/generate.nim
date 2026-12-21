@@ -7,11 +7,11 @@ import schema
 type Code = object
   base: int
   text: string
-  slots: seq[NifCursor]
+  slots: seq[tuple[node: NifCursor, depth: int]]
 
-proc slot(c: var Code; n: NifCursor): string =
+proc slot(c: var Code; n: NifCursor; depth = 0): string =
   result = "ssNif" & $c.slots.len
-  c.slots.add n
+  c.slots.add (node: n, depth: depth)
 
 proc literal(c: var Code; value: string): string =
   var tree = createTree()
@@ -27,43 +27,40 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: Code) =
   if n.kind == Ident and n.identText.startsWith("ssNif"):
     var i = 0
     discard parseInt(n.identText, i, 5)
-    dest.addSubtree c.slots[i]
+    dest.addSubtree c.slots[i].node
   elif n.kind == TagLit:
     dest.openTree(n.tagId, n.info)
     for child in n.children: dest.splice(child, c)
+    # A resolved constructor key is (kv symbol value [baseDepth]). Nimony
+    # computes the depth itself only for keys that are still identifiers.
+    if n.tagText == "kv" and n.firstChild.kind == Ident and n.firstChild.identText.startsWith("ssNif"):
+      var i = 0
+      discard parseInt(n.firstChild.identText, i, 5)
+      if c.slots[i].depth > 0: dest.addIntLit c.slots[i].depth
     dest.closeTree()
   else: dest.addSubtree n
 
-proc signature(c: var Code; m: Schema; writing: bool; branch = -1): string =
-  var params = if writing: "ssAdapter: Serializer" else: "ssAdapter: Deserializer"
-  var args: seq[string] = @[]
-  for param in m.decl.typevars.children:
-    let p = param.asLocal
-    let name = c.slot(p.name)
-    params.add "; " & name
-    if p.typ.kind != DotToken: params.add ": " & c.slot(p.typ)
-    args.add name
-  let suffix = " {.untyped, raises: SerdeFailure.} ="
-  result = c.slot(m.decl.name)
-  if args.len != 0: result.add "[" & args.join(", ") & "]"
-  if branch >= 0:
-    var extra = ""
-    for i, f in m.layouts[branch].fields:
-      if f.payload: extra.add "; ssPayload" & $i & ": " & c.slot(f.decl.typ)
-    c.line(0, "proc ssWriteBranch" & $branch & "[" & params & "](ssWriter: var ssAdapter; ssObj: " & result & extra & ")" & suffix)
-  elif writing and m.layouts[0].ctor.hasMore:
-    c.line(0, "proc serialize*[" & params & "](ssWriter: var ssAdapter; ssObj: " & result & ") {.raises: SerdeFailure.} =")
-  elif writing:
-    c.line(0, "proc serialize*[" & params & "](ssWriter: var ssAdapter; ssObj: " & result & ")" & suffix)
-  else:
-    c.line(0, "proc deserialize*[" & params & "](ssReader: var ssAdapter; ssType: typedesc[" & result & "]): " & result & suffix)
+proc name(c: var Code; field: Field): string =
+  var tree = createTree()
+  if field.opts.owner != "": tree.addSymUse(field.decl.name.symId, field.decl.name.info)
+  else: tree.addIdent field.name
+  result = c.slot(snapshot(tree), if field.opts.owner != "": field.opts.depth else: 0)
 
 func gate(id: int): string =
   if id == 0: "true" else: "ssGate" & $id
 
-proc access(c: var Code; f: Field; i: int): string =
-  if f.payload: result = "ssPayload" & $i
-  else: result = "ssObj." & c.slot(f.decl.name)
+proc access(c: var Code; f: Field): string =
+  if f.opts.owner == "" and not (f.payload and f.decl.exported.kind != DotToken):
+    return "ssObj." & c.name(f)
+  # As in Nimony's reflection, keep the access tied to the declaring module.
+  # Only an owner who opted into derivation can authorize private access.
+  var tree = createTree()
+  tree.withTree DotX, f.decl.name.info:
+    tree.addIdent "ssObj"
+    tree.addSymUse(f.decl.name.symId, f.decl.name.info)
+    tree.addIntLit f.opts.depth
+    if f.opts.owner != "": tree.addStrLit f.opts.owner
+  result = c.slot(snapshot(tree))
 
 func tagPrefix(m: Layout): bool = m.choices.len != 0 and not m.namedOnly
 
@@ -74,8 +71,8 @@ proc select(c: var Code; choice: Choice; selector: string; indent: int) =
     for label in arm.labels: labels.add c.slot(label)
     c.line(indent, "of " & labels.join(", ") & ": " & gate(arm.id) & " = true")
 
-proc writeValue(c: var Code; f: Field; i, indent: int) =
-  let v = c.access(f, i)
+proc writeValue(c: var Code; f: Field; indent: int) =
+  let v = c.access(f)
   if f.opts.codec.hasMore:
     c.line(indent, "serialize(" & c.slot(f.opts.codec) & ", " & v & ", ssWriter)")
   elif f.opts.writer.hasMore:
@@ -89,11 +86,11 @@ proc writeRecord(c: var Code; m: Layout) =
   for choice in m.choices:
     let tag = m.fields[choice.tag]
     c.line(2, "if " & gate(tag.gate) & ":")
-    c.select(choice, "ssObj." & c.slot(tag.decl.name), 4)
+    c.select(choice, c.access(tag), 4)
     if m.tagPrefix:
       c.line(4, "when not compiles(ssWriter.namedFields()):")
       c.line(6, "atPath(" & c.literal(tag.output) & "):")
-      c.writeValue(tag, choice.tag, 8)
+      c.writeValue(tag, 8)
   # Static layouts need neither a counting pass nor runtime inclusion flags.
   var fixed = m.choices.len == 0
   var width = 0
@@ -109,7 +106,7 @@ proc writeRecord(c: var Code; m: Layout) =
       let key = c.literal(f.output)
       c.line(2, "atPath(" & key & "):")
       c.line(4, "ssWriter.writeField(" & $index & ", " & key & ")")
-      c.writeValue(f, i, 4)
+      c.writeValue(f, 4)
       inc index
     c.line(2, "ssWriter.endRecord()")
     return
@@ -120,7 +117,7 @@ proc writeRecord(c: var Code; m: Layout) =
     if m.tagPrefix and f.discriminator: includeIf.add " and compiles(ssWriter.namedFields())"
     if f.opts.predicate.hasMore:
       let pred = c.slot(f.opts.predicate)
-      includeIf.add " and not " & pred & "(" & c.access(f, i) & ")"
+      includeIf.add " and not " & pred & "(" & c.access(f) & ")"
     c.line(2, "let ssWrite" & $i & " = " & includeIf)
     c.line(2, "if ssWrite" & $i & ": inc ssCount")
   c.line(2, "ssWriter.beginRecord(ssCount)")
@@ -131,35 +128,27 @@ proc writeRecord(c: var Code; m: Layout) =
     c.line(2, "if ssWrite" & $i & ":")
     c.line(4, "atPath(" & key & "):")
     c.line(6, "ssWriter.writeField(ssIndex, " & key & ")")
-    c.writeValue(f, i, 6)
+    c.writeValue(f, 6)
     c.line(4, "inc ssIndex")
   c.line(2, "ssWriter.endRecord()")
 
 proc emitWriter(c: var Code; schema: Schema) =
   if not schema.layouts[0].ctor.hasMore:
-    discard c.signature(schema, true)
     c.writeRecord(schema.layouts[0])
     return
-  # Bind patterns here, not in an untyped generic at the client site. The
-  # client may import only the enclosing model, not its branch names.
-  for index, m in schema.layouts:
-    discard c.signature(schema, true, index)
-    let name = c.literal(m.wire)
-    c.line(2, "atPath(" & name & "):")
-    c.line(4, "openVariant(ssWriter, " & name & ", " & $index & ")")
-    c.base = 2
-    c.writeRecord(m)
-    c.base = 0
-    c.line(4, "closeVariant(ssWriter)")
-  discard c.signature(schema, true)
+  # Match the resolved enum symbol. A binding pattern re-resolves the label
+  # by name and fails if a client imports the type without its constructors.
+  # Guard every payload read with the exact branch declaring the field.
   c.line(2, "case ssObj")
   for index, m in schema.layouts:
-    var bindings: seq[string] = @[]
-    for i, f in m.fields:
-      if f.payload: bindings.add c.access(f, i)
-    c.line(2, "of " & c.slot(m.ctor) & "(" & bindings.join(", ") & "):")
-    let args = @["ssWriter", "ssObj"] & bindings
-    c.line(4, "ssWriteBranch" & $index & "(" & args.join(", ") & ")")
+    c.line(2, "of " & c.slot(m.ctor) & ":")
+    let name = c.literal(m.wire)
+    c.line(4, "atPath(" & name & "):")
+    c.line(6, "openVariant(ssWriter, " & name & ", " & $index & ")")
+    c.base += 4
+    c.writeRecord(m)
+    c.base -= 4
+    c.line(6, "closeVariant(ssWriter)")
 
 type Spelling = tuple[name: string, slot: int]
 func compareNames(a, b: Spelling): int = cmp(a.name, b.name)
@@ -239,7 +228,7 @@ proc readValue(c: var Code; f: Field; i, indent: int) =
     c.line(indent, store & "deserialize(" & c.slot(f.opts.codec) & ", ssReader))")
   elif f.opts.reader.hasMore:
     let hook = c.slot(f.opts.reader)
-    let generic = hook & "[" & c.slot(f.decl.typ) & ", ssAdapter](ssReader)"
+    let generic = hook & "[" & c.slot(f.decl.typ) & ", typeof(ssReader)](ssReader)"
     c.line(indent, "when compiles(" & generic & "): " & store & generic & ")")
     c.line(indent, "else: " & store & hook & "(ssReader))")
   else:
@@ -281,7 +270,8 @@ proc emitRead(c: var Code; schema: Schema; m: Layout) =
   c.line(6, "else:")
   if schema.opts.unknown.hasMore:
     c.line(8, c.slot(schema.opts.unknown) & "(" & c.literal(schema.name) & ", ssPath)")
-  c.line(8, "ignoreValue(ssReader)")
+  if schema.strict: c.line(8, "reject(unknownField, \"unknown field\")")
+  else: c.line(8, "ignoreValue(ssReader)")
   c.line(4, "inc ssIndex")
 
 proc fieldValue(c: var Code; f: Field; i, indent: int): string =
@@ -332,7 +322,7 @@ proc construct(c: var Code; m: Layout; model: string; indent, start: int;
         let selected = c.slot(label)
         let test = if f.opts.untagged: $arm.id else: selected
         c.line(indent, "of " & test & ":")
-        let tag = c.slot(f.decl.name) & ": " & selected
+        let tag = c.name(f) & ": " & selected
         c.construct(m, model, indent+2, i+1, active & @[arm.id], tags & @[tag])
     if f.opts.untagged: c.line(indent, "else: reject(invalidValue, \"missing branch evidence\")")
     return
@@ -344,7 +334,7 @@ proc construct(c: var Code; m: Layout; model: string; indent, start: int;
         c.line(indent+2, "atPath(" & c.literal(f.inputs[0]) & "): reject(invalidValue, \"inactive field\")")
     elif not f.discriminator:
       let item = c.fieldValue(f, i, indent)
-      fields.add c.slot(f.decl.name) & ": " & item
+      fields.add c.name(f) & ": " & item
   c.line(indent, "result = " & model & "(" & fields.join(", ") & ")")
 
 proc readRecord(c: var Code; schema: Schema; m: Layout; model: string) =
@@ -365,7 +355,7 @@ proc readRecord(c: var Code; schema: Schema; m: Layout; model: string) =
   c.construct(m, model, 2, 0, @[0], @[])
 
 proc emitReader(c: var Code; schema: Schema) =
-  let model = c.signature(schema, false)
+  let model = c.slot(schema.model)
   if not schema.layouts[0].ctor.hasMore:
     c.readRecord(schema, schema.layouts[0], model)
     return
@@ -375,19 +365,43 @@ proc emitReader(c: var Code; schema: Schema) =
   for index, m in schema.layouts:
     c.line(2, "of " & $index & ":")
     c.line(4, "atPath(" & names[index] & "):")
-    c.base = 4
+    c.base += 4
     let ctor = model & "." & c.slot(m.ctor)
     c.readRecord(schema, m, ctor)
-    c.base = 0
+    c.base -= 4
     c.line(4, "finishVariant(ssReader, " & names[index] & ")")
   c.line(2, "else: reject(invalidValue, \"unknown variant\")")
 
-proc generate*(dest: var NifBuilder; m: Schema) =
-  if m.layouts.len == 0: return
-  var code = default(Code)
-  code.emitWriter(m)
-  code.emitReader(m)
-  let parsed = parseStmt(code.text, m.decl.name.info)
-  if parsed.stmtKind != StmtsS: dest.addSubtree parsed
-  else:
-    for stmt in parsed.children: dest.splice(stmt, code)
+proc generate*(dest: var NifBuilder; m: Schema; writing: bool) =
+  # Both entry points instantiate exactly one direction for a concrete model.
+  var code = Code(base: -2)
+  if writing: code.emitWriter(m)
+  else: code.emitReader(m)
+  dest.splice(parseStmt(code.text, m.model.info), code)
+
+proc register*(dest: var NifBuilder; model: NifCursor; decl: TypeDecl;
+               writing, reading: bool) =
+  # Explicit opt-in only declares overloads. Their bodies use the same typed
+  # plugin as marked models, after Nimony has specialized all parameters.
+  var c = default(Code)
+  # An explicit derive is allowed to see the owner's private fields only
+  # when invoked in the declaring source file. Instantiation may be elsewhere.
+  let here = model.info.filePath
+  let local = here != "" and here == decl.name.info.filePath
+  let site = c.literal(if local: decl.sourceModule else: "")
+  let modelName = c.slot(model)
+  let typ = if decl.isGeneric: "ssModel" else: modelName
+  let params = if decl.isGeneric: "; ssModel: " & modelName else: ""
+  let body = " {.untyped, raises: SerdeFailure.} ="
+  if writing:
+    c.line(0, "proc serialize*[ssAdapter: Serializer" & params &
+        "](ssWriter: var ssAdapter; ssObj: " & typ & ")" & body)
+    c.line(2, "ssWriteBody(" & typ & ", SersirOrigin, " & site & ")")
+  if reading:
+    c.line(0, "proc deserialize*[ssAdapter: Deserializer" & params &
+        "](ssReader: var ssAdapter; ssType: typedesc[" & typ & "]): " & typ & body)
+    c.line(2, "ssReadBody(" & typ & ", SersirOrigin, " & site & ")")
+  let code = parseStmt(c.text, model.info)
+  if code.stmtKind == StmtsS:
+    for item in code.children: dest.splice(item, c)
+  else: dest.splice(code, c)

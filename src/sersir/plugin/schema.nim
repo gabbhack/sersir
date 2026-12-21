@@ -1,4 +1,5 @@
-## Parse the original NIF first; then resolve names and validate the wire schema.
+## Validate a specialized, semantic NIF declaration. Keep field types and
+## constructor symbols intact, including those from other modules.
 import plugins
 import std/strutils
 
@@ -6,7 +7,9 @@ type
   SchemaError* = ref object of Exception
     where*: LineInfo
   Options* = object
-    writeName, readName, style: string
+    writeName, readName, style, origin: string
+    owner*: string
+    depth*: int
     renameWrite, renameRead, privateWrite, privateRead: bool
     aliases: seq[string]
     noWrite*, noRead*, hasDefault*, untagged*: bool
@@ -16,34 +19,36 @@ type
     opts*: Options
     name*, output*: string
     inputs*: seq[string]
-    gate*: int             # 0 = shared, otherwise an Arm.id
-    payload*: bool        # bound by a native sum pattern
-    discriminator*: bool
+    gate*: int # 0 = shared, otherwise an Arm.id
+    discriminator*, payload*: bool
   Arm* = object
     id*: int
     labels*: seq[NifCursor]
     empty*: bool
   Choice* = object
-    tag*: int              # field index
+    tag*: int # field index
     arms*: seq[Arm]
   Layout* = object
-    ctor*: NifCursor       # empty for a regular object
+    ctor*: NifCursor # empty for a regular object
     wire*: string
     fields*: seq[Field]
     choices*: seq[Choice]
     gates*: int
     namedOnly*: bool
   Schema* = object
-    decl*: TypeDecl
+    model*: NifCursor
+    strict*: bool
     name*: string
     opts*: Options
     layouts*: seq[Layout]
 
-proc bad(n: NifCursor; msg: string) {.raises: SchemaError, noreturn.} =
-  raise SchemaError(msg: "serde: " & msg, where: n.info)
+proc bad*(n: NifCursor; msg: string) {.raises: SchemaError, noreturn.} =
+  raise SchemaError(msg: "sersir: " & msg, where: n.info)
 
 proc spelling*(n: NifCursor): string {.raises: SchemaError.} =
+  if n.kind in {Symbol, SymbolDef}: return n.symId.symBasename
   if n.kind == Ident: return n.identText
+  if n.kind == TagLit and n.tagText in ["true", "false"]: return n.tagText
   if n.kind == TagLit and n.tagText == "quoted":
     let c = n.firstChild
     if c.kind == Ident: return c.identText
@@ -83,14 +88,47 @@ proc wireName(n: NifCursor; name: string): string {.raises: SchemaError.} =
   if n.kind == StrLit: return n.stringValue
   result = restyle(name, styleName(n))
 
-proc options(pragmas: NifCursor; name: string; onType: bool): Options {.raises: SchemaError.} =
-  result = default(Options)
+func moduleId*(s: string): string = s[s.rfind('.') + 1 .. ^1]
+
+proc annotation(p: NifCursor; origin: string): string =
+  if p.kind == TagLit and p.tagText == "pragma" and p.firstChild.kind == Symbol:
+    let sym = p.firstChild.symId
+    if moduleId(sym.symText) == origin: return sym.symBasename
+  result = ""
+
+proc marked*(decl: TypeDecl; origin, direction: string): bool =
+  for p in decl.pragmas.children:
+    if annotation(p, origin) in ["serde", direction]: return true
+  result = false
+
+proc sourceModule*(decl: TypeDecl): string =
+  # A specialization may be emitted in a client module. Use the symbol of
+  # the generic declaration to identify the owner of the source fields.
+  if decl.typevars.kind == TagLit and decl.typevars.tagText == "at":
+    result = moduleId(decl.typevars.firstChild.symText)
+  else:
+    result = moduleId(decl.name.symText)
+
+proc options(pragmas: NifCursor; name, origin: string; onType: bool): Options {.raises: SchemaError.} =
+  result = Options(origin: origin)
   var used: seq[string] = @[]
+  var nodes: seq[NifCursor] = @[]
   for p in pragmas.children:
+    let key = annotation(p, origin)
+    if key == "": continue
+    if key in ["serde", "serialize", "deserialize", "serdeOptions"]:
+      if not onType: bad(p, "expected a type annotation")
+      var arg = p.firstChild
+      skip arg
+      while arg.hasMore:
+        nodes.add arg
+        skip arg
+    else: nodes.add p
+  for p in nodes:
     var head = p
     var args: seq[NifCursor] = @[]
     if p.kind == TagLit:
-      if p.tagText notin ["call", "kv"]: bad(p, "expected a pragma")
+      if p.tagText notin ["call", "kv", "pragma"]: bad(p, "expected a pragma")
       head = p.firstChild
       var a = head
       skip a
@@ -98,10 +136,10 @@ proc options(pragmas: NifCursor; name: string; onType: bool): Options {.raises: 
         args.add a
         skip a
     let key = spelling(head)
-    if onType and key in ["inheritable", "final", "acyclic"]: continue
     if key in used: bad(p, "duplicate pragma " & key)
     used.add key
-    let needsType = key in ["skipPrivate", "skipPrivateSerializing", "skipPrivateDeserializing", "renameAll", "onUnknownKeys"]
+    let needsType = key in ["skipPrivate", "skipPrivateSerializing", "skipPrivateDeserializing",
+                            "renameAll", "onUnknownKeys"]
     if key != "defaultValue" and needsType != onType: bad(p, "misplaced pragma " & key)
     case key
     of "skipped", "skipSerializing", "skipDeserializing", "untagged", "skipPrivate",
@@ -145,27 +183,29 @@ proc options(pragmas: NifCursor; name: string; onType: bool): Options {.raises: 
     of "defaultValue":
       result.hasDefault = true
       if args.len == 1: result.fallback = args[0]
-    of "untagged": result.untagged = true
+    of "untagged":
+      if nodes.len != 1: bad(p, "untagged excludes other tag annotations")
+      result.untagged = true
     else: bad(p, "unknown pragma " & key)
   if result.renameRead and result.aliases.len != 0:
     bad(pragmas, "aliases conflicts with renameDeserialize or renamed")
   if result.codec.hasMore and (result.writer.hasMore or result.reader.hasMore):
     bad(pragmas, "deserWith conflicts with directional hooks")
 
-proc addField(m: var Layout; owner: Options; n: NifCursor; gate: int; payload, discriminator: bool) {.raises: SchemaError.} =
-  if n.otherKind != FldU: bad(n, "expected a plain field")
+proc addField(m: var Layout; owner: Options; n: NifCursor; gate: int; discriminator: bool) {.raises: SchemaError.} =
+  if n.otherKind notin {FldU, GfldU}: bad(n, "expected a field")
   let decl = n.asLocal
   let name = spelling(decl.name)
-  var o = options(decl.pragmas, name, false)
-  if o.untagged:
-    if not discriminator: bad(n, "untagged requires a discriminator")
-    for p in decl.pragmas.children:
-      if p.kind != Ident or p.identText != "untagged": bad(p, "untagged excludes other tag annotations")
-    o.noWrite = true
-    o.noRead = true
+  var o = options(decl.pragmas, name, owner.origin, false)
   if decl.exported.kind == DotToken:
+    o.owner = owner.owner
     o.noWrite = o.noWrite or owner.privateWrite
     o.noRead = o.noRead or owner.privateRead
+  o.depth = owner.depth
+  if o.untagged:
+    if not discriminator: bad(n, "untagged requires a discriminator")
+    o.noWrite = true
+    o.noRead = true
   if discriminator and not o.untagged and (o.noWrite or o.noRead or o.predicate.hasMore):
     bad(n, "cannot skip a discriminator; use untagged")
   if not o.hasDefault and not discriminator:
@@ -186,106 +226,35 @@ proc addField(m: var Layout; owner: Options; n: NifCursor; gate: int; payload, d
       if key in other.inputs: bad(n, "duplicate read name: " & key)
   if o.noRead != o.noWrite or o.predicate.hasMore: m.namedOnly = true
   m.fields.add Field(name: name, decl: decl, opts: o, inputs: inputs, output: output,
-    gate: gate, payload: payload, discriminator: discriminator)
+    gate: gate, discriminator: discriminator)
 
-type
-  Binding = object
-    key: string
-    value: NifCursor
-  Part = object
-    owner: Options
-    body: NifCursor
-
-proc substitute(dest: var NifBuilder; n: NifCursor; env: seq[Binding]) =
-  # Substitute type arguments simultaneously, not by repeated text replacement.
-  if n.kind == Ident:
-    for b in env:
-      if n.identText == b.key:
-        dest.addSubtree b.value
-        return
-  if n.otherKind == FldU:
-    let f = n.asLocal
-    dest.withTree FldU, n.info:
-      dest.addSubtree f.name
-      dest.addSubtree f.exported
-      dest.substitute(f.pragmas, env)
-      dest.substitute(f.typ, env)
-      dest.substitute(f.val, env)
-  elif n.kind == TagLit:
-    dest.openTree(n.tagId, n.info)
-    for child in n.children: dest.substitute(child, env)
-    dest.closeTree()
-  else: dest.addSubtree n
-
-proc specialize(n: NifCursor; env: seq[Binding]): NifCursor =
-  if env.len == 0: return n
-  var tree = createTree()
-  tree.substitute(n, env)
-  result = snapshot(tree)
-
-proc lookup(declarations: NifCursor; name: string): NifCursor {.raises: SchemaError.} =
-  for n in declarations.children:
-    if n.stmtKind == TypeS and spelling(n.asTypeDecl.name) == name: return n
-  result = default(NifCursor)
-
-proc collect(parts: var seq[Part]; declarations: NifCursor; decl: TypeDecl;
-             env: seq[Binding]; path: seq[string]) {.raises: SchemaError.} =
-  let name = spelling(decl.name)
-  if name in path: bad(decl.name, "inheritance cycle at " & name)
-  var body = decl.body
-  if body.typeKind == RefT: body = body.firstChild
-  if body.typeKind != ObjectT: bad(body, "expected an object, ref object or enum")
-  body = specialize(body, env)
-  let parent = body.firstChild
-  if parent.kind != DotToken:
-    var base = parent
-    var args: seq[NifCursor] = @[]
-    if parent.kind == TagLit and parent.tagText == "at":
-      base = parent.firstChild
-      var a = base
-      skip a
-      while a.hasMore:
-        args.add a
-        skip a
-    let parentName = spelling(base)
-    if parentName != "RootObj":
-      let node = lookup(declarations, parentName)
-      if not node.hasMore: bad(base, "declare base " & parentName & " in the same serde block")
-      let ancestor = node.asTypeDecl
-      var bindings: seq[Binding] = @[]
-      for param in ancestor.typevars.children:
-        let local = param.asLocal
-        var arg = local.val
-        if bindings.len < args.len: arg = args[bindings.len]
-        elif arg.kind != DotToken: arg = specialize(arg, bindings)
-        else: bad(parent, "missing base type argument")
-        bindings.add Binding(key: spelling(local.name), value: arg)
-      if bindings.len < args.len: bad(parent, "extra base type argument")
-      parts.collect(declarations, ancestor, bindings, path & @[name])
-  parts.add Part(owner: options(specialize(decl.pragmas, env), name, true), body: body)
-
-proc labelName(n: NifCursor): string {.raises: SchemaError.} =
-  if n.kind == TagLit and n.tagText == "dot": return spelling(n.asDot.field)
-  result = spelling(n)
+type Part = object
+  owner: Options
+  body: NifCursor
 
 proc ident(name: string): NifCursor =
   var t = createTree()
   t.addIdent name
   result = snapshot(t)
 
+proc symbol(n: NifCursor): NifCursor =
+  var t = createTree()
+  t.addSymUse n.symId, n.info
+  result = snapshot(t)
+
 proc remaining(tag, declarations: NifCursor; arms: seq[Arm]): seq[NifCursor] {.raises: SchemaError.} =
   # A constant selector lets the constructor initialize only live fields.
   var names: seq[NifCursor] = @[]
-  if tag.kind == Ident and tag.identText == "bool":
+  if tag.typeKind == BoolT:
     names = @[ident("false"), ident("true")]
-  elif tag.kind == Ident:
-    let node = lookup(declarations, tag.identText)
+  elif tag.kind == Symbol:
+    let node = findTypeDecl(declarations, tag.symId)
     if node.hasMore and node.asTypeDecl.body.typeKind == EnumT:
       for item in node.asTypeDecl.body.children:
-        if item.kind == TagLit: names.add item.asLocal.name
+        if item.tagText == "efld": names.add symbol(item.asLocal.name)
   var used: seq[string] = @[]
   for arm in arms:
-    for label in arm.labels: used.add labelName(label)
+    for label in arm.labels: used.add spelling(label)
   result = @[]
   for name in names:
     if spelling(name) notin used: result.add name
@@ -300,7 +269,7 @@ proc addCase(m: var Layout; declarations: NifCursor; owner: Options;
     bad(n, "native sum case must be at object level")
   let idx = m.choices.len
   let tag = m.fields.len
-  m.addField(owner, part, gate, false, true)
+  m.addField(owner, part, gate, true)
   m.choices.add Choice(tag: tag)
   let inferred = m.fields[tag].opts.untagged
   if inferred: m.namedOnly = true
@@ -315,7 +284,7 @@ proc addCase(m: var Layout; declarations: NifCursor; owner: Options;
       skip body
     else:
       arm.labels = remaining(m.fields[tag].decl.typ, declarations, m.choices[idx].arms)
-      if arm.labels.len == 0: bad(part, "else needs a bool or an enum declared in this serde block")
+      if arm.labels.len == 0: bad(part, "else needs a bool or enum selector")
     if inferred and arm.labels.len != 1: bad(part, "untagged needs one selector per branch")
     let first = m.fields.len
     m.addItem(declarations, owner, body, arm.id, false)
@@ -336,14 +305,16 @@ proc addCase(m: var Layout; declarations: NifCursor; owner: Options;
 
 proc addItem(m: var Layout; declarations: NifCursor; owner: Options;
              n: NifCursor; gate: int; payload: bool) {.raises: SchemaError.} =
-  if n.otherKind == FldU: m.addField(owner, n, gate, payload, false)
+  if n.otherKind in {FldU, GfldU}:
+    m.addField(owner, n, gate, false)
+    m.fields[^1].payload = payload
   elif n.stmtKind == StmtsS:
     for item in n.children: m.addItem(declarations, owner, item, gate, payload)
   elif n.stmtKind == CaseS and not payload: m.addCase(declarations, owner, n, gate)
   elif n.kind != TagLit or n.tagText != "nil": bad(n, "expected a field or case")
 
 proc native(n: NifCursor): bool =
-  result = n.stmtKind == CaseS and n.firstChild.asLocal.name.kind == DotToken
+  result = n.stmtKind == CaseS and n.firstChild.asLocal.name.symId.symBasename == "`kind"
 
 proc layout(parts: seq[Part]; declarations, ctor, payload: NifCursor): Layout {.raises: SchemaError.} =
   result = Layout(ctor: ctor)
@@ -357,18 +328,25 @@ proc layout(parts: seq[Part]; declarations, ctor, payload: NifCursor): Layout {.
       else: result.addItem(declarations, part.owner, item, 0, false)
       skip item
 
-proc analyze*(n, declarations: NifCursor): Schema {.raises: SchemaError.} =
-  if n.stmtKind != TypeS: bad(n, "only type declarations belong in a serde block")
-  let decl = n.asTypeDecl
-  result = Schema(decl: decl, name: spelling(decl.name))
-  if decl.body.typeKind == EnumT:
-    if decl.pragmas.kind != DotToken: bad(decl.name, "annotations require an object declaration")
-    return
-  if decl.body.kind == Ident or (decl.body.kind == TagLit and decl.body.tagText in ["at", "dot"]):
-    bad(decl.name, "declare aliases in a client module, outside serde")
+proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
+              origin, direction, site: string): Schema {.raises: SchemaError.} =
+  # The compiler already instantiated each base, including constrained and
+  # static parameters. Visit the base first to preserve positional order.
+  let automatic = hierarchy[0].marked(origin, direction)
+  let registration = if automatic: hierarchy[0].sourceModule else: site
+  result = Schema(model: model, name: spelling(hierarchy[0].name))
   var parts: seq[Part] = @[]
-  parts.collect(declarations, decl, @[], @[])
-  result.opts = parts[parts.len-1].owner
+  for i in countdown(hierarchy.high, 0):
+    let decl = hierarchy[i]
+    let owner = decl.sourceModule
+    var opts = options(decl.pragmas, spelling(decl.name), origin, true)
+    opts.depth = i
+    # The registering module can see its own ancestors' private fields.
+    # An external ancestor must opt in itself for the requested direction.
+    if owner == registration or decl.marked(origin, direction): opts.owner = owner
+    parts.add Part(owner: opts, body: decl.body)
+  result.opts = parts[^1].owner
+  result.strict = not automatic and not result.opts.unknown.hasMore
   var sum = default(NifCursor)
   for part in parts:
     var field = part.body.firstChild

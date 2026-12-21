@@ -19,12 +19,12 @@ proc closeMap*(d: var PackedReader) {.raises: SerdeFailure.} =
 
 type Counts = Table[int, seq[int]]
 var counts = initTable[int, seq[int]]()
-counts[5] = @[1,2]
+counts[5] = @[1, 2]
 var w = default(PackedWriter)
 let buf = encode(w, counts).get(@[])
 assert buf == @[1'u8, 250, 5, 251, 2, 1, 2, 252]
 var d = reader(buf)
-assert decode(d, Counts).get(default(Counts)).getOrDefault(5, @[]) == @[1,2]
+assert decode(d, Counts).get(default(Counts)).getOrDefault(5, @[]) == @[1, 2]
 let bad = [1'u8, 250, 5, 0, 0, 252]
 var marker = reader(bad)
 assert decode(marker, Counts).error(default(SerdeError)).path == "/0/value"
@@ -41,7 +41,8 @@ import sersir/conformance
 proc pack[T: Serializable[PackedWriter]](x: T): Result[seq[byte], SerdeError] {.untyped.} =
   var s = default(PackedWriter)
   result = encode(s, x)
-proc unpack[T: Deserializable[PackedReader]](input: openArray[byte]; t: typedesc[T]): Result[T, SerdeError] {.untyped.} =
+proc unpack[T: Deserializable[PackedReader]](input: openArray[byte]; t: typedesc[T]):
+    Result[T, SerdeError] {.untyped.} =
   var d = reader(input)
   result = decode(d, T)
 let one = @[1'u8, 250, 5, 251, 2, 1, 2, 252]

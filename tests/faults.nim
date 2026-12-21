@@ -4,7 +4,8 @@ import std/result
 import sersir/conformance
 include packed
 
-proc faulty[T: Deserializable[PackedReader]](input: openArray[byte]; t: typedesc[T]): Result[T, SerdeError] {.untyped.} =
+proc faulty[T: Deserializable[PackedReader]](input: openArray[byte]; t: typedesc[T]):
+    Result[T, SerdeError] {.untyped.} =
   var d = reader(input)
   when defined(ignoreTail):
     try:

@@ -1,4 +1,3 @@
-## Format-independent public API. The NIF plugin is opt-in via sersir/derive.
-import sersir/[core, flat, borrow]
-from std/result import Result, Ok, Err
-export core, flat, borrow, Result, Ok, Err
+## Public API for models and adapters. Import sersir/core for manual codecs only.
+import sersir/derive
+export derive

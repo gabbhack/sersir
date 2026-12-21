@@ -1,96 +1,108 @@
 # Sersir
 
-Typed serialization for **Nimony 0.6.5**. Models describe values. Adapters
-choose bytes. No built-in wire format, runtime type registry or required tree.
+Define a Nimony model once. Read and write it as [JSON](https://github.com/gabbhack/sersir_json)
+or [MessagePack](https://github.com/gabbhack/sersir_msgpack) without building an
+intermediate tree. The format is a separate package, not part of your model.
+
+## Read and write JSON
+
+Save this as `example.nim`. It accepts an old key, fills in a missing count
+and writes the current field names.
 
 ```nim
-import sersir/derive
+import std/syncio
+import sersir, sersir_json
 
-serde:
-  type User* {.renameAll(SnakeCase), skipPrivate.} = object
-    firstName* {.aliases("name", SnakeCase).}: string
-    visits* {.defaultValue.}: uint32
-    internal: string
+type User {.serde(renameAll(SnakeCase)).} = object
+  firstName {.aliases("name", SnakeCase).}: string
+  visits {.defaultValue: 0.}: int
+
+let input = """{"name":"Ada"}"""
+case fromJson(input, User)
+of Ok(user):
+  case toJson(user)
+  of Ok(text): echo text
+  of Err(e): echo e.path, ": ", e.message
+of Err(e): echo e.path, ": ", e.message
 ```
 
-Use `import sersir` and `deriveSerde(User)` for a flat, defaultable object
-without annotations. It includes **all** fields and rejects unknown keys.
-`serde:` invokes the optional NIF plugin; it skips unknown keys by default.
-Neither path imports an adapter. Choose one at the call site:
+Output: `{"first_name":"Ada","visits":0}`
 
-- [sersir_json](https://github.com/gabbhack/sersir_json): JSON and stream I/O.
-- [sersir_msgpack](https://github.com/gabbhack/sersir_msgpack): MessagePack,
-  native maps, binary payloads, timestamps and borrowed text and bytes.
-
-## Build
-
-Use Nimony 0.6.5 (tested on Linux amd64, revision `e5cbbd77`). Clone the
-core and any adapters side by side. Pass `--path:../sersir/src` and the
-adapter's `src` directory to Nimony. No build step installs a compiler plugin.
-
-## Try it without an external package
-
-The example uses [Packed](tests/packed.nim), a **test fixture**, not a stable
-format. Build with `nimony c -r --path:src --path:tests example.nim`.
-
-```nim
-import std/assertions
-import sersir
-from packed import PackedWriter, reader
-
-type Point = object
-  x, y: int
-deriveSerde(Point)
-
-var writer = default(PackedWriter)
-case encode(writer, Point(x: 2, y: 7))
-of Ok(bytes):
-  assert bytes == @[2'u8, 7]
-  var input = reader(bytes)
-  case decode(input, Point)
-  of Ok(p): assert p.y == 7
-  of Err(e): assert false, e.message
-of Err(e): assert false, e.message
-```
-
-## Choose an import
-
-| Import | Use |
-|---|---|
-| `sersir` | Standard codecs, complete messages, flat models, borrowed documents |
-| `sersir/derive` | The above plus annotated models, generics, inheritance and sums |
-| `sersir/protocol` | Adapter contracts and errors only |
-| `sersir/keys` | Match an input slice against generated field names |
-| `sersir/series` | Produce or consume sequence items incrementally |
-| `sersir/maps` | Opt into `Table[K, V]` for named records or native maps |
-| `sersir/conformance` | Test an adapter against protocol 1; test imports only |
-
-Supported values: `bool`, signed and unsigned integers, floats on capable
-adapters, `string`, ordinal enums, `Opt`, `seq`, fixed arrays and tuples.
-Use `openArray[char]` / `openArray[byte]` for write-only slices. Read into
-owned fields, a scoped consumer, or `TextSpan` / `ByteSpan` on a borrowed
-document. **Borrowed APIs are experimental** on Nimony 0.6.5.
-
-## Write an adapter
-
-Target [protocol 1](DESIGN.md). Check `SersirProtocolVersion` at compile time.
-Use [the conformance suite](docs/conformance.md) with your own reference
-bytes. Test the reader and writer independently, then add capability profiles.
-The protocol version is neither a package release nor a wire header.
-
-## Verify
+Use [Nimony](https://github.com/nim-lang/nimony) 0.6.5 (tested on Linux amd64,
+revision `e5cbbd77`). From the directory containing `example.nim`:
 
 ```sh
-NIMONY=../nimony/bin/nimony tests/check.sh
-NIMONY=../nimony/bin/nimony bench/run.sh
+gh repo clone gabbhack/sersir
+gh repo clone gabbhack/sersir_json
+nimony c -r --path:sersir/src --path:sersir_json/src example.nim
 ```
 
-The matrix runs `check`, C and native (debug/release), plus expected compiler
-failures and three deliberately broken readers.
-Only this checkout and the compiler are required. No package manager, network
-or sibling adapter is used. Benchmarks report medians and allocation counts;
-see [measurement notes](docs/ownership.md#measurements).
+Already have the checkouts? Point `--path` at each `src` directory. Nimony
+builds the NIF plugin on demand. No global installation or runtime registry.
+For binary data use `sersir_msgpack` and `toMsgPack(user)` instead.
 
-[Protocol](DESIGN.md) · [Models](docs/models.md) · [Annotations](docs/annotations.md) ·
-[Ownership](docs/ownership.md) · [Compiler findings](docs/nimony-borrows.md) ·
-[Adapter tests](docs/conformance.md)
+## Register a model
+
+Use a marker on your own type. If you cannot edit the declaration, register
+it after the fact. Both use the same generator. **Choose one per direction.**
+
+| Need | On the type | After the declaration or import |
+|---|---|---|
+| Write and read | `{.serde.}` | `deriveSerde(User)` |
+| Write only | `{.serialize.}` | `deriveSerialize(User)` |
+| Read only | `{.deserialize.}` | `deriveDeserialize(User)` |
+
+```nim
+import sersir
+
+type
+  Point = object
+    x, y: int
+  Box[T] = object
+    item: T
+
+deriveSerde(Point, Box)  # all Box[T]; use Box[int] to select just one
+```
+
+- **Unknown keys:** marked readers skip them. Explicit registrations reject
+  them. Use `onUnknownKeys` to override either default.
+- **Missing fields:** required unless optional, skipped or given a default.
+  A default never hides malformed input. Repeated fields are errors.
+- **Private fields:** included when registered by their owner. Exclude secrets
+  with `skipped`, `skipSerializing` or `skipPrivate`. For an imported type,
+  register in its own module if the codec needs private access.
+- **Errors:** adapters return `Ok(value)` or `Err(e)`. Inspect `e.kind`,
+  `e.message` and `e.path` (e.g. `/users/2/visits`). No partial model escapes.
+
+Import `sersir` where you define **and** use models. The compiler checks a
+schema when you first use that direction. On Nimony 0.6.5 put type options
+inside one marker, as in the example above.
+
+## Next steps
+
+| Goal | Start here |
+|---|---|
+| Rename keys, omit fields, use custom codecs | [Annotations](docs/annotations.md) |
+| Model variants, generics and inheritance | [Model layouts](docs/models.md) |
+| Avoid copying text and bytes | [Ownership](docs/ownership.md) |
+| Serialize `Table[K,V]` or process arrays item by item | [Maps and series](DESIGN.md#collections-and-streaming) |
+| Write a format adapter | [Protocol 1](DESIGN.md) · [Conformance tests](docs/conformance.md) |
+
+Built-in codecs cover booleans, integers, floats on capable adapters, strings,
+ordinal enums, `Opt`, sequences, arrays and tuples. Borrowed documents are
+experimental. Use owned fields unless the input outlives the result.
+
+## Development
+
+From the Sersir checkout, with Nimony on `PATH` or `NIMONY` set to its executable:
+
+```sh
+tests/check.sh --check-only  # nimony check, including expected failures
+tests/check.sh               # also run C and native, debug and release
+bench/run.sh                 # release timings and allocation counts
+tools/format.sh --check      # verify formatting; --write to apply it
+```
+
+Tests use local fixtures, not a network or an adapter checkout. Formatting
+uses `nimpretty` from Nim 2.4.4 (override with `NIMPRETTY`). It is not a
+Nimony type checker. Run the tests after formatting.

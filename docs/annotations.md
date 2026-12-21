@@ -1,10 +1,38 @@
-# `serde:` annotations
+# Model annotations
 
-Import `sersir/derive`. Put **type declarations only** in the module-level
-`serde:` block. The NIF plugin consumes these annotations before type checking.
-They are not global pragmas. Use `name(arg)` or `name: arg` for one argument.
-See [running examples](../tests/tderive.nim) and the
-[original deser reference](https://gabbhack.github.io/deser/deser/pragmas.html).
+`import sersir` in the model and in code that uses it. Pick **one** row per
+direction. All forms use the same typed NIF generator. An unmarked object
+without registration has no automatic codec.
+
+| Generate | On the type | After the declaration |
+|---|---|---|
+| Both | `{.serde.}` | `deriveSerde(User)` |
+| Write | `{.serialize.}` | `deriveSerialize(User)` |
+| Read | `{.deserialize.}` | `deriveDeserialize(User)` |
+
+Put record options inside the marker. With explicit registration use a
+single type option directly, or group several in `serdeOptions`. The latter
+sets policy only; it does not register a model. Nimony 0.6.5 can drop the
+second custom type pragma. Field pragmas remain independent.
+Use `name(arg)` or `name: arg` for one field argument.
+
+```nim
+import sersir
+
+type
+  User {.serde(renameAll(SnakeCase), skipPrivate).} = object
+    firstName* {.aliases("name", SnakeCase).}: string
+    token: string
+  Entry {.serdeOptions(renameAll(SnakeCase), skipPrivate).} = object
+    itemId*: int
+    cache: string
+
+deriveSerde(Entry)
+```
+
+Validation runs when a codec is instantiated. Test both directions for each
+adapter you ship. See [field tests](../tests/tderive.nim) and
+[registration tests](../tests/tregistration.nim).
 
 ## Names
 
@@ -64,21 +92,25 @@ field is not a secret unless you exclude it.
 A field hook handles exactly one **value**, not the key, separator or entire
 message. Use `var S` / `var D` and declare `{.raises: SerdeFailure.}` if needed.
 `deserWith` excludes both directional hooks. The model name is a string literal;
-the key is a runtime string. Unknown keys are skipped by default, unlike
-`deriveSerde`. A callback may `reject(unknownField, message)` before the skip.
+the key is a runtime string. Marked readers skip unknown keys by default.
+Explicit registrations reject them by default. `onUnknownKeys` replaces either
+policy: return to skip or call `reject(unknownField, message)` to fail.
 Explicitly ignored fields do not trigger this callback.
 
+Nimony stores pragma arguments as written. Hook names, default factories and
+predicates must be in scope where the codec is instantiated. Export them and
+import them with the model across modules. See [example](../tests/markedmodels.nim).
+
 ```nim
-import sersir/derive
+import sersir
 
 proc strict(model: static[string]; key: string) {.raises: SerdeFailure.} =
   reject(unknownField, model & ": unknown key " & key)
 
-serde:
-  type Answer {.onUnknownKeys(strict).} = object
-    case success {.untagged.}: bool
-    of true: value: int
-    of false: error: string
+type Answer {.serde(onUnknownKeys(strict)).} = object
+  case success {.untagged.}: bool
+  of true: value: int
+  of false: error: string
 ```
 
 ## `untagged`
@@ -99,7 +131,7 @@ its selector.
 
 - See [model layouts](models.md) for native sums, generic parameters,
   inheritance, ordinary tags, nested cases and references. A required field
-  no longer needs `default(T)`. A skipped input or bare `defaultValue` does.
+  does not need `default(T)`. A skipped input or bare `defaultValue` does.
 - `skipSerializeIf`, directional exclusion and `untagged` require the optional
   `namedFields(adapter)` capability. Packed returns `unsupportedValue` for
   those layouts. Symmetric exclusion removes a slot in both directions.

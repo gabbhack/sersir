@@ -41,20 +41,20 @@ at its own boundary.
 | [numbers](src/sersir/numbers.nim), [codecs](src/sersir/codecs.nim) | Scalars, options, collections, scoped reads | Framing and I/O |
 | [core](src/sersir/core.nim) | One message → `Result` | Nested codecs |
 | [borrow](src/sersir/borrow.nim) | One input borrow plus checked spans | Owned decoding |
-| [flat](src/sersir/flat.nim) | Plugin-free `deriveSerde(T)` | NIF generator |
+| [derive](src/sersir/derive.nim) | Type markers, explicit registration | Schema and code generation |
 | [layout](src/sersir/layout.nim) | Generated slots, variant and capability helpers | Schema analysis |
 | [keys](src/sersir/keys.nim), [series](src/sersir/series.nim), [maps](src/sersir/maps.nim) | Optional extensions | Baseline adapter contract |
 
 `protocol` imports only `errors`. `core` adds codecs and `std/result`.
-`sersir` re-exports `core`, `flat` and `borrow`. Only `sersir/derive` declares
-the NIF plugin. Neither the core nor generated code imports an adapter.
+`sersir` exposes the model API, `core` and `borrow`. The NIF plugin runs
+at compile time. Neither the core nor generated code imports an adapter.
 A format package imports Sersir, not another format. Keep file handles,
 stream buffers, text policies and concrete entry points in that package.
 
 ## Implement a model
 
-Declare overloads beside the nominal type. Importing the **type alone** in a
-client suffices. Tested with [UserId](tests/models.nim) and [sums](tests/sumtypes.nim).
+Declare overloads beside the nominal type. Clients importing `sersir` can
+import the type without naming its overloads. Tested with [UserId](tests/models.nim) and [sums](tests/sumtypes.nim).
 
 ```nim
 import sersir
@@ -172,15 +172,16 @@ fallback uses a generated string `case`. See [named fixtures](tests/named.nim).
 
 ## Derivation and errors
 
-`deriveSerde(T)` uses injected overloads and `fieldPairs`. It tracks fields
-0–63 in a `uint64` and spills wider records to a sequence. It rejects unknown
-and duplicate keys; absent `Opt` fields are `none`. It is not for variant
-objects, non-defaultable models or per-field policy.
+The [typed plugin](src/sersir/plugin/derivecodec.nim) handles two requests
+before generating a body. For a marker, a concept checks the requested
+direction against the **resolved pragma symbol**. For explicit registration,
+the plugin emits overloads for the listed types. Both paths instantiate the
+same [schema](src/sersir/plugin/schema.nim) and [generator](src/sersir/plugin/generate.nim)
+for a concrete model, adapter and direction. There is no runtime registry.
 
-The [`serde:` plugin](src/sersir/plugin/derivecodec.nim) parses and validates
-[schemas](src/sersir/plugin/schema.nim) before semantic binding. It then
-[emits](src/sersir/plugin/generate.nim) ordinary overloads. User expressions
-remain NIF nodes. Fixed layouts have constant widths and indices. Conditional
+The plugin requests semantic type declarations from the compiler, including
+specialized ancestors and enum selectors. User expressions remain NIF nodes.
+Fixed layouts have constant widths and indices. Conditional
 writers evaluate predicates once. Readers stage fields in `FieldSlot[T]`:
 missing is distinct from present `none`, and neither staging nor extraction
 needs `default(T)`. Constructors select variants without switching a live

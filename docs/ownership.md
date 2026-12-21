@@ -1,21 +1,20 @@
 # Ownership and performance
 
 Nimony 0.6.5, Linux amd64. Pick the lifetime first; a parameter modifier is
-not evidence of fewer copies. See [compiler findings](nimony-borrows.md).
+not evidence of fewer copies.
 
 | Mode | Policy |
 |---|---|
 | `x: T` | Ordinary read-only input. Do not spell it `x: in T` on this compiler. |
 | `var T` | Mutate adapters, accumulators and producer state. Do not hold a slice into a reader while advancing it. |
-| `out T` | Initialize a fresh destination on every successful path. `initSeen` sets up the flat reader. Never expose a half-decoded object to recover from an error. |
+| `out T` | Initialize a fresh destination on every successful path. Never expose a half-decoded object to recover from an error. |
 | `sink T` | Transfer slot values and streamed items. Last use may move; later reuse may force a copy. Move a finished buffer out of its writer. |
 | `lent T` | Borrowed result only. Prefer `pairs` for lent map entries. A `lent T` accessor for `Borrowed.model` was rejected even with `byref`; keep `doc.value` as a field. |
 | `openArray[E]` | Call-scoped input or direct `readonlyView` result tied to a stable first argument. Never a general owned result. |
 
-## deser#21: text and bytes
+## Text and bytes
 
-[deser#21](https://github.com/gabbhack/deser/issues/21) needs different
-lifetimes, not a hierarchy of visitor methods.
+Choose a representation by how long the data must live.
 
 | Need | Text | Bytes |
 |---|---|---|
@@ -25,7 +24,7 @@ lifetimes, not a hierarchy of visitor methods.
 | Write without converting to an owned container | `openArray[char]` | `openArray[byte]` |
 
 ```nim
-import sersir/derive
+import sersir
 
 proc size(text: openArray[char]): int {.raises: SerdeFailure.} =
   if text.len == 0: reject(invalidValue, "empty label")
@@ -34,9 +33,8 @@ proc size(text: openArray[char]): int {.raises: SerdeFailure.} =
 proc readSize[D: Deserializer](d: var D): int {.raises: SerdeFailure.} =
   d.readChars(size)
 
-serde:
-  type Label = object
-    width {.deserializeWith(readSize).}: int
+type Label {.serde.} = object
+  width {.deserializeWith(readSize).}: int
 ```
 
 `applyChars` / `applyBytes` can lend storage for the call. Otherwise the core
@@ -88,8 +86,6 @@ benchmark **only**. Counts include blocks freed during the loop, unlike live
 heap size. Time: median of seven batches after warm-up; checksums keep work
 observable. These are instrumented microbenchmarks, not throughput guarantees.
 
-The [Packed fixture](../bench/codecs.nim) decodes four fields including an
-inline label. On `e5cbbd77` both readers measured 0 allocations per message;
-flat decoding previously allocated one presence vector. Moving the completed
-output reduced generated writes from 2 allocations to 1. Do not extrapolate
-to longer strings, spill masks, escaped text, errors or growing containers.
+The [Packed fixture](../bench/codecs.nim) compares both registration forms on
+four fields with a short inline label. It also measures writes to a growing
+output sequence. Do not extrapolate to longer text, escaped data or errors.

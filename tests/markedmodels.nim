@@ -1,0 +1,41 @@
+import sersir
+
+type
+  User* {.serde(renameAll(SnakeCase)).} = object
+    userId*: int
+    visits* {.renamed("n"), defaultValue: 3.}: int
+    password* {.skipSerializing.}: int
+  Box*[T] {.serde.} = object
+    item*: T
+  Response* {.serialize.} = object
+    id*: int
+    token* {.skipped.}: string
+  Request* {.deserialize.} = object
+    id*: int
+
+# Ordinary declarations are visible during signature checking.
+proc make*(): User = User(userId: 7, visits: 9, password: 42)
+
+# Registration and instantiation are in different modules.
+type
+  Local* = object
+    private: int
+  Base*[T] {.serde.} = object of RootObj
+    inherited: T
+  Unmarked* = object
+    value*: int
+  Private* = object
+    hidden: int
+  BareBase = object of RootObj
+    hidden: int
+  PublicChild* {.serde.} = object of BareBase
+    child*: int
+
+proc first*(x: Base[int]): int = x.inherited
+deriveSerde(Local)
+
+proc writeShift*[S: Serializer](v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v + 1)
+proc readShift*[D: Deserializer](d: var D): int {.raises: SerdeFailure.} = deserialize(d, int) - 1
+
+type Custom* {.serde.} = object
+  id* {.serializeWith(writeShift), deserializeWith(readShift).}: int

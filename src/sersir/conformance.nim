@@ -1,9 +1,9 @@
-## Opt-in adapter tests for protocol 1. No format, test runner or plugin required.
+## Opt-in adapter tests for protocol 1. No format or test runner required.
 ## Pass a generic writer `write(x)` and/or reader `read(input, T)` returning
 ## Result[..., SerdeError]. Keep independent wire fixtures in the adapter repo.
 import std/[assertions, opt, result, tables]
-import sersir/[core, flat, maps]
-export core, maps
+import sersir/[derive, maps]
+export derive, maps
 
 # Do not hide checks behind `assert`: even -d:noAssertions must run the suite.
 proc fail(test, message: string) {.noreturn.} =

@@ -18,7 +18,7 @@ replace(b, "new")
 assert view(b) == "new" and text == "sample"
 
 # Nim #19979, #20031 and #20033, using Nimony signatures.
-proc pair[T](t: typedesc[T]): Opt[(T,)] = none[(T,)]()
+proc pair[T](t: typedesc[T]): Opt[(T, )] = none[(T, )]()
 assert pair(int).isNone
 func dispatch(n: uint64): bool =
   case n

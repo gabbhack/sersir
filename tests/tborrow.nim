@@ -1,14 +1,12 @@
 ## The read-only slices point at the caller's storage, including inline strings.
-import sersir/derive
+import sersir
 import std/[assertions, result, opt]
 from packed import reader, PackedWriter, fromPackedBorrowed
 
-serde:
-  type
-    Packet[T] = object
-      payload: T
-      id: int
-
+type
+  Packet[T] {.serde.} = object
+    payload: T
+    id: int
 proc checkBytes() =
   let data = @[3'u8, 0, 128, 255, 7]
   case fromPackedBorrowed(data, Packet[ByteSpan])
@@ -42,12 +40,10 @@ proc byteStart(bytes: openArray[byte]): uint {.raises: SerdeFailure.} =
   result = cast[uint](addr bytes[0])
 proc byteHook[D: Deserializer](d: var D): uint {.raises: SerdeFailure.} = d.readByteSlice(byteStart)
 
-serde:
-  type
-    ByteProbe = object
-      start {.deserializeWith(byteHook).}: uint
-      id: int
-
+type
+  ByteProbe {.serde.} = object
+    start {.deserializeWith(byteHook).}: uint
+    id: int
 proc checkHooks() =
   let data = @[3'u8, 0, 128, 255, 7]
   var d = reader(data)

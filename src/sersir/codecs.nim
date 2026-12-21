@@ -44,14 +44,16 @@ proc serialize*[S: Serializer; T: Serializable[S]](s: var S; x: Opt[T]) {.raises
     s.writePresence(true)
     serialize(s, v)
 
-proc deserialize*[D: Deserializer; T: Deserializable[D]](d: var D; t: typedesc[Opt[T]]): Opt[T] {.raises: SerdeFailure.} =
+proc deserialize*[D: Deserializer; T: Deserializable[D]](d: var D; t: typedesc[Opt[T]]): Opt[T]
+    {.raises: SerdeFailure.} =
   if d.readPresence(): result = some(deserialize(d, T))
   else: result = none[T]()
 
 proc serialize*[S: Serializer; T: Serializable[S]](s: var S; x: seq[T]) {.raises: SerdeFailure.} =
   writeItems(s, x.toOpenArray())
 
-proc deserialize*[D: Deserializer; T: Deserializable[D]](d: var D; t: typedesc[seq[T]]): seq[T] {.untyped, raises: SerdeFailure.} =
+proc deserialize*[D: Deserializer; T: Deserializable[D]](d: var D; t: typedesc[seq[T]]): seq[T]
+    {.untyped, raises: SerdeFailure.} =
   when T is byte and compiles(d.readBytes()): return d.readBytes()
   result = @[]
   let count = d.openSeq()
@@ -101,7 +103,8 @@ proc finishFixed[D: Deserializer](d: var D; index, count: int) {.raises: SerdeFa
     atPath($index): reject(invalidValue, "unexpected element")
   d.closeSeq()
 
-proc serialize*[S: Serializer; N: static[int]; T: Serializable[S]](s: var S; x: array[N, T]) {.untyped, raises: SerdeFailure.} =
+proc serialize*[S: Serializer; N: static[int]; T: Serializable[S]](s: var S; x: array[N, T])
+    {.untyped, raises: SerdeFailure.} =
   s.beginSeq(N)
   for i in 0 ..< N:
     atPath($i):
@@ -131,7 +134,8 @@ proc serialize*[S: Serializer; T: tuple](s: var S; x: T) {.untyped, raises: Serd
     inc i
   s.endSeq()
 
-proc deserialize*[D: Deserializer; T: tuple and HasDefault](d: var D; t: typedesc[T]): T {.untyped, raises: SerdeFailure.} =
+proc deserialize*[D: Deserializer; T: tuple and HasDefault](d: var D; t: typedesc[T]): T
+    {.untyped, raises: SerdeFailure.} =
   result = default(T)
   let count = d.openSeq()
   var i = 0

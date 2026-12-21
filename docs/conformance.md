@@ -1,7 +1,8 @@
 # Adapter conformance · protocol 1
 
 Import `sersir/conformance` **in a test, not the adapter**. This opt-in module
-uses ordinary public calls, not a plugin, wire format or test framework.
+uses ordinary model registration and public calls. No wire format or test
+framework is required.
 It re-exports core and table codecs. No checkout of `sersir/tests` is needed.
 
 Supply generic functions or thin templates:

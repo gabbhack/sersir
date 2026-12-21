@@ -1,5 +1,5 @@
 import std/[assertions, result, opt]
-import sersir/derive
+import sersir
 from packed import PackedWriter, reader
 
 var unknownKeys {.threadvar.}: seq[string]
@@ -19,28 +19,26 @@ type Offset = object
 proc serialize*[S: Serializer](codec: typedesc[Offset]; v: int; s: var S) {.raises: SerdeFailure.} = writeShift(v, s)
 proc deserialize*[D: Deserializer](codec: typedesc[Offset]; d: var D): int {.raises: SerdeFailure.} = readShift(d)
 
-serde:
-  type
-    Profile* {.renameAll(SnakeCase), skipPrivate, onUnknownKeys(report).} = object
-      firstName* {.aliases("name", SnakeCase).}: string
-      id* {.renamed("user-id").}: int
-      quota* {.defaultValue: 3, skipSerializeIf(isZero).}: int
-      memo* {.skipped.}: string
-      secret: string
-    Flags {.defaultValue(defaultFor).} = object
-      writeOnly {.skipDeserializing.}: int
-      readOnly {.skipSerializing.}: int
-      oldName {.renameSerialize("new"), renameDeserialize("old").}: int
-      note {.defaultValue.}: int
-    Event = object
-      stamp {.deserWith(Offset).}: int
-      delta {.serializeWith(writeShift), deserializeWith(readShift).}: int
-      `type`: string
-    Answer = object
-      case success {.untagged.}: bool
-      of true: value: int
-      of false: error: string
-
+type
+  Profile* {.serde(renameAll(SnakeCase), skipPrivate, onUnknownKeys(report)).} = object
+    firstName* {.aliases("name", SnakeCase).}: string
+    id* {.renamed("user-id").}: int
+    quota* {.defaultValue: 3, skipSerializeIf(isZero).}: int
+    memo* {.skipped.}: string
+    secret: string
+  Flags {.serde(defaultValue(defaultFor)).} = object
+    writeOnly {.skipDeserializing.}: int
+    readOnly {.skipSerializing.}: int
+    oldName {.renameSerialize("new"), renameDeserialize("old").}: int
+    note {.defaultValue.}: int
+  Event {.serde.} = object
+    stamp {.deserWith(Offset).}: int
+    delta {.serializeWith(writeShift), deserializeWith(readShift).}: int
+    `type`: string
+  Answer {.serde.} = object
+    case success {.untagged.}: bool
+    of true: value: int
+    of false: error: string
 let u = Profile(firstName: "Ada", id: 2, memo: "hidden", secret: "private")
 let e = Event(stamp: 1, delta: 3, `type`: "ok")
 var w = default(PackedWriter)
@@ -59,33 +57,31 @@ assert decode(emptyReader, One).isOk
 proc writeNote[S: Serializer](v: Opt[string]; s: var S) {.raises: SerdeFailure.} = serialize(s, v)
 proc readNote[D: Deserializer](d: var D): Opt[string] {.raises: SerdeFailure.} = deserialize(d, Opt[string])
 
-serde:
-  type
-    Redacted {.skipPrivateSerializing.} = object
-      title*: string
-      private: int
-    PublicInput {.skipPrivateDeserializing.} = object
-      title*: string
-      private: int
-    Notes = object
-      note {.serializeWith(writeNote), deserializeWith(readNote).}: Opt[string]
-      more: seq[Opt[string]]
-    Flag = object
-      case hasValue {.untagged.}: bool
-      of true: payload: int
-      else: discard
-    Names = object
-      testCamel {.renamed(CamelCase).}: int
-      firstName {.renamed(CobolCase).}: int
-      testKebab {.renamed(KebabCase).}: int
-      testPascal {.renamed(PascalCase).}: int
-      testPath {.renamed(PathCase).}: int
-      testPlain {.renamed(PlainCase).}: int
-      testSnake {.renamed(SnakeCase).}: int
-      testTrain {.renamed(TrainCase).}: int
-      testUpper {.renamed(UpperSnakeCase).}: int
-      literal {.renamed("a\"b/c").}: int
-
+type
+  Redacted {.serde(skipPrivateSerializing).} = object
+    title*: string
+    private: int
+  PublicInput {.serde(skipPrivateDeserializing).} = object
+    title*: string
+    private: int
+  Notes {.serde.} = object
+    note {.serializeWith(writeNote), deserializeWith(readNote).}: Opt[string]
+    more: seq[Opt[string]]
+  Flag {.serde.} = object
+    case hasValue {.untagged.}: bool
+    of true: payload: int
+    else: discard
+  Names {.serde.} = object
+    testCamel {.renamed(CamelCase).}: int
+    firstName {.renamed(CobolCase).}: int
+    testKebab {.renamed(KebabCase).}: int
+    testPascal {.renamed(PascalCase).}: int
+    testPath {.renamed(PathCase).}: int
+    testPlain {.renamed(PlainCase).}: int
+    testSnake {.renamed(SnakeCase).}: int
+    testTrain {.renamed(TrainCase).}: int
+    testUpper {.renamed(UpperSnakeCase).}: int
+    literal {.renamed("a\"b/c").}: int
 from named import KeyWriter, script
 var keyWriter = default(KeyWriter)
 assert encode(keyWriter, u).get(@[]) == @["first_name", "user-id"]
@@ -124,10 +120,9 @@ proc readPayload[D: Deserializer](d: var D): seq[byte] {.raises: SerdeFailure.} 
   result = deserialize(d, seq[byte])
   if result.len > 0: payloadAddress = cast[uint](addr result[0])
 
-serde:
-  type WithPayload = object
-    payload {.deserializeWith(readPayload).}: seq[byte]
-    count: int
+type WithPayload {.serde.} = object
+  payload {.deserializeWith(readPayload).}: seq[byte]
+  count: int
 let frame = [3'u8, 1, 2, 3, 10]
 var full = reader(frame)
 case decode(full, WithPayload)

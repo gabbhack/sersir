@@ -14,7 +14,7 @@ var wa = default(PackedWriter)
 let xs = encode(wa, a).get(@[])
 assert xs == @[2'u8, 1, 2]
 var da = reader(xs)
-assert decode(da, array[2, uint32]).get(default(array[2,uint32])) == a
+assert decode(da, array[2, uint32]).get(default(array[2, uint32])) == a
 let one = [1'u8, 5]
 var short = reader(one)
 assert decode(short, Pair).error(default(SerdeError)).path == "/1"

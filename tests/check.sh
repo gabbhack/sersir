@@ -2,13 +2,19 @@
 # Run from any directory. Point NIMONY at a specific compiler if needed.
 set -eu
 cd "$(dirname "$0")/.."
+case "${1:-}" in
+  --check-only) semantic=true ;;
+  '') semantic=false ;;
+  *) echo "usage: $0 [--check-only]" >&2; exit 2 ;;
+esac
 compiler=${NIMONY:-nimony}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-run() { "$compiler" --silentMake --path:"$PWD/src" --nimcache:"$tmp/cache" "$@"; }
-for test in tests/tprotocol.nim tests/tnimony.nim tests/tderive.nim tests/tmodels.nim tests/tborrow.nim tests/tnamed.nim tests/tstandard.nim tests/tmaps.nim tests/tconformance.nim; do
+run() { "$compiler" --silentMake --path:"$PWD/src" --path:"$PWD/tests" --nimcache:"$tmp/cache" "$@"; }
+for test in tests/t*.nim; do
   echo "$test"
   run check "$test"
+  if "$semantic"; then continue; fi
   for backend in c n; do
     run "$backend" -r "$test"
     run "$backend" -d:release -r "$test"
@@ -26,9 +32,13 @@ catchFault() {
   fi
   echo "caught $1"
 }
-catchFault sersirWrongCount 'reader/sample: invalidValue'
-catchFault ignoreTail 'reader/trailing: expected trailingData, got success'
-catchFault dropPath "reader/overflow: expected path '/0/1', got ''"
+if "$semantic"; then
+  run check tests/faults.nim
+else
+  catchFault sersirWrongCount 'reader/sample: invalidValue'
+  catchFault ignoreTail 'reader/trailing: expected trailingData, got success'
+  catchFault dropPath "reader/overflow: expected path '/0/1', got ''"
+fi
 
 # Fail only for the expected diagnostic, not for missing imports or a crash.
 reject() {
@@ -60,106 +70,135 @@ reject unconstrained 'default(T)' <<'NIM'
 template run[T](): T = default(T)
 discard run[int]()
 NIM
-reject twoReaders 'serde: aliases conflicts' <<'NIM'
-import sersir/derive
-serde:
-  type User = object
-    name {.aliases("old"), renamed("new").}: string
+# Schema checks run when the typed codec is first instantiated.
+reject twoReaders 'sersir: aliases conflicts' <<'NIM'
+import sersir, packed
+type User {.serde.} = object
+  name {.aliases("old"), renamed("new").}: string
+var input = reader(@[])
+discard decode(input, User)
 NIM
-reject twoHooks 'serde: deserWith conflicts' <<'NIM'
-import sersir/derive
-serde:
-  type User = object
-    name {.deserWith(Full), deserializeWith(Partial).}: string
+reject twoHooks 'sersir: deserWith conflicts' <<'NIM'
+import sersir, packed
+type User {.serde.} = object
+  name {.deserWith(Full), deserializeWith(Partial).}: string
+var input = reader(@[])
+discard decode(input, User)
 NIM
-reject collision 'serde: duplicate read name' <<'NIM'
-import sersir/derive
-serde:
-  type User = object
-    name {.aliases("nick").}: string
-    nick: string
+reject collision 'sersir: duplicate read name' <<'NIM'
+import sersir, packed
+type User {.serde.} = object
+  name {.aliases("nick").}: string
+  nick: string
+var input = reader(@[])
+discard decode(input, User)
 NIM
-reject writeCollision 'serde: duplicate write name' <<'NIM'
-import sersir/derive
-serde:
-  type User = object
-    name {.renameSerialize("nick").}: string
-    nick: string
+reject writeCollision 'sersir: duplicate write name' <<'NIM'
+import sersir, packed
+type User {.serde.} = object
+  name {.renameSerialize("nick").}: string
+  nick: string
+var input = reader(@[])
+discard decode(input, User)
 NIM
-reject noKeys 'serde: untagged branch needs a stable visible key' <<'NIM'
-import sersir/derive
-serde:
-  type Invisible = object
-    case kind {.untagged.}: bool
-    of true: hidden {.skipSerializeIf(isZero).}: int
+reject noKeys 'sersir: untagged branch needs a stable visible key' <<'NIM'
+import sersir, packed
+type Invisible {.serde.} = object
+  case kind {.untagged.}: bool
+  of true: hidden {.skipSerializeIf(isZero).}: int
+  else: discard
+var input = reader(@[])
+discard decode(input, Invisible)
+NIM
+reject hiddenTag 'sersir: cannot skip a discriminator' <<'NIM'
+import sersir, packed
+type Item {.serde.} = object
+  case kind {.skipped.}: bool
+  of true: i: int
+  else: discard
+var input = reader(@[])
+discard decode(input, Item)
+NIM
+reject emptyChoices 'sersir: untagged has multiple empty branches' <<'NIM'
+import sersir, packed
+type Item {.serde.} = object
+  case kind {.untagged.}: bool
+  of true: discard
+  else: discard
+var input = reader(@[])
+discard decode(input, Item)
+NIM
+reject ambiguousChoice 'sersir: untagged needs one selector per branch' <<'NIM'
+import sersir, packed
+type
+  K = enum a, b, c
+  Item {.serde.} = object
+    case kind {.untagged.}: K
+    of a, b: i: int
     else: discard
+var input = reader(@[])
+discard decode(input, Item)
 NIM
-reject aliasModel 'serde: declare aliases in a client module' <<'NIM'
-import sersir/derive
-serde:
-  type
-    Outcome[T] = object
-      case
-      of Success: value: T
-      of Failure: discard
-    Reply = Outcome[int]
+reject duplicateTag 'sersir: duplicate constructor name' <<'NIM'
+import sersir, packed
+type Item {.serde(renameAll(SnakeCase)).} = object
+  case
+  of VisitNow: i: int
+  of Visit_Now: j: int
+var input = reader(@[])
+discard decode(input, Item)
 NIM
-reject hiddenTag 'serde: cannot skip a discriminator' <<'NIM'
-import sersir/derive
-serde:
-  type Item = object
-    case kind {.skipped.}: bool
-    of true: i: int
-    else: discard
+reject baseCollision 'sersir: duplicate read name' <<'NIM'
+import sersir, packed
+type
+  Base[T] {.serde.} = object of RootObj
+    id {.aliases("old").}: T
+  Child {.serde.} = object of Base[int]
+    old: string
+var input = reader(@[])
+discard decode(input, Child)
 NIM
-reject emptyChoices 'serde: untagged has multiple empty branches' <<'NIM'
-import sersir/derive
-serde:
-  type Item = object
-    case kind {.untagged.}: bool
-    of true: discard
-    else: discard
+reject privateSelector 'sersir: cannot skip a discriminator' <<'NIM'
+import sersir, packed
+type Private {.serde(skipPrivate).} = object
+  case kind: bool
+  of true: x*: int
+  else: discard
+var input = reader(@[])
+discard decode(input, Private)
 NIM
-reject ambiguousChoice 'serde: untagged needs one selector per branch' <<'NIM'
-import sersir/derive
-serde:
-  type
-    K = enum a, b, c
-    Item = object
-      case kind {.untagged.}: K
-      of a, b: i: int
-      else: discard
+reject duplicateModel 'sersir: duplicate model Example' <<'NIM'
+import sersir
+type Example = object
+deriveSerde(Example, Example)
 NIM
-reject duplicateTag 'serde: duplicate constructor name' <<'NIM'
-import sersir/derive
-serde:
-  type Item {.renameAll(SnakeCase).} = object
-    case
-    of VisitNow: i: int
-    of Visit_Now: j: int
+reject unsupportedType 'sersir: expected an object' <<'NIM'
+import sersir
+type Kind = enum left, right
+deriveSerde(Kind)
 NIM
-reject baseCollision 'serde: duplicate read name' <<'NIM'
-import sersir/derive
-serde:
-  type
-    Base[T] = object of RootObj
-      id {.aliases("old").}: T
-    Child = object of Base[int]
-      old: string
+reject privateImport "undeclared field: 'hidden'" <<'NIM'
+import sersir, packed
+from markedmodels import Private
+deriveSerde(Private)
+var input = reader(@[7'u8])
+discard decode(input, Private)
 NIM
-reject undeclaredBase 'serde: declare base Parent in the same serde block' <<'NIM'
-import sersir/derive
-type Parent = object of RootObj
+reject unknownStyle 'sersir: unknown name style' <<'NIM'
+import sersir, packed
+type Item {.serde(renameAll(NotAStyle)).} = object
   id: int
-serde:
-  type Child = object of Parent
-    x: int
+var writer: PackedWriter
+discard encode(writer, Item(id: 1))
 NIM
-reject privateSelector 'serde: cannot skip a discriminator' <<'NIM'
-import sersir/derive
-serde:
-  type Private {.skipPrivate.} = object
-    case kind: bool
-    of true: x*: int
-    else: discard
+reject privateWrite "undeclared field: 'hidden'" <<'NIM'
+import sersir, packed
+from markedmodels import Private
+deriveSerialize(Private)
+var writer: PackedWriter
+discard encode(writer, default(Private))
+NIM
+reject noModels 'sersir: expected at least one model' <<'NIM'
+import sersir
+deriveSerde()
 NIM

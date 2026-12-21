@@ -5,7 +5,8 @@ from packed import PackedWriter, PackedReader, reader
 proc pack[T: Serializable[PackedWriter]](x: T): Result[seq[byte], SerdeError] {.untyped.} =
   var s = default(PackedWriter)
   result = encode(s, x)
-proc unpack[T: Deserializable[PackedReader]](input: openArray[byte]; t: typedesc[T]): Result[T, SerdeError] {.untyped.} =
+proc unpack[T: Deserializable[PackedReader]](input: openArray[byte]; t: typedesc[T]):
+    Result[T, SerdeError] {.untyped.} =
   var d = reader(input)
   result = decode(d, T)
 
