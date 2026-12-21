@@ -83,14 +83,19 @@ field is not a secret unless you exclude it.
 A bare factory name requests `factory[T]()`; a bare constant supplies its
 value. Only a missing or excluded field evaluates its default.
 
-`defaultValue` accepts literals, names, parentheses, calls (including
-`high(int)`, `newSeq[int](3)` and `some(3)`), prefix and infix operators,
-constructors, tuples, array literals and field selection (`settings.n`).
-Names and operators resolve in the model module, then `system`, then
-`std/opt`. Explicit `system` and `opt` qualifiers select those modules.
-A field selector must denote a field, not a call in the importing module.
+`defaultValue` accepts literals, names, parentheses, calls (including named
+arguments), prefix and infix operators, constructors, tuples, array literals
+and selectors such as `settings.n`, `Mode.hard` and `State.Start(n: 4)`.
+A selector cannot stand for a call to a client function.
+
+Values resolve in the model module, then `system`, then `std/opt`. For calls
+and operators, Nimony chooses an applicable overload from those modules, not
+from the client. This includes implicit `default(T)` for `defaultValue`,
+`skipped` and `skipDeserializing`. Export a custom `default` alongside the
+model for cross-module use. Use `system` or `opt` for explicit qualification.
 For indexing, control flow, method syntax or other imports, put the expression
 in a function beside the model and use `defaultValue: makeDefault()`.
+See [default tests](../tests/tdefaults.nim).
 
 ## Unknown keys
 
@@ -121,8 +126,13 @@ Declare hooks and predicates beside the model. Use a plain or backtick-quoted
 name, optionally qualified by the declaring module. Explicit specializations
 such as `skipSerializeIf(omit[int])` and `deserWith(Offset[Tag])` bind both
 the head and its arguments. `deserializeWith(read[int])` calls `read[int](reader)`
-without adding more type arguments. References to model parameters in field
-annotations use the concrete specialization.
+without adding more type arguments. Record and field options use the same
+[concrete type and static arguments](../tests/tspecialize.nim).
+
+For `deserWith`, declare `Codec` and the selected `serialize` / `deserialize`
+overloads in the model module. Export them for cross-module use. Client
+overloads cannot replace or supply a missing operation. Ordinary field codecs
+without a hook still use open overload resolution.
 
 Export hooks, default providers and referenced types for cross-module use.
 Importing the outer type is enough; nested models and inherited fields keep

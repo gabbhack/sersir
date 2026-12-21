@@ -64,7 +64,9 @@ stream buffers, text policies and concrete entry points in that package.
 
 `derive` exports two predicates for generic concept lookup, excluded from the
 facade. Generated skeletons bind implementation symbols at definition time;
-value codecs and adapter operations deliberately use open overload resolution.
+ordinary value codecs and adapter operations use open overload resolution.
+An explicit `deserWith` selects both the witness and its operations in the
+model module. See [hooks](docs/annotations.md#hooks).
 
 ## Implement a model
 

@@ -14,6 +14,9 @@
   bind at the model. Move expressions outside the supported
   [annotation syntax](docs/annotations.md#presence-and-visibility) into a
   model-local function rather than relying on client imports.
+- `deserWith` binds its operations as well as the codec type. Move overloads
+  previously supplied by the client into the model module. Implicit and
+  explicit `default(T)` use the same overloads; export model-specific defaults.
 - A known field and its aliases share one duplicate check, including fields
   excluded from reading. The error path uses the repeated spelling.
 - Generated helpers, slots and marker predicates are not public API. Use
