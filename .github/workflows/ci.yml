@@ -45,14 +45,14 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: gabbhack/sersir_json
-          ref: 3d509de18f6c0cd1295289bc55384d6b8a59f7c5
+          ref: ea1f163582c1437f948ded55e7f7eed6d3c53814
           token: ${{ secrets.SERSIR_READ_TOKEN }}
           path: sersir_json
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: gabbhack/sersir_msgpack
-          ref: 01b09c34f76efcbe7ef9d6e00640edeef45be1be
+          ref: 2821b1e0c2c96de8d05cf54cb2110b467d9cc956
           token: ${{ secrets.SERSIR_READ_TOKEN }}
           path: sersir_msgpack
           persist-credentials: false
