@@ -37,3 +37,13 @@ let quoted = decode(quotedInput, Quoted).get(default(Quoted))
 assert quoted.id == 1 and quoted.other == 2 and quoted.count == 7 and quoted.value == 8
 var unexpected = script(@["extra"], @[7])
 assert decode(unexpected, Quoted).error(default(SerdeError)).kind == unknownField
+
+# Neither client overloads nor its imports are a source of default providers.
+from handlers import Defaults, optionValue
+proc some(n: int): int = 99
+proc high(t: typedesc[int]): int = 99
+var empty = script(@[], @[])
+let config = decode(empty, Defaults).get(default(Defaults))
+assert config.limit == system.high(int) and config.initial == 0
+assert config.items.len == 3 and optionValue(config) == 3 and config.value == 9
+when declared(opt): {.error: "default expression leaked opt".}

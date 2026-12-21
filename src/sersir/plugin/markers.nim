@@ -37,3 +37,5 @@ template ssReadBody*[T](model: typedesc[T]; site: static[string])
     {.plugin: "derivecodec".}
 template ssCheckHook*(owner, label: static[string]; candidate: typed)
     {.plugin: "derivecodec".}
+template ssDefaultExpr*(module, owner, label: static[string]; value: untyped; scopes: varargs[typed]): untyped
+    {.plugin: "derivecodec".}

@@ -2,7 +2,7 @@
 import sersir/[core, borrow, layout]
 import sersir/plugin/markers
 from std/result import Result, Ok, Err
-export markers except ssWriteBody, ssReadBody, ssCheckHook
+export markers except ssWriteBody, ssReadBody, ssCheckHook, ssDefaultExpr
 export core, borrow, Result, Ok, Err
 
 # Structural concept lookup also considers client procedures. A matching

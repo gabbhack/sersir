@@ -348,3 +348,10 @@ func omit(token: string): bool = false
 var w: KeyWriter
 discard encode(w, PrivatePredicate(token: "demo"))
 NIM
+reject privateDefault 'cannot resolve defaultValue(internal) on PrivateDefault.value' <<'NIM'
+import sersir, named
+from handlers import PrivateDefault
+func internal(): int = 99
+var r = script(@[], @[])
+discard decode(r, PrivateDefault)
+NIM

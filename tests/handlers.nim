@@ -36,3 +36,17 @@ type
     token* {.skipSerializeIf(`omit`).}: string
 
 func omit(token: string): bool = true
+
+import std/opt
+func internal(): int = 12
+type
+  Defaults* {.serde.} = object
+    limit* {.defaultValue: high(int).}: int
+    initial* {.defaultValue: default(int).}: int
+    items* {.defaultValue: newSeq[int](3).}: seq[int]
+    optional* {.defaultValue: some(3).}: Opt[int]
+    value* {.defaultValue: int(`fallback`() + 1).}: int
+  PrivateDefault* {.serde.} = object
+    value* {.defaultValue: `internal`().}: int
+
+func optionValue*(config: Defaults): int = config.optional.get(0)

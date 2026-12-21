@@ -2,6 +2,7 @@
 ## names, types and expressions are spliced as nodes, never as source text.
 import plugins, nimparser
 import std/[strutils, parseutils, algorithm]
+from std/opt import Opt
 import schema
 import markers
 import sersir/[layout, protocol]
@@ -76,15 +77,10 @@ proc name(c: var Code; field: Field): string =
   else: tree.addIdent field.name
   result = c.slot(snapshot(tree), if field.opts.owner != "": field.opts.depth else: 0)
 
-proc ownerModule(c: var Code; n: NifCursor): string =
-  # A nested model's module may only be a transitive dependency. Resolve
-  # its filename relative to the pragma's own location. Import the module
-  # locally for qualification, never its unqualified symbols.
-  let path = n.info.filePath
-  let file = path[path.rfind('/') + 1 .. ^1]
-  result = if file.endsWith(".nim"): file[0 .. ^5] else: file
-  if path notin c.imports:
-    c.imports.add path
+proc localModule(c: var Code; n: NifCursor; module, file: string) =
+  # Only bring the qualifier into the generated procedure, not the exports.
+  if module notin c.imports:
+    c.imports.add module
     var node = createTree()
     node.withTree WhenS, n.info:
       node.withTree ElifU, n.info:
@@ -92,53 +88,126 @@ proc ownerModule(c: var Code; n: NifCursor): string =
           node.addIdent "not"
           node.withTree CallS, n.info:
             node.addIdent "declared"
-            node.addIdent result
+            node.addIdent module
         node.withTree StmtsS, n.info:
           node.withTree FromimportS, n.info:
             node.addStrLit file
             node.withTree NilX, n.info: discard
     c.checks.add snapshot(node)
 
+proc ownerModule(c: var Code; n: NifCursor): string =
+  # A model may only be a transitive dependency. Import relative to the
+  # pragma's file, not to the client or the plugin. Verify the owner below.
+  let path = n.info.filePath
+  let file = path[path.rfind('/') + 1 .. ^1]
+  result = if file.endsWith(".nim"): file[0 .. ^5] else: file
+  c.localModule(n, result, file)
+
 proc isName(n: NifCursor): bool = n.kind == Ident or n.exprKind == QuotedX
 
-proc qualify(dest: var NifBuilder; c: var Code; n: NifCursor; opts: Options; role: string) =
-  if n.isName and not (n.kind == Ident and n.identText in ["true", "false", "nil"]):
-    # Standard scalar constructors in default expressions are not handlers.
-    if role == "defaultValue" and n.kind == Ident and n.identText in ["int", "int8", "int16", "int32", "int64", "uint",
-        "uint8", "uint16", "uint32", "uint64", "float", "float32", "float64", "char", "byte", "bool", "string"]:
-      dest.withTree DotX, n.info:
-        dest.addIdent "system"
-        dest.addSubtree n
-      return
-    let module = c.ownerModule(n)
-    var q = createTree()
-    q.withTree DotX, n.info:
-      q.addIdent module
-      q.addSubtree n
-    let symbol = snapshot(q)
-    var check = createTree()
-    check.withTree CallS, n.info:
-      check.bindSym "ssCheckHook"
-      check.addStrLit opts.source
-      let name = if n.kind == Ident: n.identText else: renderNode(n.firstChild)
-      check.addStrLit role & "(" & name & ") on " & opts.label
-      check.addSubtree symbol
-    c.checks.add snapshot(check)
-    dest.addSubtree symbol
-  elif n.kind == TagLit and n.tagText != "dot":
-    dest.openTree(n.tagId, n.info)
-    var first = true
-    for child in n.children:
-      if first and n.tagText in ["infix", "prefix", "kv"]: dest.addSubtree child
-      else: dest.qualify(c, child, opts, role)
-      first = false
-    dest.closeTree()
-  else: dest.addSubtree n
+proc isProvider(n: NifCursor): bool =
+  n.isName and not (n.kind == Ident and n.identText in ["true", "false", "nil"])
+
+proc qualified(module: string; n: NifCursor): NifCursor =
+  var q = createTree()
+  q.withTree DotX, n.info:
+    q.addIdent module
+    q.addSubtree n
+  result = snapshot(q)
+
+proc checkedName(c: var Code; module: string; n: NifCursor; opts: Options; role: string): NifCursor =
+  result = qualified(module, n)
+  let name = if n.kind == Ident: n.identText else: renderNode(n.firstChild)
+  var check = createTree()
+  check.withTree CallS, n.info:
+    check.bindSym "ssCheckHook"
+    check.addStrLit opts.source
+    check.addStrLit role & "(" & name & ") on " & opts.label
+    check.addSubtree result
+  c.checks.add snapshot(check)
 
 proc hook(c: var Code; n: NifCursor; opts: Options; role: string): string =
-  var tree = createTree()
-  tree.qualify(c, n, opts, role)
-  result = c.slot(snapshot(tree))
+  if n.isName:
+    let module = c.ownerModule(n)
+    return c.slot(c.checkedName(module, n, opts, role))
+  if n.exprKind == DotX: return c.slot(n)
+  var err = errorTree("sersir: expected a named " & role & " hook on " & opts.label, n.info)
+  result = c.slot(snapshot(err))
+
+# A default expression is not a handler. Let sem decide which names the
+# owner declares and which come from system or std/opt before checking
+# the complete call. In particular, magic routines are not proc values.
+proc mapDefault(dest: var NifBuilder; c: var Code; n: NifCursor; module: string;
+                opts: Options; flags: var NifCursor; probe: bool) =
+  # Walk the same name positions twice: emit declared() queries, then
+  # consume their semantic answers in order. Never probe a field label.
+  if n.isProvider:
+    if probe:
+      for scope in [module, "system", "opt"]:
+        dest.withTree CallS, n.info:
+          dest.addIdent "declared"
+          dest.addSubtree qualified(scope, n)
+    else:
+      let local = flags.exprKind == TrueX
+      skip flags
+      let builtin = flags.exprKind == TrueX
+      skip flags
+      let optional = flags.exprKind == TrueX
+      skip flags
+      if local or not (builtin or optional):
+        dest.addSubtree c.checkedName(module, n, opts, "defaultValue")
+      elif builtin: dest.addSubtree qualified("system", n)
+      else:
+        var marker = createTree()
+        marker.bindSym "Opt"
+        let origin = moduleId(snapshot(marker).symText)
+        dest.addSubtree c.checkedName("opt", n, Options(source: origin, label: opts.label), "defaultValue")
+  elif n.kind == TagLit and not (n.exprKind == DotX and n.firstChild.isName):
+    if not probe: dest.openTree(n.tagId, n.info)
+    var first = true
+    for child in n.children:
+      if (first and n.tagText in ["infix", "prefix", "kv"]) or (not first and n.exprKind == DotX):
+        if not probe: dest.addSubtree child
+      else: dest.mapDefault(c, child, module, opts, flags, probe)
+      first = false
+    if not probe: dest.closeTree()
+  elif not probe: dest.addSubtree n
+
+proc defaultExpr(c: var Code; n: NifCursor; opts: Options): string =
+  if n.isProvider:
+    return c.hook(n, opts, "defaultValue")
+  if n.kind != TagLit: return c.slot(n)
+  let module = c.ownerModule(n)
+  c.localModule(n, "opt", "std/opt")
+  var call = createTree()
+  call.withTree CallS, n.info:
+    call.bindSym "ssDefaultExpr"
+    call.addStrLit module
+    call.addStrLit opts.source
+    call.addStrLit opts.label
+    call.addSubtree n
+    var flags = default(NifCursor)
+    call.mapDefault(c, n, module, opts, flags, true)
+  result = c.slot(snapshot(call))
+
+proc resolveDefault*(input: NifCursor): NifBuilder =
+  var args = callArgs(input)
+  let module = args.stringValue
+  skip args
+  let source = args.stringValue
+  skip args
+  let label = args.stringValue
+  skip args
+  let value = args
+  skip args
+  var c = default(Code)
+  var expr = createTree()
+  expr.mapDefault(c, value, module, Options(source: source, label: label), args, false)
+  result = createTree()
+  result.withTree ExprX, value.info:
+    result.withTree StmtsS, value.info:
+      for check in c.checks: result.addSubtree check
+    result.addSubtree snapshot(expr)
 
 func gate(id: int): string =
   if id == 0: "true" else: "ssGate" & $id
@@ -412,8 +481,8 @@ proc fieldValue(c: var Code; f: Field; i, indent: int): string =
       c.checked(f, "default(" & typ & ")", "no default(T); provide defaultValue", indent+2)
       c.line(indent+2, store & "default(" & typ & "))")
     else:
-      let provider = c.hook(f.opts.fallback, f.opts, "defaultValue")
-      if f.opts.fallback.isName:
+      let provider = c.defaultExpr(f.opts.fallback, f.opts)
+      if f.opts.fallback.isProvider:
         let generic = provider & "[" & typ & "]()"
         c.line(indent+2, "when compiles(" & generic & "): " & store & generic & ")")
         c.line(indent+2, "else:")

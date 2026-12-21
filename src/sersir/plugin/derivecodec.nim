@@ -89,6 +89,7 @@ proc checkHook(input: NifCursor): NifBuilder {.raises: SchemaError.} =
 proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   let op = pluginName(input)
   if op == "ssCheckHook": return checkHook(input)
+  if op == "ssDefaultExpr": return resolveDefault(input)
   if op in ["deriveSerde", "deriveSerialize", "deriveDeserialize"]:
     return registerModels(input, defs, op)
   let model = callArgs(input)
