@@ -184,3 +184,17 @@ var visible, writeOnly, skippedField: KeyWriter
 assert encode(visible, PublicOnly(id: 1)).get(@[]) == @["id"]
 assert encode(writeOnly, PublicWrite(id: 2)).get(@[]) == @["id"]
 assert encode(skippedField, Excluded(id: 3)).get(@[]) == @["id"]
+
+type
+  Marked {.serde.} = object
+    n: int
+  UnmarkedRef = ref Marked
+  Both[K, V] = object
+    v: V
+  Narrow[V] = ref Both[int, V]
+  Different = ref Both[bool, int]
+deriveSerde(Narrow[int])
+roundTrip(Narrow[int](v: 8), @[8'u8])
+when Different is Serializable[PackedWriter]: {.error: "unrelated ref registered".}
+when UnmarkedRef is Serializable[PackedWriter]: {.error: "inherited write marker".}
+when UnmarkedRef is Deserializable[PackedReader]: {.error: "inherited read marker".}

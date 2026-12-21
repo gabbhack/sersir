@@ -104,8 +104,11 @@ The reader resolves selectors before computing the record width. For
   The directional forms accept the same arguments. Register a given type
   and direction once. A family overlaps every instance; distinct instances
   can coexist. `Alias = Payload` shares the registration of `Payload`;
-  `Link = ref Payload` has a separate overload. Keep the registering module
-  in scope. Duplicate explicit registrations are checked within it.
+  `Link = ref Payload` needs its own registration. A generic `ref object`
+  supports family registration. For a generic alias such as
+  `Narrow[V] = ref Both[int, V]`, register concrete types (`Narrow[int]`)
+  to avoid covering unrelated arguments. Keep the registering module in
+  scope. Duplicate explicit registrations are checked within it.
 - Register in the declaring module to include private fields. Explicit
   registration of a third-party type cannot grant access to hidden fields.
   A writer can omit such fields with `skipPrivate` or `skipSerializing`.

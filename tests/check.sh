@@ -385,3 +385,19 @@ deriveSerialize(HiddenTag)
 var w: KeyWriter
 discard encode(w, default(HiddenTag))
 NIM
+reject refMarkerAlias 'sersir: duplicate serialize registration for Alias' <<'NIM'
+import sersir
+type
+  Link {.serde.} = ref object
+    n: int
+  Alias = Link
+deriveSerialize(Alias)
+NIM
+reject narrowAlias 'generic ref alias Narrow; register a concrete specialization' <<'NIM'
+import sersir
+type
+  Both[K, V] = object
+    v: V
+  Narrow[V] = ref Both[int, V]
+deriveSerialize(Narrow)
+NIM

@@ -106,6 +106,12 @@ proc genericHead*(decl: TypeDecl): NifCursor =
   result = default(NifCursor)
   if decl.typevars.kind == TagLit and decl.typevars.tagText == "at": result = decl.typevars.firstChild
 
+proc innerObject*(decl: TypeDecl): bool =
+  # Nimony lowers `R = ref object` to `ref R.Obj`, copying the pragmas
+  # onto that inner declaration. `R = ref T` has no such inner object.
+  let name = if decl.genericHead.hasMore: decl.genericHead else: decl.name
+  result = name.symId.symBasename.endsWith(".Obj")
+
 proc sourceModule*(decl: TypeDecl): string =
   # A specialization may be emitted in a client module. Use the symbol of
   # the generic declaration to identify the owner of the source fields.
@@ -368,10 +374,6 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
               origin, direction, site: string): Schema {.raises: SchemaError.} =
   # The compiler already instantiated each base, including constrained and
   # static parameters. Visit the base first to preserve positional order.
-  # Only explicit overloads supply a registration site. Check the pragma
-  # again here: a structural concept match is not authorization to derive.
-  if site == "" and not hierarchy[0].marked(origin, direction):
-    bad(model, "missing " & direction & " registration for " & spelling(hierarchy[0].name))
   let registration = if site == "": hierarchy[0].sourceModule else: site
   result = Schema(model: model, location: hierarchy[0].name.info, name: spelling(hierarchy[0].name))
   var parts: seq[Part] = @[]

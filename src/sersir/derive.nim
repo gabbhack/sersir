@@ -20,10 +20,10 @@ proc ssWriteFlag*[T: object](x: T): writeFlag(T, Registration) {.untyped.} =
   default(writeFlag(T, Registration))
 proc ssReadFlag*[T: object](x: T): readFlag(T, Registration) {.untyped.} =
   default(readFlag(T, Registration))
-proc ssWriteFlag*[T: object](x: ref T): writeFlag(T, Registration) {.untyped.} =
-  default(writeFlag(T, Registration))
-proc ssReadFlag*[T: object](x: ref T): readFlag(T, Registration) {.untyped.} =
-  default(readFlag(T, Registration))
+proc ssWriteFlag*[T: object](x: ref T): writeFlag(ref T, Registration) {.untyped.} =
+  default(writeFlag(ref T, Registration))
+proc ssReadFlag*[T: object](x: ref T): readFlag(ref T, Registration) {.untyped.} =
+  default(readFlag(ref T, Registration))
 
 type
   WriteMarked = concept

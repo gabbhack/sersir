@@ -56,10 +56,15 @@ proc registerModels(input, defs: NifCursor; op: string): NifBuilder {.raises: Sc
         let definition = findTypeDecl(defs, head)
         if not definition.hasMore: return needTypes(head)
         source = definition.asTypeDecl
+      # A generic alias could fix or constrain some arguments. Binding the
+      # whole target family would register unrelated specializations.
+      if refs > 0 and decl.isGeneric and (source.name.symId.symBasename != model.symId.symBasename & ".Obj" or
+          source.sourceModule != decl.sourceModule):
+        bad(model, "generic ref alias " & spelling(model) & "; register a concrete specialization")
       let writing = op != "deriveDeserialize"
       let reading = op != "deriveSerialize"
       let origin = markerModule()
-      let registered = if decl.body.typeKind == RefT: decl else: source
+      let registered = if refs > 0 and not source.innerObject: decl else: source
       if writing and registered.marked(origin, "serialize"):
         bad(model, "duplicate serialize registration for " & spelling(model))
       if reading and registered.marked(origin, "deserialize"):
@@ -110,8 +115,11 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   var hierarchy: seq[TypeDecl] = @[]
   var seen, missing: seq[SymId] = @[]
   var arg = model
+  var reference = false
   while arg.kind != DotToken:
-    if arg.typeKind == RefT: arg = arg.firstChild
+    if arg.typeKind == RefT:
+      reference = true
+      arg = arg.firstChild
     if arg.kind != Symbol: bad(arg, "expected a nominal type")
     if arg.symId in seen: bad(arg, "cyclic base type")
     seen.add arg.symId
@@ -124,11 +132,17 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
     if decl.body.typeKind == RefT or decl.body.kind == Symbol:
       arg = decl.body
       continue
-    if op in ["writeFlag", "readFlag"]:
-      result = createTree()
-      if decl.marked(origin, direction): result.addSubtree anchor
-      else: result.addIdent "int"
-      return
+    if hierarchy.len == 0:
+      let marked = (not reference or decl.innerObject) and decl.marked(origin, direction)
+      if op in ["writeFlag", "readFlag"]:
+        result = createTree()
+        if marked: result.addSubtree anchor
+        else: result.addIdent "int"
+        return
+      # Only explicit overloads supply a site. Never authorize a body based
+      # on structural concept satisfaction alone.
+      if anchor.kind == StrLit and anchor.stringValue == "" and not marked:
+        bad(model, "missing " & direction & " registration for " & spelling(decl.name))
     if decl.body.typeKind != ObjectT: bad(arg, "expected an object or ref object")
     if decl.genericHead.hasMore:
       let head = decl.genericHead.symId
