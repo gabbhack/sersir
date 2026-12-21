@@ -47,3 +47,10 @@ let config = decode(empty, Defaults).get(default(Defaults))
 assert config.limit == system.high(int) and config.initial == 0
 assert config.items.len == 3 and optionValue(config) == 3 and config.value == 9
 when declared(opt): {.error: "default expression leaked opt".}
+
+# Both modules are named base.nim and export the same predicate.
+from child/base import Child
+var parentKeys, childKeys: KeyWriter
+assert encode(parentKeys, Child(x: 0, y: 0)).get(@[]) == @["y"]
+assert encode(childKeys, Child(x: 1, y: 1)).get(@[]) == @["x"]
+when declared(hide): {.error: "inherited hook leaked".}

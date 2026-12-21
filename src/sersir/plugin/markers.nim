@@ -31,9 +31,9 @@ template deserializeWith*(reader: untyped) {.pragma.}
 template deserWith*(codec: untyped) {.pragma.}
 template untagged*() {.pragma.}
 
-template ssWriteBody*[T](model: typedesc[T]; site: static[string])
+template ssWriteBody*[T](model: typedesc[T]; site: static[string]; context: typed)
     {.plugin: "derivecodec".}
-template ssReadBody*[T](model: typedesc[T]; site: static[string])
+template ssReadBody*[T](model: typedesc[T]; site: static[string]; context: typed)
     {.plugin: "derivecodec".}
 template ssCheckHook*(owner, label: static[string]; candidate: typed)
     {.plugin: "derivecodec".}

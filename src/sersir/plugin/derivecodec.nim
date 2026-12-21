@@ -1,6 +1,6 @@
 ## Typed plugin: register explicit overloads, decide marker constraints, or
 ## instantiate one codec body. All requests use Nimony's declaration cache.
-import plugins, schema, generate, markers
+import plugins, schema, generate, markers, binding
 
 proc markerModule(): string =
   # Match our pragmas by symbol owner, not by spelling at the use site.
@@ -86,24 +86,6 @@ proc requestSelectors(node, defs: NifCursor; missing: var seq[SymId]) =
   if node.typeKind == ObjectT or node.stmtKind in {CaseS, StmtsS} or node.otherKind in {OfU, ElseU}:
     for child in node.children: requestSelectors(child, defs, missing)
 
-proc checkHook(input: NifCursor): NifBuilder {.raises: SchemaError.} =
-  # Nimony preserves raw arguments of custom pragmas, even for typed formals.
-  # Check the resolved owner as well as qualifying the call: two modules may
-  # have the same basename. Never accept a client replacement by accident.
-  var arg = callArgs(input)
-  let owner = arg.stringValue
-  skip arg
-  let label = arg.stringValue
-  skip arg
-  template check(sym: NifCursor) =
-    if sym.kind != Symbol or moduleId(sym.symText) != owner:
-      bad(arg, "cannot resolve " & label & "; export the handler from the model module")
-  if arg.kind == TagLit and arg.tagText in ["ochoice", "cchoice"]:
-    for sym in arg.children: check(sym)
-  else: check(arg)
-  result = createTree()
-  result.withTree StmtsS, input.info: discard
-
 proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   let op = pluginName(input)
   if op == "ssCheckHook": return checkHook(input)
@@ -158,7 +140,11 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   if anchor.kind != StrLit: bad(input, "expected registration site")
   let schema = analyze(model, defs, hierarchy, origin, direction, anchor.stringValue)
   result = createTree()
-  result.generate(schema, writing)
+  # The symbol for an import (including system) belongs to the module
+  # doing the importing, even inside an instantiated untyped procedure.
+  skip anchor
+  if anchor.kind != Symbol: bad(input, "expected instantiation module")
+  result.generate(schema, writing, moduleId(anchor.symText))
 
 try: saveTree expand(loadPluginInput(), loadTypeDefinitions())
 except SchemaError as e: saveTree errorTree(e.msg, e.where)
