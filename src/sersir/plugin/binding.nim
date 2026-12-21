@@ -106,10 +106,19 @@ proc checkBinding*(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
       var typ = receiver
       skip typ
       var member = false
-      if arg.kind == Symbol and receiver.kind == Symbol and typ.kind == Symbol and receiver.symId == typ.symId:
-        let decl = findTypeDecl(defs, typ.symId)
-        if not decl.hasMore: return needTypes(typ.symId)
-        member = containsMember(decl.asTypeDecl.body, arg.symId)
+      if arg.kind == Symbol and receiver.kind == Symbol and typ.kind == Symbol:
+        # Only a type alias may stand between a type selector and its owner.
+        var cursor = receiver
+        var seen: seq[SymId] = @[]
+        while cursor.kind == Symbol and cursor.symId notin seen:
+          seen.add cursor.symId
+          let decl = findDecl(defs, cursor.symId)
+          if not decl.hasMore: return needTypes(cursor.symId)
+          if decl.stmtKind != TypeS: break
+          if cursor.symId == typ.symId:
+            member = containsMember(decl.asTypeDecl.body, arg.symId)
+            break
+          cursor = decl.asTypeDecl.body
       if not member: bad(arg, "expected a field in " & label & "; use a model-local factory")
   of "[]":
     # `at` also denotes indexing. A specialization yields a symbol or

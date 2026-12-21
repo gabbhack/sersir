@@ -502,3 +502,14 @@ type ClientOnly = int
 var r = script(@[], @[])
 discard decode(r, Unresolved)
 NIM
+reject invalidAliasMember 'sersir: expected a field in defaultValue on Item.kind' <<'NIM'
+import sersir, named
+type
+  Mode = enum easy, hard
+  Alias = Mode
+func bogus(t: typedesc[Alias]): Mode = hard
+type Item {.serde.} = object
+  kind {.defaultValue: Alias.bogus.}: Alias
+var r = script(@[], @[])
+discard decode(r, Item)
+NIM

@@ -86,6 +86,7 @@ value. Only a missing or excluded field evaluates its default.
 `defaultValue` accepts literals, names, parentheses, calls (including named
 arguments), prefix and infix operators, constructors, tuples, array literals
 and selectors such as `settings.n`, `Mode.hard` and `State.Start(n: 4)`.
+An enum or sum type alias can select a member of its underlying type.
 A selector cannot stand for a call to a client function.
 
 Values resolve in the model module, then `system`, then `std/opt`. For calls

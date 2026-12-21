@@ -43,3 +43,22 @@ assert v.option.get(0) == 3 and v.qualified == 5
 case v.job
 of Start(n): assert n == 4
 else: assert false
+
+# A type alias is not the owner of the enum label or sum constructor.
+type
+  ModeAlias = Mode
+  Choice = ModeAlias
+  Task[T] {.serde.} = object
+    case
+    of Idle: discard
+    of Run: n: T
+  IntTask = Task[int]
+  Aliased {.serde.} = object
+    mode {.defaultValue: Choice.hard.}: Choice
+    job {.defaultValue: IntTask.Run(n: 4).}: Task[int]
+
+let aliased = decode(empty, Aliased).get(default(Aliased))
+assert aliased.mode == Mode.hard
+case aliased.job
+of Run(n): assert n == 4
+else: assert false
