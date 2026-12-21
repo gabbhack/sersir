@@ -81,3 +81,15 @@ assert denied.skipped == 0
 var excluded = script(@["ignored", "user_id"], @[3, 5])
 assert decode(excluded, Strict).get(default(Strict)).userId == 5
 assert excluded.skipped == 1
+
+# Excluded fields have independent presence, shared across their spellings.
+type Redacted {.serde(denyUnknownFields).} = object
+  id {.skipDeserializing, aliases("old"), defaultValue: 9.}: int
+  rest {.skipped.}: int
+var separate = script(@["old", "rest"], @[1, 2])
+let defaults = decode(separate, Redacted).get(default(Redacted))
+assert defaults.id == 9 and defaults.rest == 0 and separate.skipped == 2
+for name in ["id", "old"]:
+  var repeated = script(@["id", name], @[1, 2])
+  let err = decode(repeated, Redacted).error(default(SerdeError))
+  assert err.kind == duplicateField and err.path == "/" & name and repeated.skipped == 1

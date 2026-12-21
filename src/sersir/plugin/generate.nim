@@ -341,8 +341,7 @@ proc emitKeyTable(c: var Code; m: Layout): bool =
   var entries: seq[Spelling] = @[]
   for i, f in m.fields:
     for key in f.inputs:
-      let slot = if f.opts.noRead: -2 else: i
-      entries.add (name: key, slot: slot)
+      entries.add (name: key, slot: i)
   if entries.len == 0: return false
   entries.sort(compareNames)
   var literals: seq[string] = @[]
@@ -379,8 +378,7 @@ proc emitKey(c: var Code; m: Layout; count: int; hasTable: bool) =
     for i, f in m.fields:
       var names: seq[string] = @[]
       for key in f.inputs: names.add c.literal(key)
-      let slot = if f.opts.noRead: -2 else: i
-      c.line(6, "of " & names.join(", ") & ": ssSlot = " & $slot)
+      c.line(6, "of " & names.join(", ") & ": ssSlot = " & $i)
     c.line(6, "else: discard")
   c.line(4, "of ByIndex(ssNumber):")
   if count == 0: c.line(6, "reject(unknownField, \"unexpected field index\")")
@@ -404,6 +402,7 @@ proc emitKey(c: var Code; m: Layout; count: int; hasTable: bool) =
 
 func value(i: int): string = "ssValue" & $i
 func seen(i: int): string = "present(" & value(i) & ")"
+func ignored(i: int): string = "ssIgnored" & $i
 
 proc readValue(c: var Code; f: Field; i, indent: int) =
   let slot = "filled[" & c.slot(f.decl.typ) & "]("
@@ -455,42 +454,43 @@ proc readPrefix(c: var Code; m: Layout; count: int) =
 
 proc emitRead(c: var Code; schema: Schema; m: Layout) =
   c.line(4, "atPath(ssPath):")
-  c.line(6, "case ssSlot")
+  if m.fields.len != 0: c.line(6, "case ssSlot")
   for i, f in m.fields:
-    if f.opts.noRead: continue
+    let present = if f.opts.noRead: ignored(i) else: seen(i)
     c.line(6, "of " & $i & ":")
-    c.line(8, "if " & seen(i) & ": reject(duplicateField, \"duplicate field\")")
-    c.readValue(f, i, 8)
-  c.line(6, "of -2: ignoreValue(ssReader)")
-  c.line(6, "else:")
+    c.line(8, "if " & present & ": reject(duplicateField, \"duplicate field\")")
+    if f.opts.noRead:
+      c.line(8, ignored(i) & " = true")
+      c.line(8, "ignoreValue(ssReader)")
+    else: c.readValue(f, i, 8)
+  let indent = if m.fields.len == 0: 6 else: 8
+  if m.fields.len != 0: c.line(6, "else:")
   if schema.opts.unknown.hasMore:
     let callback = c.hook(schema.opts.unknown, schema.opts, "onUnknownKeys") & "(" & c.literal(schema.name) & ", ssPath)"
-    c.checkedAt(schema.opts.unknown, callback, "invalid onUnknownKeys", schema.name, 8)
-    c.line(8, callback)
-  if schema.opts.strict: c.line(8, "reject(unknownField, \"unknown field\")")
-  else: c.line(8, "ignoreValue(ssReader)")
+    c.checkedAt(schema.opts.unknown, callback, "invalid onUnknownKeys", schema.name, indent)
+    c.line(indent, callback)
+  if schema.opts.strict: c.line(indent, "reject(unknownField, \"unknown field\")")
+  else: c.line(indent, "ignoreValue(ssReader)")
   c.line(4, "inc ssIndex")
 
 proc fieldValue(c: var Code; f: Field; i, indent: int): string =
   if f.opts.hasDefault or f.opts.noRead:
     let typ = c.slot(f.decl.typ)
     let slot = "filled[" & typ & "]("
-    let store = value(i) & " = " & slot
-    c.line(indent, "if not " & seen(i) & ":")
+    var fallback = "default(" & typ & ")"
     if not f.opts.fallback.hasMore:
-      c.checked(f, "default(" & typ & ")", "no default(T); provide defaultValue", indent+2)
-      c.line(indent+2, store & "default(" & typ & "))")
+      c.checked(f, fallback, "no default(T); provide defaultValue", indent)
     else:
       let provider = c.defaultExpr(f.opts.fallback, f.opts)
       if f.opts.fallback.isProvider:
         let generic = provider & "[" & typ & "]()"
-        c.line(indent+2, "when compiles(" & generic & "): " & store & generic & ")")
-        c.line(indent+2, "else:")
-        c.checked(f, slot & provider & ")", "invalid defaultValue", indent+4)
-        c.line(indent+4, store & provider & ")")
-      else:
-        c.checked(f, slot & provider & ")", "invalid defaultValue", indent+2)
-        c.line(indent+2, store & provider & ")")
+        fallback = "(when compiles(" & generic & "): " & generic & " else: " & provider & ")"
+      else: fallback = provider
+      c.checked(f, slot & fallback & ")", "invalid defaultValue", indent)
+    # Ignored inputs keep just a presence bit. Construct their own default
+    # only for the selected branch, never from the discarded wire value.
+    if f.opts.noRead: return fallback
+    c.line(indent, "if not " & seen(i) & ": " & value(i) & " = " & slot & fallback & ")")
   result = "takeField(" & value(i) & ", " & c.literal(f.inputs[0]) & ")"
 
 proc infer(c: var Code; m: Layout; choice: Choice; indent: int): string =
@@ -544,9 +544,11 @@ proc readRecord(c: var Code; schema: Schema; m: Layout; model: string) =
   if m.namedOnly: c.line(2, "requireNamed(ssReader)")
   var count = 0
   for i, f in m.fields:
-    if f.opts.untagged: continue
-    c.line(2, "var " & value(i) & " = emptySlot(" & c.slot(f.decl.typ) & ")")
-    if not f.opts.noRead: inc count
+    if f.opts.noRead:
+      c.line(2, "var " & ignored(i) & " = false")
+    else:
+      c.line(2, "var " & value(i) & " = emptySlot(" & c.slot(f.decl.typ) & ")")
+      inc count
   if m.tagPrefix: c.readPrefix(m, count)
   c.line(2, "ssReader.openRecord()")
   c.line(2, "var ssIndex = 0")
