@@ -443,28 +443,56 @@ proc generate*(dest: var NifBuilder; m: Schema; writing: bool) =
     for check in code.checks: dest.addSubtree check
     dest.splice(parseStmt(code.text, m.model.info), code)
 
-proc register*(dest: var NifBuilder; model: NifCursor; decl: TypeDecl;
-               writing, reading: bool) =
+proc guard(c: var Code; model: NifCursor; target, source: TypeDecl; direction: string) {.raises: SchemaError.} =
+  # Module-local compile-time declarations only. Use the resolved symbol, not
+  # the unqualified type name. A family overlaps all its specializations, but
+  # two concrete specializations do not overlap one another.
+  proc key(name: NifCursor): string =
+    result = ""
+    for ch in name.symText: result.add toHex(ord(ch), 2)
+  let prefix = "sersirRegistered" & direction
+  let exact = prefix & key(target.name)
+  let family = prefix & key(source.name)
+  let anyInstance = family & "Instance"
+  var test = "declared(" & exact & ")"
+  if source.isGeneric:
+    test.add " or declared(" & (if target.isGeneric: anyInstance else: family) & ")"
+  let msg = c.literal("sersir: duplicate " & direction & " registration for " & spelling(model))
+  c.line(0, "when " & test & ": {.error: " & msg & ".}")
+  c.line(0, "else:")
+  c.line(2, "const " & exact & " = true")
+  if target.genericHead.hasMore:
+    c.line(2, "when not declared(" & anyInstance & "):")
+    c.line(4, "const " & anyInstance & " = true")
+
+proc register*(dest: var NifBuilder; model: NifCursor; decl, target, source: TypeDecl;
+               writing, reading: bool) {.raises: SchemaError.} =
   # Explicit opt-in only declares overloads. Their bodies use the same typed
   # plugin as marked models, after Nimony has specialized all parameters.
   var c = default(Code)
   # An explicit derive is allowed to see the owner's private fields only
   # when invoked in the declaring source file. Instantiation may be elsewhere.
   let here = model.info.filePath
-  let local = here != "" and here == decl.name.info.filePath
-  let site = c.literal(if local: decl.sourceModule else: "")
+  let local = here != "" and here == source.name.info.filePath
+  let site = c.literal(if local: source.sourceModule else: "")
   let modelName = c.slot(model)
   let typ = if decl.isGeneric: "ssModel" else: modelName
   let params = if decl.isGeneric: "; ssModel: " & modelName else: ""
   let body = " {.untyped, raises: SerdeFailure.} ="
   if writing:
+    c.guard(model, target, source, "serialize")
+    c.base = 2
     c.line(0, "proc serialize*[ssAdapter: Serializer" & params &
         "](ssWriter: var ssAdapter; ssObj: " & typ & ")" & body)
     c.line(2, "ssWriteBody(" & typ & ", " & site & ")")
+    c.base = 0
   if reading:
+    c.guard(model, target, source, "deserialize")
+    c.base = 2
     c.line(0, "proc deserialize*[ssAdapter: Deserializer" & params &
         "](ssReader: var ssAdapter; ssType: typedesc[" & typ & "]): " & typ & body)
     c.line(2, "ssReadBody(" & typ & ", " & site & ")")
+    c.base = 0
   let code = parseStmt(c.text, model.info)
   if code.stmtKind == StmtsS:
     for item in code.children: dest.splice(item, c)

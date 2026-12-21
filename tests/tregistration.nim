@@ -129,3 +129,27 @@ deriveDeserialize(OpenRecord)
 var extra = script(@["extra", "value"], @[2, 4])
 assert decode(extra, OpenRecord).get(default(OpenRecord)).value == 4
 assert lastKey == "OpenRecord.extra" and extra.skipped == 1
+
+# Registration is per direction, including when a marker supplies one half.
+type
+  Split = object
+    id: int
+  Half {.serialize.} = object
+    id: int
+  Choice[T] = object
+    value: T
+  Inner[T] = object
+    child: Choice[T]
+  Outer[T: SomeSignedInt] = object
+    item: Inner[T]
+  Another = object
+    id: int
+  Also = Another
+deriveSerialize(Split)
+deriveDeserialize(Split, Half)
+deriveSerde(Choice[bool], Choice[int], Inner, Outer, Also)
+roundTrip(Split(id: 5), @[5'u8])
+roundTrip(Half(id: 3), @[3'u8])
+roundTrip(Choice[bool](value: true), @[1'u8])
+roundTrip(Outer[int](item: Inner[int](child: Choice[int](value: 7))), @[7'u8])
+roundTrip(Another(id: 9), @[9'u8])

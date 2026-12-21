@@ -217,3 +217,43 @@ proc secret[S: Serializer](v: int; s: var S) = discard
 var w: PackedWriter
 discard encode(w, Hidden(id: 1))
 NIM
+reject duplicateDirection 'sersir: duplicate serialize registration for User' <<'NIM'
+import sersir
+type User = object
+deriveSerde(User)
+deriveSerialize(User)
+NIM
+reject markedTwice 'sersir: duplicate deserialize registration for User' <<'NIM'
+import sersir
+type User {.deserialize.} = object
+deriveSerde(User)
+NIM
+reject duplicateAlias 'sersir: duplicate deserialize registration for' <<'NIM'
+import sersir
+type
+  Item = object
+  Alias = Item
+deriveDeserialize(Alias)
+deriveSerde(Item)
+NIM
+reject duplicateFamily 'sersir: duplicate serialize registration for Box' <<'NIM'
+import sersir
+type Box[T] = object
+  value: T
+deriveSerialize(Box)
+deriveSerde(Box[int])
+NIM
+reject duplicateInstance 'sersir: duplicate deserialize registration for Box' <<'NIM'
+import sersir
+type Box[T] = object
+  value: T
+deriveSerde(Box[bool])
+deriveDeserialize(Box)
+NIM
+reject privateInstance "undeclared field: 'secret'" <<'NIM'
+import sersir, packed
+from markedmodels import PrivateBox
+deriveSerde(PrivateBox[int])
+var r = reader(@[])
+discard decode(r, PrivateBox[int])
+NIM

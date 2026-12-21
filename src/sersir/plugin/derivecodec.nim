@@ -26,10 +26,36 @@ proc registerModels(input, defs: NifCursor; op: string): NifBuilder {.raises: Sc
     for model in models:
       let node = findTypeDecl(defs, model.symId)
       if not node.hasMore: bad(model, "expected an object type")
+      # Follow aliases for identity and access checks, not for overload types.
+      # An instantiated symbol may have a source location in the client.
       let decl = node.asTypeDecl
-      if decl.body.typeKind notin {ObjectT, RefT} and decl.body.kind != Symbol:
-        bad(model, "expected an object or ref object")
-      result.register(model, decl, op != "deriveDeserialize", op != "deriveSerialize")
+      var target = decl
+      var seen: seq[SymId] = @[]
+      while target.body.kind == Symbol or target.body.typeKind == RefT:
+        var name = target.body
+        if name.typeKind == RefT: name = name.firstChild
+        if name.kind != Symbol: break
+        if name.symId in seen: bad(model, "cyclic model: " & spelling(model))
+        seen.add name.symId
+        let next = findTypeDecl(defs, name.symId)
+        if not next.hasMore: return needTypes(name.symId)
+        target = next.asTypeDecl
+      if target.body.typeKind != ObjectT:
+        bad(model, "expected an object or ref object: " & spelling(model))
+      var source = target
+      if target.genericHead.hasMore:
+        let head = target.genericHead.symId
+        let definition = findTypeDecl(defs, head)
+        if not definition.hasMore: return needTypes(head)
+        source = definition.asTypeDecl
+      let writing = op != "deriveDeserialize"
+      let reading = op != "deriveSerialize"
+      let origin = markerModule()
+      if writing and source.marked(origin, "serialize"):
+        bad(model, "duplicate serialize registration for " & spelling(model))
+      if reading and source.marked(origin, "deserialize"):
+        bad(model, "duplicate deserialize registration for " & spelling(model))
+      result.register(model, decl, target, source, writing, reading)
 
 proc requestSelectors(node, defs: NifCursor; missing: var seq[SymId]) =
   # An else arm needs the enum members not mentioned in the explicit arms.
