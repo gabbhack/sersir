@@ -9,7 +9,7 @@ type
   Options* = object
     writeName, readName, style, origin: string
     owner*, source*, label*: string
-    generic: NifCursor
+    generic, instance: NifCursor
     depth*: int
     renameWrite, renameRead, privateWrite, privateRead, reading: bool
     aliases: seq[string]
@@ -223,14 +223,35 @@ proc fieldPragmas(body: NifCursor; name: NifCursor): NifCursor =
       result = fieldPragmas(child, name)
       if result.hasMore: return
 
+proc specialize(dest: var NifBuilder; n, parameters, arguments: NifCursor) =
+  # The recovered pragmas still refer to the declaration's type/static
+  # parameters. Substitute only those exact symbols, never identifiers.
+  if n.kind == Symbol:
+    var arg = arguments
+    for param in parameters.children:
+      if not arg.hasMore: break
+      if param.firstChild.symId == n.symId:
+        dest.addSubtree arg
+        return
+      skip arg
+  if n.kind == TagLit:
+    dest.openTree(n.tagId, n.info)
+    for child in n.children: dest.specialize(child, parameters, arguments)
+    dest.closeTree()
+  else: dest.addSubtree n
+
 proc addField(m: var Layout; owner: Options; n: NifCursor; gate: int; discriminator: bool) {.raises: SchemaError.} =
   if n.otherKind notin {FldU, GfldU}: bad(n, "expected a field")
   let decl = n.asLocal
   let name = spelling(decl.name)
   var pragmas = decl.pragmas
   if owner.generic.hasMore and pragmas.kind != DotToken:
-    let original = fieldPragmas(owner.generic, decl.name)
-    if original.hasMore: pragmas = original
+    let generic = owner.generic.asTypeDecl
+    let original = fieldPragmas(generic.body, decl.name)
+    if original.hasMore:
+      var tree = createTree()
+      tree.specialize(original, generic.typevars, owner.instance)
+      pragmas = snapshot(tree)
   var o = options(pragmas, name, owner.origin, false, owner.label)
   o.source = owner.source
   if decl.exported.kind == DotToken:
@@ -385,7 +406,10 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
     opts.reading = direction == "deserialize"
     if decl.genericHead.hasMore:
       let head = findTypeDecl(declarations, decl.genericHead.symId)
-      if head.hasMore: opts.generic = head.asTypeDecl.body
+      if head.hasMore:
+        opts.generic = head
+        opts.instance = decl.genericHead
+        skip opts.instance
     opts.depth = i
     # The registering module can see its own ancestors' private fields.
     # An external ancestor must opt in itself for the requested direction.

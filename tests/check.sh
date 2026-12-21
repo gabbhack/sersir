@@ -417,3 +417,58 @@ type
 deriveSerialize(Link[int])
 deriveSerde(Alias)
 NIM
+reject clientField 'sersir: expected a field in defaultValue on MissingField.n' <<'NIM'
+import sersir, named
+from bindmodels import MissingField, Preset
+func missing(p: Preset): int = 99
+var d = script(@[], @[])
+discard decode(d, MissingField)
+NIM
+reject clientIndex 'sersir: expected a generic specialization in defaultValue on Indexed.n' <<'NIM'
+import sersir, named
+from bindmodels import Indexed, Preset
+func `[]`(p: Preset; i: int): int = 99
+var d = script(@[], @[])
+discard decode(d, Indexed)
+NIM
+reject clientType 'sersir: cannot resolve defaultValue(PrivateArg) on HiddenType.n' <<'NIM'
+import sersir, named
+from bindmodels import HiddenType
+type PrivateArg = object
+var d = script(@[], @[])
+discard decode(d, HiddenType)
+NIM
+reject defaultSyntax 'sersir: unsupported defaultValue expression on Row.n' <<'NIM'
+import sersir, named
+type Row {.serde.} = object
+  n {.defaultValue: (if true: 3 else: 4).}: int
+var d = script(@[], @[])
+discard decode(d, Row)
+NIM
+reject predicateSyntax 'sersir: unsupported skipSerializeIf expression on Row.n' <<'NIM'
+import sersir, named
+type Row {.serde.} = object
+  n {.skipSerializeIf(unknown()).}: int
+var w: KeyWriter
+discard encode(w, Row(n: 1))
+NIM
+reject clientTypeIndex 'sersir: expected a generic specialization in defaultValue on Row.n' <<'NIM'
+import sersir, named
+type Preset = object
+func `[]`(t: typedesc[Preset]; idx: int): int = 99
+type Row {.serde.} = object
+  n {.defaultValue: Preset[0].}: int
+var d = script(@[], @[])
+discard decode(d, Row)
+NIM
+reject procIndex 'sersir: expected a generic specialization in defaultValue on Row.n' <<'NIM'
+import sersir, named
+type F = proc (v: int): int {.nimcall.}
+proc first(v: int): int = 0
+let fun: F = first
+proc `[]`(f: F; v: int): int = 99
+type Row {.serde.} = object
+  n {.defaultValue: fun[0].}: int
+var d = script(@[], @[])
+discard decode(d, Row)
+NIM
