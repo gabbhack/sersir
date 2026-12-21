@@ -324,6 +324,9 @@ proc resolveExpr*(input: NifCursor): NifBuilder =
     result.addSubtree snapshot(expr)
 
 proc hook*(c: var Bindings; n: NifCursor; opts: Options; role: string): NifCursor =
+  if role == "deserWith" and n.kind == Symbol and moduleId(n.symText) == opts.source:
+    # A model-owned witness substituted for a type parameter is already bound.
+    return n
   let s = c.scope(n, opts, role)
   var head = if n.exprKind == AtX: n.firstChild else: n
   if head.isName: result = c.checkedName(s, head, s.owner)
@@ -359,7 +362,8 @@ proc implicitDefault*(c: var Bindings; f: Field): NifCursor =
 
 proc codecOperation*(c: var Bindings; f: Field; operation: string): NifCursor =
   # The codec witness and both operations form one explicit selection.
-  let s = c.scope(f.opts.codec, f.opts, "deserWith")
+  # A substituted type can carry the caller's location, unlike the field.
+  let s = c.scope(f.decl.name, f.opts, "deserWith")
   var name = createTree()
   name.withTree DotX, f.opts.codec.info:
     name.addIdent s.module

@@ -131,7 +131,9 @@ without adding more type arguments. Record and field options use the same
 [concrete type and static arguments](../tests/tspecialize.nim).
 
 For `deserWith`, declare `Codec` and the selected `serialize` / `deserialize`
-overloads in the model module. Export them for cross-module use. Client
+overloads in the model module. Export them for cross-module use. With
+[`deserWith(C)`](../tests/tcodecparam.nim) on a generic model, the concrete
+codec type must still belong to the module declaring the field. Client
 overloads cannot replace or supply a missing operation. Ordinary field codecs
 without a hook still use open overload resolution.
 

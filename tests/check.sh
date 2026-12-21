@@ -513,3 +513,19 @@ type Item {.serde.} = object
 var r = script(@[], @[])
 discard decode(r, Item)
 NIM
+reject foreignWitness 'sersir: unsupported deserWith expression on Parametric.n' <<'NIM'
+import sersir, packed
+from handlers import Parametric
+type Offset = object
+proc serialize[S: Serializer](c: typedesc[Offset]; v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v + 99)
+var w: PackedWriter
+discard encode(w, Parametric[Offset](n: 5))
+NIM
+reject foreignReader 'sersir: unsupported deserWith expression on Parametric.n' <<'NIM'
+import sersir, packed
+from handlers import Parametric
+type Offset = object
+proc deserialize[D: Deserializer](c: typedesc[Offset]; d: var D): int {.raises: SerdeFailure.} = deserialize(d, int) - 99
+var r = reader([6'u8])
+discard decode(r, Parametric[Offset])
+NIM

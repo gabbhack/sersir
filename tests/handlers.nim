@@ -16,6 +16,8 @@ type
     other* {.deserWith(Offset).}: int
     count* {.defaultValue(init), skipSerializeIf(omitted).}: int
     value* {.defaultValue(fallback()).}: int
+  Parametric*[C] {.serde.} = object of RootObj
+    n* {.deserWith(C).}: int
   Pair* = object
     id* {.serializeWith(writeId), deserializeWith(readId).}: int
     other* {.deserWith(Offset).}: int
