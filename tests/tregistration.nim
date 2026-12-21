@@ -198,3 +198,21 @@ roundTrip(Narrow[int](v: 8), @[8'u8])
 when Different is Serializable[PackedWriter]: {.error: "unrelated ref registered".}
 when UnmarkedRef is Serializable[PackedWriter]: {.error: "inherited write marker".}
 when UnmarkedRef is Deserializable[PackedReader]: {.error: "inherited read marker".}
+
+# Nimony passes a specialized ref alias as `ref Val[int]`. The marker
+# registers Val[int] itself, not this reference or a sibling specialization.
+type
+  Val[T] {.serde.} = object
+    id: T
+  ValLink[T] = ref Val[T]
+
+deriveSerde(ValLink[int])
+deriveDeserialize(ValLink[bool])
+roundTrip(Val[int](id: 4), @[4'u8])
+roundTrip(ValLink[int](id: 5), @[5'u8])
+var linkInput = reader([1'u8])
+case decode(linkInput, ValLink[bool])
+of Ok(item): assert item.id
+of Err(e): assert false, e.message
+when ValLink[bool] is Serializable[PackedWriter]: {.error: "read-only reference registered for writing".}
+when ValLink[byte] is Deserializable[PackedReader]: {.error: "unregistered reference accepted".}

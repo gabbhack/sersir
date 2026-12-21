@@ -401,3 +401,19 @@ type
   Narrow[V] = ref Both[int, V]
 deriveSerialize(Narrow)
 NIM
+reject duplicateMarkedGenericRef 'sersir: duplicate deserialize registration' <<'NIM'
+import sersir
+type Node[T] {.serde.} = ref object
+  item: T
+deriveDeserialize(Node[int])
+NIM
+reject duplicateGenericRefAlias 'sersir: duplicate serialize registration' <<'NIM'
+import sersir
+type
+  Val[T] {.serde.} = object
+    id: T
+  Link[T] = ref Val[T]
+  Alias = ref Val[int]
+deriveSerialize(Link[int])
+deriveSerde(Alias)
+NIM

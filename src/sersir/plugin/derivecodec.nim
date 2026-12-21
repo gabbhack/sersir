@@ -8,6 +8,11 @@ proc markerModule(): string =
   marker.bindSym "serde"
   result = moduleId(snapshot(marker).symText)
 
+proc markedRegistration(source: TypeDecl; refs: int; origin, direction: string): bool =
+  # The marker belongs to the nominal type, not every reference to its
+  # fields. Only `ref object` has a reference in the declaration itself.
+  refs == ord(source.innerObject) and source.marked(origin, direction)
+
 proc registerModels(input, defs: NifCursor; op: string): NifBuilder {.raises: SchemaError.} =
   var models: seq[tuple[typ, name: NifCursor]] = @[]
   var missing: seq[SymId] = @[]
@@ -64,10 +69,9 @@ proc registerModels(input, defs: NifCursor; op: string): NifBuilder {.raises: Sc
       let writing = op != "deriveDeserialize"
       let reading = op != "deriveSerialize"
       let origin = markerModule()
-      let registered = if refs > 0 and not source.innerObject: decl else: source
-      if writing and registered.marked(origin, "serialize"):
+      if writing and source.markedRegistration(refs, origin, "serialize"):
         bad(model, "duplicate serialize registration for " & spelling(model))
-      if reading and registered.marked(origin, "deserialize"):
+      if reading and source.markedRegistration(refs, origin, "deserialize"):
         bad(model, "duplicate deserialize registration for " & spelling(model))
       result.register(entry.typ, input.info, decl, target, source, refs, writing, reading)
 
@@ -115,10 +119,10 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   var hierarchy: seq[TypeDecl] = @[]
   var seen, missing: seq[SymId] = @[]
   var arg = model
-  var reference = false
+  var refs = 0
   while arg.kind != DotToken:
     if arg.typeKind == RefT:
-      reference = true
+      inc refs
       arg = arg.firstChild
     if arg.kind != Symbol: bad(arg, "expected a nominal type")
     if arg.symId in seen: bad(arg, "cyclic base type")
@@ -133,7 +137,7 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
       arg = decl.body
       continue
     if hierarchy.len == 0:
-      let marked = (not reference or decl.innerObject) and decl.marked(origin, direction)
+      let marked = decl.markedRegistration(refs, origin, direction)
       if op in ["writeFlag", "readFlag"]:
         result = createTree()
         if marked: result.addSubtree anchor
