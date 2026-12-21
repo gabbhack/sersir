@@ -106,7 +106,7 @@ tools/ci.sh test              # format, check, C/native debug + release, negativ
 tools/ci.sh bench             # C release; allocation checks on fixed inputs only
 ```
 
-No adapter checkout is required. With both packages and Python `msgpack==1.2.4`,
+No adapter checkout is required. With both adapter checkouts,
 run `tools/ci.sh integration ../sersir_json ../sersir_msgpack`. This adds the
 README JSON example, both independent suites and MessagePack interoperability.
 Use `tools/ci.sh test ../sersir_json` to test just one adapter.
