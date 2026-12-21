@@ -1,0 +1,214 @@
+## Opt-in adapter tests for protocol 1. No format, test runner or plugin required.
+## Pass a generic writer `write(x)` and/or reader `read(input, T)` returning
+## Result[..., SerdeError]. Keep independent wire fixtures in the adapter repo.
+import std/[assertions, opt, result, tables]
+import sersir/[core, flat, maps]
+export core, maps
+
+# Do not hide checks behind `assert`: even -d:noAssertions must run the suite.
+proc fail(test, message: string) {.noreturn.} =
+  raiseAssert("sersir/" & test & ": " & message)
+
+proc success[T](test: string; outcome: Result[T, SerdeError]): T =
+  case outcome
+  of Ok(v): result = v
+  of Err(e): fail(test, $e.kind & " at '" & e.path & "': " & e.message)
+
+proc same[T](test: string; outcome: Result[T, SerdeError]; expected: T) {.untyped.} =
+  if success(test, outcome) != expected: fail(test, "unexpected value")
+
+proc failure[T](test: string; outcome: Result[T, SerdeError]; kind: ErrorKind;
+    path = ""; exactPath = true) =
+  case outcome
+  of Ok(_): fail(test, "expected " & $kind & ", got success")
+  of Err(e):
+    if e.kind != kind: fail(test, "expected " & $kind & ", got " & $e.kind & ": " & e.message)
+    if exactPath and e.path != path: fail(test, "expected path '" & path & "', got '" & e.path & "'")
+    if e.message.len == 0: fail(test, "empty diagnostic")
+
+type
+  Sample = object
+    ok: bool
+    text: string
+    items: seq[Opt[int]]
+    empty: seq[int]
+  Refusal = object
+  Framing = object
+
+deriveSerde(Sample)
+
+func sampleValue(): Sample =
+  Sample(ok: true, text: "A\n", items: @[some(7), none[int](), some(11)], empty: @[])
+
+proc serialize*[S: Serializer](s: var S; x: Refusal) {.raises: SerdeFailure.} =
+  reject(invalidValue, "deliberate write failure")
+
+template checkWriter*(write, expected: untyped) {.untyped.} =
+  ## Check one independent reference encoding and a nested write failure.
+  block:
+    same("writer/sample", write(sampleValue()), expected)
+    failure("writer/failure", write(@[Refusal()]), invalidValue, "/0")
+
+# Check framing directly. Inverse codecs alone could agree on the wrong counts,
+# skip a child together or silently treat an invalid negative count as unknown.
+proc field[D: Deserializer](d: var D; index: int; name: string) {.untyped, raises: SerdeFailure.} =
+  case d.nextField(index, 4)
+  of NoField(): reject(missingField, name)
+  of ByName(key):
+    when not compiles(d.namedFields()): reject(invalidValue, "unexpected named field")
+    if key != name: reject(invalidValue, "expected field " & name)
+  of ByIndex(i):
+    when compiles(d.namedFields()): reject(invalidValue, "unexpected positional field")
+    if i != index: reject(invalidValue, "incorrect field index")
+
+proc items[D: Deserializer](d: var D; expected: openArray[int]) {.raises: SerdeFailure.} =
+  let n = d.openSeq()
+  if n != UnknownCount and n != expected.len: reject(invalidValue, "incorrect element count")
+  for i, wanted in expected:
+    if not d.nextElement(i, n): reject(invalidValue, "early end of sequence")
+    let x = deserialize(d, Opt[int])
+    if wanted == 0:
+      if x.isSome: reject(invalidValue, "expected absent value")
+    elif x.get(0) != wanted: reject(invalidValue, "incorrect present value")
+  if d.nextElement(expected.len, n): reject(invalidValue, "extra element")
+  d.closeSeq()
+
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[Framing]): Framing {.raises: SerdeFailure.} =
+  d.openRecord()
+  field(d, 0, "ok")
+  if not d.readBool(): reject(invalidValue, "expected true")
+  field(d, 1, "text")
+  if d.readString() != "A\n": reject(invalidValue, "incorrect text")
+  field(d, 2, "items")
+  items(d, [7, 0, 11])
+  field(d, 3, "empty")
+  items(d, [])
+  case d.nextField(4, 4)
+  of NoField(): d.closeRecord()
+  else: reject(invalidValue, "extra field")
+  result = Framing()
+
+template checkReader*(read, sample, truncated, trailing, overflow: untyped) {.untyped.} =
+  ## Check a reference message and three independent malformed/mistyped inputs.
+  block:
+    discard success("reader/sample", read(sample, Framing))
+    failure("reader/truncated", read(truncated, seq[int]), invalidSyntax, "", false)
+    failure("reader/trailing", read(trailing, bool), trailingData)
+    failure("reader/overflow", read(overflow, seq[seq[int8]]), outOfRange, "/0/1")
+
+template roundTrip(write, read, test, x, T: untyped) {.untyped.} =
+  block:
+    let expected = x
+    let wire = success(test, write(expected))
+    same(test, read(wire, T), expected)
+
+template checkRoundTrips*(write, read: untyped) {.untyped.} =
+  ## Supplement reference fixtures with values common to all adapters.
+  roundTrip(write, read, "roundtrip/false", false, bool)
+  roundTrip(write, read, "roundtrip/uint", 127'u16, uint16)
+  roundTrip(write, read, "roundtrip/text", "λ\0\"\\", string)
+  roundTrip(write, read, "roundtrip/bytes", @[0'u8, 128, 255], seq[byte])
+  roundTrip(write, read, "roundtrip/nested", @[@[7, 11], @[], @[3]], seq[seq[int]])
+  roundTrip(write, read, "roundtrip/tuple", (true, "", 42), (bool, string, int))
+
+# Opt-in profiles. Keep write and read checks independent wherever possible.
+type
+  Pair = object
+    a, b: int
+  Lookup = object
+  AfterSkip = object
+  MapProbe = object
+
+deriveSerde(Pair)
+
+template checkNamedReader*(read, reordered, duplicate, missing, unknown: untyped) {.untyped.} =
+  ## Read {b: 2, a: 1}; then exercise duplicate, absent and escaped unknown names.
+  block:
+    let pair = success("names/order", read(reordered, Pair))
+    if pair.a != 1 or pair.b != 2: fail("names/order", "matched by position instead of name")
+    failure("names/duplicate", read(duplicate, Pair), duplicateField, "/a")
+    failure("names/missing", read(missing, Pair), missingField, "/b")
+    failure("names/unknown", read(unknown, Pair), unknownField, "/a~1~0")
+
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[Lookup]): Lookup {.untyped, raises: SerdeFailure.} =
+  # The first incoming key is the second spelling. Neither numbering is the
+  # model's field ordinal. The second key is absent from the lookup table.
+  const names = ["a", "b", "z"]
+  d.openRecord()
+  case d.nextKnownField(0, names)
+  of ByIndex(i):
+    if i != 1 or d.readInt() != 2: reject(invalidValue, "expected spelling 1: 2")
+  else: reject(invalidValue, "expected spelling index")
+  case d.nextKnownField(1, names)
+  of ByName(key):
+    if key != "a/~" or d.readInt() != 1: reject(invalidValue, "lost unknown key or value")
+  else: reject(invalidValue, "expected unknown spelling")
+  case d.nextKnownField(2, names)
+  of NoField(): d.closeRecord()
+  else: reject(invalidValue, "extra field after lookup")
+  result = Lookup()
+
+template checkFieldLookup*(read, input: untyped) {.untyped.} =
+  ## For the optional nextKnownField fast path only. Read {b: 2, "a/~": 1}.
+  discard success("names/lookup", read(input, Lookup))
+
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[AfterSkip]): AfterSkip {.untyped, raises: SerdeFailure.} =
+  d.openRecord()
+  # The width is the number of known fields, not the incoming field count.
+  case d.nextField(0, 1)
+  of ByName(key):
+    if key != "extra": reject(invalidValue, "expected extra")
+    d.skipValue()
+  else: reject(invalidValue, "expected a named field")
+  case d.nextField(1, 1)
+  of ByName(key):
+    if key != "a" or d.readInt() != 1: reject(invalidValue, "expected a: 1 after skip")
+  else: reject(invalidValue, "lost field after skip")
+  case d.nextField(2, 1)
+  of NoField(): d.closeRecord()
+  else: reject(invalidValue, "extra field after skip")
+  result = AfterSkip()
+
+template checkSkip*(read, nested: untyped) {.untyped.} =
+  ## The skipped value must not eat the following field or stop inside a child.
+  discard success("names/skip", read(nested, AfterSkip))
+
+template checkMapWriter*(write, expected: untyped) {.untyped.} =
+  ## A single pair fixes iteration order even for unordered tables.
+  block:
+    var tab = initTable[int, seq[int]]()
+    tab[5] = @[1, 2]
+    same("map/write", write(tab), expected)
+
+proc deserialize*[D: MapDeserializer](d: var D; t: typedesc[MapProbe]): MapProbe {.raises: SerdeFailure.} =
+  let n = d.openMap()
+  if n != UnknownCount and n != 1: reject(invalidValue, "expected one map pair")
+  if not d.nextKey(0, n) or d.readInt() != 5: reject(invalidValue, "expected key 5")
+  d.nextValue(0)
+  if deserialize(d, seq[int]) != @[1, 2]: reject(invalidValue, "incorrect map value")
+  if d.nextKey(1, n): reject(invalidValue, "extra key")
+  d.closeMap()
+  result = MapProbe()
+
+template checkMapReader*(read, one, duplicate: untyped) {.untyped.} =
+  block:
+    discard success("map/framing", read(one, MapProbe))
+    failure("map/duplicate", read(duplicate, Table[int, seq[int]]), duplicateField, "/1/key")
+
+template checkBytesWriter*(write, expected: untyped) {.untyped.} =
+  same("bytes/write", write(@[0'u8, 128, 255]), expected)
+
+template checkBytesReader*(read, input: untyped) {.untyped.} =
+  same("bytes/read", read(input, seq[byte]), @[0'u8, 128, 255])
+
+template checkNumbers*(write, read: untyped) {.untyped.} =
+  ## Opt in only for full-width signed, unsigned and floating-point formats.
+  roundTrip(write, read, "numbers/int64", low(int64), int64)
+  roundTrip(write, read, "numbers/uint64", high(uint64), uint64)
+  roundTrip(write, read, "numbers/float32", 1.25'f32, float32)
+  roundTrip(write, read, "numbers/float64", -2.5'f64, float64)
+  block:
+    let negative = success("numbers/negative", write(-1))
+    failure("numbers/negative", read(negative, uint8), outOfRange)
+    let large = success("numbers/large", write(high(uint64)))
+    failure("numbers/large", read(large, int64), outOfRange)

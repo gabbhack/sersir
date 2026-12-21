@@ -1,0 +1,201 @@
+# Sersir protocol 1
+
+A model overload reads or writes **one value**. An adapter owns syntax, cursor,
+framing, limits and storage. Generic calls resolve statically in Nimony. No
+visitor hierarchy, format switch, global registry or compulsory allocation.
+
+## Compatibility boundary
+
+`SersirProtocolVersion` is the integer **1**. It versions the source contract,
+not the compiler, binary ABI, a package release or an encoded payload. Nothing
+inserts this number into messages. Pin an adapter to the protocol it tests:
+
+```nim
+import sersir/protocol
+when SersirProtocolVersion != 1:
+  {.error: "This adapter requires Sersir protocol 1".}
+```
+
+Within this version:
+
+- Keep the signatures and call order of the four base concepts, model
+  overloads, `FieldKey`, diagnostics and the complete-message boundary.
+- Keep existing capability semantics. Add a capability only with an opt-in
+  contract and an unchanged fallback for existing adapters. Do not silently
+  reinterpret a method, change a path or add a required hook.
+- Bump the protocol before incompatible changes. Test reader and writer
+  independently with [conformance fixtures](docs/conformance.md).
+
+Generated symbols, staging slots and `sersir/plugin/*` are implementation
+details. Borrowed document APIs are experimental. A model or adapter change
+can still break wire compatibility: field order, aliases, sum tags, numeric
+ranges and limits must be tested separately. Version a persistent wire format
+at its own boundary.
+
+## Replaceable parts
+
+| Module | Responsibility | Replace without changing |
+|---|---|---|
+| [errors](src/sersir/errors.nim) | Failure channel, owned diagnostics, paths | Wire layout |
+| [protocol](src/sersir/protocol.nim) | Structural concepts, field events | Model declarations |
+| [numbers](src/sersir/numbers.nim), [codecs](src/sersir/codecs.nim) | Scalars, options, collections, scoped reads | Framing and I/O |
+| [core](src/sersir/core.nim) | One message → `Result` | Nested codecs |
+| [borrow](src/sersir/borrow.nim) | One input borrow plus checked spans | Owned decoding |
+| [flat](src/sersir/flat.nim) | Plugin-free `deriveSerde(T)` | NIF generator |
+| [layout](src/sersir/layout.nim) | Generated slots, variant and capability helpers | Schema analysis |
+| [keys](src/sersir/keys.nim), [series](src/sersir/series.nim), [maps](src/sersir/maps.nim) | Optional extensions | Baseline adapter contract |
+
+`protocol` imports only `errors`. `core` adds codecs and `std/result`.
+`sersir` re-exports `core`, `flat` and `borrow`. Only `sersir/derive` declares
+the NIF plugin. Neither the core nor generated code imports an adapter.
+A format package imports Sersir, not another format. Keep file handles,
+stream buffers, text policies and concrete entry points in that package.
+
+## Implement a model
+
+Declare overloads beside the nominal type. Importing the **type alone** in a
+client suffices. Tested with [UserId](tests/models.nim) and [sums](tests/sumtypes.nim).
+
+```nim
+import sersir
+
+type Id* = distinct int
+
+proc serialize*[S: Serializer](s: var S; id: Id) {.raises: SerdeFailure.} =
+  if int(id) <= 0: reject(invalidValue, "expected positive id")
+  serialize(s, int(id))
+
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[Id]): Id {.raises: SerdeFailure.} =
+  let n = deserialize(d, int)
+  if n <= 0: reject(invalidValue, "expected positive id")
+  result = Id(n)
+```
+
+Pass adapters as `var`. Do not call `encode`, `decode` or `finish*` inside
+a field hook. Call `serialize` / `deserialize` exactly once per child. A
+`distinct` type needs an explicit representation. There is no catch-all
+object codec that might expose unregistered private fields.
+
+## Implement an adapter
+
+The [concept declarations](src/sersir/protocol.nim) are normative. Export
+procedures beside the adapter type; use `raises: SerdeFailure` or a subset.
+
+| Value | `Serializer` | `Deserializer` |
+|---|---|---|
+| Scalar | `writeBool`, `writeInt(int64)`, `writeString` | `readBool`, `readInt`, `readString` |
+| `Opt[T]` | `writePresence(present)` then one child iff present | `readPresence()` then one child iff true |
+| Sequence | `beginSeq(count)`, `writeElement(i)` + child, `endSeq()` | `openSeq()` → count, `nextElement(i, count)` + child, `closeSeq()` |
+| Record | `beginRecord(count)`, `writeField(i, name)` + child, `endRecord()` | `openRecord()`, `nextField(i, count)` + child, `closeRecord()` |
+
+Write counts are exact. Indices start at zero. A sequence reader may return
+`UnknownCount` (`-1`) for an unknown count. `next*` consumes framing, **never** the child.
+Return `false` or `NoField()` at end, including for empty containers. The
+caller probes once past the last child, then calls `close*` to validate the
+terminator. `openSeq` and `openMap` return no other negative counts.
+Named records use `ByName`, not the caller's field count. Positional records
+use `ByIndex` and the active layout width. Never assume a count supplied by
+untrusted input is a safe allocation size.
+
+Only complete messages require `Encoder[Output]` (`finishWrite(): Output`)
+or `Decoder` (`finishRead()` validates the tail). `encode` / `decode` return
+`Result[Output, SerdeError]` / `Result[T, SerdeError]`. For a streaming
+writer `Output` may be a byte count. Discard an adapter after failure: bytes
+and consumer side effects cannot be rolled back.
+
+### Optional capabilities
+
+Detected at specialization time. Omit an operation to select its fallback.
+
+| Operation | Semantics / fallback |
+|---|---|
+| `namedFields(adapter)` | Named layouts, external sum tags and string-keyed tables. Absent → positional. |
+| `skipValue(var d)` | Consume and validate one unknown child. Absent → `unsupportedValue` if a skip is needed. |
+| `nextKnownField(var d, i, names)` | Resolve a spelling without retaining a token. Absent → `nextField`. |
+| `writeUInt(uint64)` / `readUInt()` | Otherwise use checked nonnegative `int64`; never wrap. |
+| `writeFloat(x)` / `readFloat(F)` | Preserve the requested width. Absent → `unsupportedValue`. Format defines its non-finite policy. |
+| `writeChars(slice)` / `applyChars(consume)` | Otherwise materialize a string. |
+| `writeBytes(slice)` / `readBytes()` / `applyBytes(consume)` | Otherwise use a sequence of unsigned bytes. Both directions must agree on layout. |
+| `readTextSpan()` / `readByteSpan()` | Relative to the exact input of `decodeBorrowed`; reject unavailable or transformed data. |
+
+### Native maps
+
+Records describe schema fields. Maps describe key/value pairs. Neither implies
+support for the other. The optional `MapSerializer` and `MapDeserializer`
+concepts extend the baseline without changing existing adapters.
+
+| Step | Write | Read |
+|---|---|---|
+| Start | `beginMap(pairCount)` | `n = openMap()` (pair count or `-1`) |
+| Key | `writeKey(i)` then serialize `K` | `nextKey(i, n)` then deserialize `K` if true |
+| Value | `writeValue(i)` then serialize `V` | `nextValue(i)` then deserialize `V` |
+| End | `endMap()` | `closeMap()` after `nextKey` returns false |
+
+Both children are ordinary values. Framing hooks never read or write a child.
+Indices count **pairs**, starting at zero. A named object key remains a string,
+even on adapters whose maps accept other types. See the [framing test](tests/tmaps.nim).
+
+### Generated key dispatch
+
+Implement `nextKnownField` **only** on named readers. It receives the same
+index as `nextField` and a byte-sorted, unique `openArray[string]` of accepted
+spellings. Consume the key and separator once. Use `matchField(slice, names)`
+from `sersir/keys` or an equivalent lookup:
+
+- `NoField()` ends the record.
+- `ByIndex(i)` means **spelling index**, not field ordinal, for this hook only.
+  The generator checks bounds, maps aliases to one slot and preserves the
+  actual spelling for diagnostics. A skipped spelling bypasses `onUnknownKeys`.
+- `ByName(name)` carries an owned unknown name for diagnostics and hooks.
+
+No key borrow crosses a cursor mutation. Decoding an escaped name, handling
+an unknown name or building a dynamic map can still allocate. The portable
+fallback uses a generated string `case`. See [named fixtures](tests/named.nim).
+
+## Collections and streaming
+
+- `seq[T]` builds an owned collection. Fixed `array[N,T]` and tuples (including
+  named tuples) use sequence framing and reject missing or extra elements.
+  Reading these fixed products requires defaultable storage.
+- `import sersir/maps` adds `Table[K,V]` for `Keyable` keys with codecs.
+  String keys prefer named records (`nextField` receives width zero until
+  `NoField`; paths use the actual key). Otherwise require native maps or
+  return `unsupportedValue`. Never stringify keys. Reject a duplicate after
+  decoding its key, before reading its value. Native paths use `/i/key` and
+  `/i/value`, not key representations. Table order is not canonical.
+- `import sersir/series` for `d.readSeries(T, state, consume)` and
+  `s.writeSeries(count, state, produce)`. These process one sequence value,
+  not an entire message. The caller owns `state`, the cursor and finalization.
+  `consume(state: var C; item: sink T)` takes each decoded item synchronously;
+  `produce(state: var C): T` runs exactly `count` times on success. A failure
+  stops traversal and adds the item index. See [tests](tests/tstandard.nim).
+
+## Derivation and errors
+
+`deriveSerde(T)` uses injected overloads and `fieldPairs`. It tracks fields
+0–63 in a `uint64` and spills wider records to a sequence. It rejects unknown
+and duplicate keys; absent `Opt` fields are `none`. It is not for variant
+objects, non-defaultable models or per-field policy.
+
+The [`serde:` plugin](src/sersir/plugin/derivecodec.nim) parses and validates
+[schemas](src/sersir/plugin/schema.nim) before semantic binding. It then
+[emits](src/sersir/plugin/generate.nim) ordinary overloads. User expressions
+remain NIF nodes. Fixed layouts have constant widths and indices. Conditional
+writers evaluate predicates once. Readers stage fields in `FieldSlot[T]`:
+missing is distinct from present `none`, and neither staging nor extraction
+needs `default(T)`. Constructors select variants without switching a live
+discriminator. See [models](docs/models.md) and [annotations](docs/annotations.md).
+
+`reject(kind, message)` raises `SerdeFailure` inside a traversal. `atPath`
+prepends an RFC 6901 segment only on failure (`~` → `~0`, `/` → `~1`). The
+message boundary detaches `kind`, `path` and `message`. Root path: `""`.
+Use a nonempty message. Distinguish invalid framing (`invalidSyntax`), a
+valid value of a different type (`wrongType`), numeric overflow (`outOfRange`)
+and unused input after a complete value (`trailingData`). Unsupported adapter
+capabilities use `unsupportedValue`, not a silent conversion. Preserve nested
+paths. Report only the first error; an adapter need not scan past it. On
+truncation the path can depend on whether a length prefix exposes the error.
+Do not replace an invalid present value with a default. Test against fixed
+wire fixtures, not just inverses: [Packed](tests/tprotocol.nim) rejects 128
+for `int8` at `/0/scores/1`; [named records](tests/tnamed.nim) check alias
+collisions, skipped values and unknown keys.
