@@ -150,16 +150,18 @@ proc unsupported(n: NifCursor; s: Scope): NifCursor =
       "; use a named model-local provider", n.info)
   snapshot(err)
 
+proc modelName(dest: var NifBuilder; s: Scope; n: NifCursor) =
+  # The self-module identifier can itself be shadowed. In the declaration
+  # module, query the bare name and retain only symbols owned by that module.
+  if s.module != alias(s.owner): dest.addSubtree n
+  else: dest.addSubtree qualified(s.module, n)
+
 proc lookup(dest: var NifBuilder; s: Scope; n: NifCursor; scopes: var NifCursor; probe, call: bool) =
   # Request the qualified names as typed arguments. Absent names have no
   # symbol. Keep the first visible value, but pass *all* callable candidates
   # to sem in a closed choice: +(Money, Money) must not shadow system.+ on int.
-  # The self-module identifier can itself be shadowed. In the declaration
-  # module, query the bare name and retain only symbols owned by that module.
-  let local = s.module != alias(s.owner)
   if probe:
-    if local: dest.addSubtree n
-    else: dest.addSubtree qualified(s.module, n)
+    dest.modelName(s, n)
     dest.addSubtree qualified("system", n)
     dest.addSubtree qualified(alias(optModule()), n)
     return
@@ -171,7 +173,7 @@ proc lookup(dest: var NifBuilder; s: Scope; n: NifCursor; scopes: var NifCursor;
     template includeSymbol(sym: NifCursor) =
       if sym.kind == Symbol and moduleId(sym.symText) == owner:
         symbols.add sym
-      elif not local or owner != s.owner:
+      elif s.module == alias(s.owner) or owner != s.owner:
         dest.addSubtree unsupported(n, s)
         return
     if candidate.exprKind in {OchoiceX, CchoiceX}:
@@ -200,20 +202,40 @@ proc walk(dest: var NifBuilder; c: var Bindings; n: NifCursor; s: Scope;
     let owner = qualifier(n, s, callable)
     if not dot.field.isName:
       if not probe: dest.addSubtree unsupported(n, s)
-    elif probe: dest.walk(c, dot.obj, s, scopes, true)
-    elif owner != "" and (scopes.exprKind == ErrX or
-        (scopes.kind == Symbol and moduleId(scopes.symText) != s.owner)):
-      # A visible model declaration wins over a possible module qualifier.
-      for i in 1 .. 3: skip scopes
-      dest.addSubtree c.checkedName(s, dot.field, owner)
-    else:
-      var field = createTree()
-      field.withTree DotX, n.info:
-        field.walk(c, dot.obj, s, scopes, false)
-        field.addSubtree dot.field
-      let value = snapshot(field)
-      c.verify(value, ".", s.role & " on " & s.label)
-      dest.addSubtree value
+      return
+    var receiver = default(NifCursor)
+    if owner != "":
+      # An imported module symbol belongs to the importing module in NIF.
+      # Its semantic type, not its spelling or owner, distinguishes it from
+      # a model value with the same name. An absent qualifier can only name
+      # one of the explicit namespaces supported above.
+      if probe:
+        dest.withTree CallS, dot.obj.info:
+          dest.bindSym "typeof"
+          dest.modelName(s, dot.obj)
+        dest.modelName(s, dot.obj)
+        return
+      let typ = scopes
+      skip scopes
+      receiver = scopes
+      skip scopes
+      if receiver.exprKind == ErrX or (typ.kind == TagLit and typ.tagText == "module"):
+        dest.addSubtree c.checkedName(s, dot.field, owner)
+        return
+      if receiver.kind != Symbol or moduleId(receiver.symText) != s.owner:
+        dest.addSubtree unsupported(n, s)
+        return
+    elif probe:
+      dest.walk(c, dot.obj, s, scopes, true)
+      return
+    var field = createTree()
+    field.withTree DotX, n.info:
+      if receiver.hasMore: field.addSubtree receiver
+      else: field.walk(c, dot.obj, s, scopes, false)
+      field.addSubtree dot.field
+    let value = snapshot(field)
+    c.verify(value, ".", s.role & " on " & s.label)
+    dest.addSubtree value
   elif (n.exprKind == AtX and not n.firstChild.isName and qualifier(n.firstChild, s, true) == "") or
       (n.tagText in ["kv", "vv"] and not n.firstChild.isName):
     if not probe: dest.addSubtree unsupported(n, s)
