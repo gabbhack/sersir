@@ -454,10 +454,15 @@ proc readPrefix(c: var Code; m: Layout; count: int) =
 
 proc emitRead(c: var Code; schema: Schema; m: Layout) =
   c.line(4, "atPath(ssPath):")
-  if m.fields.len != 0: c.line(6, "case ssSlot")
+  # Four dense cases already trigger padded computed jumps on native x64.
+  # Direct comparisons are cheaper on the small record fixtures; keep
+  # switch dispatch for wide schemas.
+  let small = m.fields.len <= 4
+  if not small: c.line(6, "case ssSlot")
   for i, f in m.fields:
     let present = if f.opts.noRead: ignored(i) else: seen(i)
-    c.line(6, "of " & $i & ":")
+    if small: c.line(6, (if i == 0: "if " else: "elif ") & "ssSlot == " & $i & ":")
+    else: c.line(6, "of " & $i & ":")
     c.line(8, "if " & present & ": reject(duplicateField, \"duplicate field\")")
     if f.opts.noRead:
       c.line(8, ignored(i) & " = true")
