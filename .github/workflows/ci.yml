@@ -45,7 +45,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: gabbhack/sersir_json
-          ref: 3d509de18f6c0cd1295289bc55384d6b8a59f7c5
+          ref: c730f781ecc89a2b25370d5a3d24843b1f4d04f3
           token: ${{ secrets.SERSIR_READ_TOKEN }}
           path: sersir_json
           persist-credentials: false
