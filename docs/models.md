@@ -92,7 +92,7 @@ The reader resolves selectors before computing the record width. For
   including nested types such as `seq[T]`.
 - Fields flatten base first. Field names, defaults, hooks and visibility
   follow the **declaring** type. Collisions include inherited aliases.
-  `onUnknownKeys` belongs to the decoded type, not each ancestor.
+  `denyUnknownFields` or `onUnknownKeys` belongs to the decoded type, not each ancestor.
 - Dispatch is static. No runtime subtype tag, identity table or cycle
   detection. Use closed sums for polymorphism. Non-nil references encode
   finite trees by value; use `Opt[T]` for absence. Do not pass cyclic graphs.
@@ -102,13 +102,15 @@ The reader resolves selectors before computing the record width. For
 - `deriveSerde(A, B, Box)` registers two types and all specializations of
   `Box`. Use `deriveSerde(Box[int])` instead to select one specialization.
   The directional forms accept the same arguments. Register a given type
-  and direction once. Keep the registration module in scope.
+  and direction once. A family overlaps every instance; distinct instances
+  can coexist. An alias does not introduce a new model. Keep the registering
+  module in scope. Duplicate explicit registrations are checked within it.
 - Register in the declaring module to include private fields. Explicit
   registration of a third-party type cannot grant access to hidden fields.
   An external base with private fields must opt into the requested direction.
   Use a public representation or manual codecs for opaque types.
-- For a model with no custom hooks, importing the outer type and `sersir`
-  suffices. A client need not import every base, payload or constructor.
-  [Hook names](annotations.md#hooks) must be visible to the client.
+- For marked models, importing the outer type and `sersir` suffices for nested
+  types and constructors. Declare and export [hooks](annotations.md#hooks)
+  in the module that owns the annotated field.
 
 [Wire tests](../tests/tmodels.nim) · [Cross-module fixture](../tests/sumtypes.nim)

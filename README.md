@@ -37,14 +37,13 @@ gh repo clone gabbhack/sersir_json
 nimony c -r --path:sersir/src --path:sersir_json/src example.nim
 ```
 
-Already have the checkouts? Point `--path` at each `src` directory. Nimony
-builds the NIF plugin on demand. No global installation or runtime registry.
+Already have the checkouts? Point `--path` at each `src` directory.
 For binary data use `sersir_msgpack` and `toMsgPack(user)` instead.
 
 ## Register a model
 
 Use a marker on your own type. If you cannot edit the declaration, register
-it after the fact. Both use the same generator. **Choose one per direction.**
+it after the fact. **Choose one form per direction.**
 
 | Need | On the type | After the declaration or import |
 |---|---|---|
@@ -64,8 +63,8 @@ type
 deriveSerde(Point, Box)  # all Box[T]; use Box[int] to select just one
 ```
 
-- **Unknown keys:** marked readers skip them. Explicit registrations reject
-  them. Use `onUnknownKeys` to override either default.
+- **Unknown keys:** both forms skip extras by default. To reject them use
+  `{.serde(denyUnknownFields).}` or `{.denyUnknownFields.}` with `deriveSerde`.
 - **Missing fields:** required unless optional, skipped or given a default.
   A default never hides malformed input. Repeated fields are errors.
 - **Private fields:** included when registered by their owner. Exclude secrets
@@ -80,6 +79,8 @@ inside one marker, as in the example above.
 
 ## Next steps
 
+Upgrading? See [0.2 migration](CHANGELOG.md).
+
 | Goal | Start here |
 |---|---|
 | Rename keys, omit fields, use custom codecs | [Annotations](docs/annotations.md) |
@@ -92,17 +93,4 @@ Built-in codecs cover booleans, integers, floats on capable adapters, strings,
 ordinal enums, `Opt`, sequences, arrays and tuples. Borrowed documents are
 experimental. Use owned fields unless the input outlives the result.
 
-## Development
-
-From the Sersir checkout, with Nimony on `PATH` or `NIMONY` set to its executable:
-
-```sh
-tests/check.sh --check-only  # nimony check, including expected failures
-tests/check.sh               # also run C and native, debug and release
-bench/run.sh                 # release timings and allocation counts
-tools/format.sh --check      # verify formatting; --write to apply it
-```
-
-Tests use local fixtures, not a network or an adapter checkout. Formatting
-uses `nimpretty` from Nim 2.4.4 (override with `NIMPRETTY`). It is not a
-Nimony type checker. Run the tests after formatting.
+For local tests and CI commands see [verification](docs/conformance.md#verification).

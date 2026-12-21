@@ -79,8 +79,8 @@ checks never silently skip an unavailable capability.
 
 | Call | Reference inputs in argument order |
 |---|---|
-| `checkNamedReader(read, reordered, duplicate, missing, unknown)` | `{b:2, a:1}`, `{a:1, a:2}`, `{a:1}`, `{"a/~":1}`. Expect name lookup and errors at `/a`, `/b`, `/a~1~0` respectively. |
-| `checkSkip(read, nested)` | `{extra: <nested child>, a:1}` in this order. The known schema width is one. |
+| `checkNamedReader(read, reordered, duplicate, missing, unknown)` | `{b:2, a:1}`, `{a:1, a:2}`, `{a:1}`, `{"a/~":1}`. Use a strict model for the unknown-key check. Expect name lookup and errors at `/a`, `/b`, `/a~1~0` respectively. |
+| `checkSkip(read, nested)` | `{extra: <nested child>, a:1}` in this order. Both registration forms skip the child and read `a`; the known schema width is one. |
 | `checkFieldLookup(read, input)` | `{b:2, "a/~":1}`. `nextKnownField` must return spelling index 1 for `[a,b,z]`, the unknown name, then `NoField`. |
 | `checkMapWriter(write, expected)` | One native pair: integer `5` → sequence `[1,2]`. |
 | `checkMapReader(read, one, duplicate)` | The same pair; then two pairs with key `5` and empty sequence values. Expect `duplicateField` at `/1/key`. |
@@ -91,3 +91,29 @@ See the [named and positional tests](../tests/tconformance.nim) and
 [map framing](../tests/tmaps.nim). Supplement these probes with your own
 limits, malformed inputs, ownership tests and cross-implementation fixtures.
 Passing a profile does not certify every encoding or prove memory safety.
+
+
+## Verification
+
+Linux x86-64, from the core root. `NIMONY` names an executable, not a directory.
+Use an existing compiler and Nim 2.4.4 `nimpretty`, or build the CI tools:
+
+```sh
+source tools/nimony.sh pinned   # or latest
+tools/format.sh --check
+tests/check.sh --check-only
+tools/ci.sh test              # format, check, C/native debug + release, negatives, examples
+tools/ci.sh bench             # C release; allocation checks on fixed inputs only
+```
+
+No adapter checkout is required. With both packages and Python `msgpack==1.2.4`,
+run `tools/ci.sh integration ../sersir_json ../sersir_msgpack`. This adds the
+README JSON example, both independent suites and MessagePack interoperability.
+Use `tools/ci.sh test ../sersir_json` to test just one adapter.
+
+CI checks pinned revisions on pull requests and pushes to `main`. Daily and
+manual workflows report development-compiler failures separately and run
+pinned benchmark smoke tests. Only the exact compiler build is cached. Private
+cross-checkouts need an owner-provisioned `SERSIR_READ_TOKEN` with read-only
+Contents on the two adapters (core CI) or just the core (adapter CI). Checkout
+does not persist credentials. Never use `pull_request_target` for these tests.
