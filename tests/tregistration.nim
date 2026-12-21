@@ -216,3 +216,7 @@ of Ok(item): assert item.id
 of Err(e): assert false, e.message
 when ValLink[bool] is Serializable[PackedWriter]: {.error: "read-only reference registered for writing".}
 when ValLink[byte] is Deserializable[PackedReader]: {.error: "unregistered reference accepted".}
+
+# Import the explicit family registration; the witness is specialized here.
+from handlers import ExplicitParam, GenericOffset, serialize, deserialize
+roundTrip(ExplicitParam[GenericOffset[int]](n: 9), @[10'u8])

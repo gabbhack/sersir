@@ -1,7 +1,7 @@
 ## The concrete witness may be supplied by a client, but both the witness
 ## and the operations must still belong to the field's declaring module.
 import sersir, packed, std/[assertions, result]
-from handlers import Offset, Parametric, Pair
+from handlers import Offset, Parametric, Pair, GenericOffset
 
 # Exact matches in the client must not intercept either form of deserWith.
 proc serialize[S: Serializer](c: typedesc[Offset]; v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v + 99)
@@ -41,3 +41,23 @@ let restored = decode(input, Record).get(default(Record))
 assert restored.param.n == 5 and restored.direct.other == 2
 assert restored.child.n == 2 and restored.child.extra == 7
 assert restored.specialized.n == 4 and restored.explicit.n == 6
+
+# These specializations are emitted here, but the family and both operations
+# belong to handlers. Even an exact local overload must not replace them.
+proc serialize[S: Serializer](c: typedesc[GenericOffset[int]]; v: int; s: var S) {.raises: SerdeFailure.} =
+  serialize(s, v + 99)
+proc deserialize[D: Deserializer](c: typedesc[GenericOffset[int]]; d: var D): int {.raises: SerdeFailure.} =
+  deserialize(d, int) - 99
+
+type
+  LocalAlias = GenericOffset[(int, int)]
+  Scalar = Parametric[GenericOffset[int]]
+  Structural = Parametric[LocalAlias]
+
+var scalarWriter, tupleWriter: PackedWriter
+assert encode(scalarWriter, Scalar(n: 5)).get(@[]) == @[6'u8]
+assert encode(tupleWriter, Structural(n: 7)).get(@[]) == @[8'u8]
+var scalarReader = reader([6'u8])
+var tupleReader = reader([8'u8])
+assert decode(scalarReader, Scalar).get(default(Scalar)).n == 5
+assert decode(tupleReader, Structural).get(default(Structural)).n == 7

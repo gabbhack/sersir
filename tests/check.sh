@@ -529,3 +529,22 @@ proc deserialize[D: Deserializer](c: typedesc[Offset]; d: var D): int {.raises: 
 var r = reader([6'u8])
 discard decode(r, Parametric[Offset])
 NIM
+# Local instantiation and broad model operations cannot grant ownership of a foreign family.
+reject foreignGenericWriter 'sersir: unsupported deserWith expression on Parametric.n' <<'NIM'
+import sersir, packed
+from handlers import GenericOffset
+type Parametric[C] {.serde.} = object
+  n {.deserWith(C).}: int
+proc serialize[C; S: Serializer](c: typedesc[C]; v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v + 77)
+var w: PackedWriter
+discard encode(w, Parametric[GenericOffset[int]](n: 5))
+NIM
+reject foreignGenericReader 'sersir: unsupported deserWith expression on Parametric.n' <<'NIM'
+import sersir, packed
+from handlers import GenericOffset
+type Parametric[C] {.serde.} = object
+  n {.deserWith(C).}: int
+proc deserialize[C; D: Deserializer](c: typedesc[C]; d: var D): int {.raises: SerdeFailure.} = deserialize(d, int) - 77
+var r = reader([82'u8])
+discard decode(r, Parametric[GenericOffset[int]])
+NIM

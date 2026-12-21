@@ -61,13 +61,14 @@ proc qualified(module: string; n: NifCursor): NifCursor =
     q.addSubtree n
   snapshot(q)
 
-proc verify(c: var Bindings; candidate: NifCursor; owner, label: string) =
+proc verify(c: var Bindings; candidate: NifCursor; owner, label: string; codecModule = "") =
   var check = createTree()
   check.withTree CallS, candidate.info:
     check.bindSym "ssCheckBinding"
     check.addStrLit owner
     check.addStrLit label
     check.addSubtree candidate
+    if codecModule != "": check.addStrLit codecModule
     if candidate.exprKind == AtX: check.addSubtree candidate.firstChild
     if owner == ".":
       check.addSubtree candidate.firstChild
@@ -98,6 +99,17 @@ proc checkBinding*(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
     if sym.kind != Symbol or moduleId(sym.symText) != owner:
       bad(input, "cannot resolve " & label & "; export the handler from the model module")
   case owner
+  of "deserWith":
+    # The instance can belong to the caller. Check the module of the
+    # declaring type, not the module that emitted the specialization.
+    let codec = arg
+    let error = "unsupported deserWith expression on " & label & "; declare the codec type in the model module"
+    if codec.kind != Symbol: bad(codec, error)
+    skip arg
+    let modelModule = arg.stringValue
+    let decl = findDecl(defs, codec.symId)
+    if not decl.hasMore: return needTypes(codec.symId)
+    if decl.stmtKind != TypeS or decl.asTypeDecl.sourceModule != modelModule: bad(codec, error)
   of ".":
     # A missing field can turn `obj.name` into a call to a client proc.
     if arg.exprKind notin {DotX, DdotX, TupatX}:
@@ -324,8 +336,8 @@ proc resolveExpr*(input: NifCursor): NifBuilder =
     result.addSubtree snapshot(expr)
 
 proc hook*(c: var Bindings; n: NifCursor; opts: Options; role: string): NifCursor =
-  if role == "deserWith" and n.kind == Symbol and moduleId(n.symText) == opts.source:
-    # A model-owned witness substituted for a type parameter is already bound.
+  if role == "deserWith" and n.kind == Symbol:
+    c.verify(n, "deserWith", opts.label, opts.source)
     return n
   let s = c.scope(n, opts, role)
   var head = if n.exprKind == AtX: n.firstChild else: n
