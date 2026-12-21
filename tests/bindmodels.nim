@@ -48,3 +48,5 @@ type
   PrivateArg = object
   HiddenType* {.serde.} = object
     n* {.defaultValue: selected[PrivateArg]().}: int
+  Unresolved* {.serde.} = object
+    pair* {.defaultValue: default(tuple[x: ClientOnly; y: int]).}: tuple[x: int; y: int]

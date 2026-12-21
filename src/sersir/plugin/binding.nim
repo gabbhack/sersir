@@ -190,12 +190,24 @@ proc lookup(dest: var NifBuilder; s: Scope; n: NifCursor; scopes: var NifCursor;
     dest.withTree CchoiceX, n.info:
       for sym in symbols: dest.addSubtree sym
 
+proc resolvedStructure(n: NifCursor): bool =
+  # A semantic tuple may still carry literal labels. Never treat a free
+  # identifier inside a raw type expression as a resolved argument.
+  if n.kind == Ident: return false
+  if n.kind == TagLit:
+    var label = n.tagText == "kv"
+    for child in n.children:
+      if not (label and child.kind == Ident) and not resolvedStructure(child): return false
+      label = false
+  result = true
+
 proc walk(dest: var NifBuilder; c: var Bindings; n: NifCursor; s: Scope;
           scopes: var NifCursor; probe: bool; callable = false) =
   # Collect typed queries and consume their answers in the same order.
   if n.isProvider:
     dest.lookup(s, n, scopes, probe, false)
-  elif n.kind != TagLit or n.typeKind in {IT, UT, FT, CT, BoolT}:
+  elif n.kind != TagLit or n.typeKind in {IT, UT, FT, CT, BoolT} or
+      (n.typeKind in {TupleT, ArrayT} and resolvedStructure(n)):
     if not probe: dest.addSubtree n
   elif n.exprKind == DotX:
     let dot = n.asDot

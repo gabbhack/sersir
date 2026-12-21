@@ -495,3 +495,10 @@ type Row {.serde.} = object
 var d = script(@[], @[])
 discard decode(d, Row)
 NIM
+reject unresolvedTuple 'sersir: unsupported defaultValue expression on Unresolved.pair' <<'NIM'
+import sersir, named
+from bindmodels import Unresolved
+type ClientOnly = int
+var r = script(@[], @[])
+discard decode(r, Unresolved)
+NIM
