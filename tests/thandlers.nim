@@ -28,3 +28,12 @@ type More {.serde.} = object
   v {.defaultValue(int(fallback() + 1)).}: int
 var none = script(@[], @[])
 assert decode(none, More).get(default(More)).v == 100
+
+from handlers import Quoted
+var quotedKeys: KeyWriter
+assert encode(quotedKeys, Quoted(id: 1, other: 2, count: 0, value: 3)).get(@[]) == @["id", "other", "value"]
+var quotedInput = script(@["id", "other"], @[2, 3])
+let quoted = decode(quotedInput, Quoted).get(default(Quoted))
+assert quoted.id == 1 and quoted.other == 2 and quoted.count == 7 and quoted.value == 8
+var unexpected = script(@["extra"], @[7])
+assert decode(unexpected, Quoted).error(default(SerdeError)).kind == unknownField

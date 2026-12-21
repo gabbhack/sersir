@@ -24,3 +24,15 @@ deriveSerde(Pair)
 proc secret[S: Serializer](v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v + 2)
 type Hidden* {.serde.} = object
   id* {.serializeWith(secret).}: int
+
+# The spelling of a name must not change its binding.
+type
+  Quoted* {.serde(onUnknownKeys(`report`)).} = object
+    id* {.serializeWith(`writeId`), deserializeWith(`readId`).}: int
+    other* {.deserWith(`Offset`).}: int
+    count* {.defaultValue(`init`), skipSerializeIf(`omitted`).}: int
+    value* {.defaultValue(`fallback`()).}: int
+  PrivatePredicate* {.serde.} = object
+    token* {.skipSerializeIf(`omit`).}: string
+
+func omit(token: string): bool = true

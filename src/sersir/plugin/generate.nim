@@ -9,6 +9,7 @@ import sersir/[layout, protocol]
 type Code = object
   base: int
   text: string
+  imports: seq[string]
   checks: seq[NifCursor]
   slots: seq[tuple[node: NifCursor, depth: int]]
 
@@ -75,18 +76,41 @@ proc name(c: var Code; field: Field): string =
   else: tree.addIdent field.name
   result = c.slot(snapshot(tree), if field.opts.owner != "": field.opts.depth else: 0)
 
+proc ownerModule(c: var Code; n: NifCursor): string =
+  # A nested model's module may only be a transitive dependency. Resolve
+  # its filename relative to the pragma's own location. Import the module
+  # locally for qualification, never its unqualified symbols.
+  let path = n.info.filePath
+  let file = path[path.rfind('/') + 1 .. ^1]
+  result = if file.endsWith(".nim"): file[0 .. ^5] else: file
+  if path notin c.imports:
+    c.imports.add path
+    var node = createTree()
+    node.withTree WhenS, n.info:
+      node.withTree ElifU, n.info:
+        node.withTree CallS, n.info:
+          node.addIdent "not"
+          node.withTree CallS, n.info:
+            node.addIdent "declared"
+            node.addIdent result
+        node.withTree StmtsS, n.info:
+          node.withTree FromimportS, n.info:
+            node.addStrLit file
+            node.withTree NilX, n.info: discard
+    c.checks.add snapshot(node)
+
+proc isName(n: NifCursor): bool = n.kind == Ident or n.exprKind == QuotedX
+
 proc qualify(dest: var NifBuilder; c: var Code; n: NifCursor; opts: Options; role: string) =
-  if n.kind == Ident and n.identText notin ["true", "false", "nil"]:
+  if n.isName and not (n.kind == Ident and n.identText in ["true", "false", "nil"]):
     # Standard scalar constructors in default expressions are not handlers.
-    if role == "defaultValue" and n.identText in ["int", "int8", "int16", "int32", "int64", "uint",
+    if role == "defaultValue" and n.kind == Ident and n.identText in ["int", "int8", "int16", "int32", "int64", "uint",
         "uint8", "uint16", "uint32", "uint64", "float", "float32", "float64", "char", "byte", "bool", "string"]:
       dest.withTree DotX, n.info:
         dest.addIdent "system"
         dest.addSubtree n
       return
-    let path = n.info.filePath
-    let file = path[path.rfind('/') + 1 .. ^1]
-    let module = if file.endsWith(".nim"): file[0 .. ^5] else: file
+    let module = c.ownerModule(n)
     var q = createTree()
     q.withTree DotX, n.info:
       q.addIdent module
@@ -96,11 +120,12 @@ proc qualify(dest: var NifBuilder; c: var Code; n: NifCursor; opts: Options; rol
     check.withTree CallS, n.info:
       check.bindSym "ssCheckHook"
       check.addStrLit opts.source
-      check.addStrLit role & "(" & n.identText & ") on " & opts.label
+      let name = if n.kind == Ident: n.identText else: renderNode(n.firstChild)
+      check.addStrLit role & "(" & name & ") on " & opts.label
       check.addSubtree symbol
     c.checks.add snapshot(check)
     dest.addSubtree symbol
-  elif n.kind == TagLit and n.tagText notin ["dot", "quoted"]:
+  elif n.kind == TagLit and n.tagText != "dot":
     dest.openTree(n.tagId, n.info)
     var first = true
     for child in n.children:
@@ -388,7 +413,7 @@ proc fieldValue(c: var Code; f: Field; i, indent: int): string =
       c.line(indent+2, store & "default(" & typ & "))")
     else:
       let provider = c.hook(f.opts.fallback, f.opts, "defaultValue")
-      if f.opts.fallback.kind == Ident:
+      if f.opts.fallback.isName:
         let generic = provider & "[" & typ & "]()"
         c.line(indent+2, "when compiles(" & generic & "): " & store & generic & ")")
         c.line(indent+2, "else:")

@@ -79,7 +79,7 @@ proc checkHook(input: NifCursor): NifBuilder {.raises: SchemaError.} =
   skip arg
   template check(sym: NifCursor) =
     if sym.kind != Symbol or moduleId(sym.symText) != owner:
-      bad(arg, "cannot resolve " & label & "; export the handler from the model module and import that module")
+      bad(arg, "cannot resolve " & label & "; export the handler from the model module")
   if arg.kind == TagLit and arg.tagText in ["ochoice", "cchoice"]:
     for sym in arg.children: check(sym)
   else: check(arg)
