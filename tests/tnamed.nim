@@ -2,7 +2,7 @@ import std/[assertions, result, tables]
 import sersir, sersir/maps
 from named import script
 
-type Simple = object
+type Simple {.denyUnknownFields.} = object
   id: int
 deriveSerde(Simple)
 var extra = script(@["a/b~c"], @[1])
@@ -63,3 +63,33 @@ else: assert false
 # A named-only format must never coerce a numeric key to a string.
 var notNumeric = script(@["1"], @[4])
 assert decode(notNumeric, Table[int, int]).error(default(SerdeError)).kind == unsupportedValue
+
+# Registration is not a wire policy. Explicit exclusions are known even in strict mode.
+type
+  Strict {.serde(renameAll(SnakeCase), denyUnknownFields).} = object
+    userId: int
+    ignored {.skipDeserializing.}: int
+  Open {.serdeOptions(renameAll(SnakeCase)).} = object
+    userId: int
+deriveDeserialize(Open)
+var withExtra = script(@["new", "user_id"], @[3, 5])
+assert decode(withExtra, Open).get(default(Open)).userId == 5
+assert withExtra.skipped == 1
+var denied = script(@["new", "user_id"], @[3, 5])
+assert decode(denied, Strict).error(default(SerdeError)).kind == unknownField
+assert denied.skipped == 0
+var excluded = script(@["ignored", "user_id"], @[3, 5])
+assert decode(excluded, Strict).get(default(Strict)).userId == 5
+assert excluded.skipped == 1
+
+# Excluded fields have independent presence, shared across their spellings.
+type Redacted {.serde(denyUnknownFields).} = object
+  id {.skipDeserializing, aliases("old"), defaultValue: 9.}: int
+  rest {.skipped.}: int
+var separate = script(@["old", "rest"], @[1, 2])
+let defaults = decode(separate, Redacted).get(default(Redacted))
+assert defaults.id == 9 and defaults.rest == 0 and separate.skipped == 2
+for name in ["id", "old"]:
+  var repeated = script(@["id", name], @[1, 2])
+  let err = decode(repeated, Redacted).error(default(SerdeError))
+  assert err.kind == duplicateField and err.path == "/" & name and repeated.skipped == 1

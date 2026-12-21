@@ -85,7 +85,7 @@ type User {.serde.} = object
 var input = reader(@[])
 discard decode(input, User)
 NIM
-reject collision 'sersir: duplicate read name' <<'NIM'
+reject collision 'sersir: duplicate read name: nick (first field: User.name; conflicting field: User.nick)' <<'NIM'
 import sersir, packed
 type User {.serde.} = object
   name {.aliases("nick").}: string
@@ -177,7 +177,7 @@ import sersir
 type Kind = enum left, right
 deriveSerde(Kind)
 NIM
-reject privateImport "undeclared field: 'hidden'" <<'NIM'
+reject privateImport 'sersir: private field Private.hidden' <<'NIM'
 import sersir, packed
 from markedmodels import Private
 deriveSerde(Private)
@@ -191,7 +191,7 @@ type Item {.serde(renameAll(NotAStyle)).} = object
 var writer: PackedWriter
 discard encode(writer, Item(id: 1))
 NIM
-reject privateWrite "undeclared field: 'hidden'" <<'NIM'
+reject privateWrite 'sersir: private field Private.hidden' <<'NIM'
 import sersir, packed
 from markedmodels import Private
 deriveSerialize(Private)
@@ -201,4 +201,350 @@ NIM
 reject noModels 'sersir: expected at least one model' <<'NIM'
 import sersir
 deriveSerde()
+NIM
+reject conflictingPolicy 'denyUnknownFields cannot be combined with onUnknownKeys' <<'NIM'
+import sersir, packed
+proc report(model, key: string) = discard
+type Item {.serde(denyUnknownFields, onUnknownKeys(report)).} = object
+  id: int
+var input = reader(@[])
+discard decode(input, Item)
+NIM
+reject privateHandler 'cannot resolve serializeWith(secret) on Hidden.id' <<'NIM'
+import sersir, packed
+from handlers import Hidden
+proc secret[S: Serializer](v: int; s: var S) = discard
+var w: PackedWriter
+discard encode(w, Hidden(id: 1))
+NIM
+reject duplicateDirection 'sersir: duplicate serialize registration for User' <<'NIM'
+import sersir
+type User = object
+deriveSerde(User)
+deriveSerialize(User)
+NIM
+reject markedTwice 'sersir: duplicate deserialize registration for User' <<'NIM'
+import sersir
+type User {.deserialize.} = object
+deriveSerde(User)
+NIM
+reject duplicateAlias 'sersir: duplicate deserialize registration for' <<'NIM'
+import sersir
+type
+  Item = object
+  Alias = Item
+deriveDeserialize(Alias)
+deriveSerde(Item)
+NIM
+reject duplicateFamily 'sersir: duplicate serialize registration for Box' <<'NIM'
+import sersir
+type Box[T] = object
+  value: T
+deriveSerialize(Box)
+deriveSerde(Box[int])
+NIM
+reject duplicateInstance 'sersir: duplicate deserialize registration for Box' <<'NIM'
+import sersir
+type Box[T] = object
+  value: T
+deriveSerde(Box[bool])
+deriveDeserialize(Box)
+NIM
+reject privateInstance 'sersir: private field PrivateBox.secret' <<'NIM'
+import sersir, packed
+from markedmodels import PrivateBox
+deriveSerde(PrivateBox[int])
+var r = reader(@[])
+discard decode(r, PrivateBox[int])
+NIM
+reject badArity 'denyUnknownFields takes no arguments on User' <<'NIM'
+import sersir, packed
+type User {.serde(denyUnknownFields(1)).} = object
+  id: int
+var r = reader(@[])
+discard decode(r, User)
+NIM
+reject missingWriter 'sersir: missing serialize codec on User.token' <<'NIM'
+import sersir, packed
+type
+  Token = object
+  User {.serde.} = object
+    token: Token
+var w: PackedWriter
+discard encode(w, User(token: Token()))
+NIM
+reject missingReader 'sersir: missing deserialize codec on User.token' <<'NIM'
+import sersir, packed
+type
+  Token = object
+  User {.serde.} = object
+    token: Token
+var r = reader(@[])
+discard decode(r, User)
+NIM
+reject invalidHandler 'sersir: invalid serializeWith on User.id' <<'NIM'
+import sersir, packed
+proc writeId(s: string) = discard
+type User {.serde.} = object
+  id {.serializeWith(writeId).}: int
+var w: PackedWriter
+discard encode(w, User(id: 1))
+NIM
+reject wrongReturn 'sersir: invalid deserializeWith on User.id' <<'NIM'
+import sersir, packed
+proc readId(d: var PackedReader): string = "x"
+type User {.serde.} = object
+  id {.deserializeWith(readId).}: int
+var r = reader(@[])
+discard decode(r, User)
+NIM
+reject noDefault 'no default(T); provide defaultValue on User.name' <<'NIM'
+import sersir, packed
+type User {.serde.} = object
+  name {.skipped.}: openArray[char]
+var r = reader(@[])
+discard decode(r, User)
+NIM
+reject rawField 'cannot deserialize openArray; use string or TextSpan' <<'NIM'
+import sersir, packed
+type User {.serde.} = object
+  name: openArray[char]
+var r = reader(@[])
+discard decode(r, User)
+NIM
+reject badFallback 'invalid defaultValue on User.id' <<'NIM'
+import sersir, packed
+type User {.serde.} = object
+  id {.defaultValue: "unknown".}: int
+var r = reader(@[])
+discard decode(r, User)
+NIM
+reject badUnknown 'invalid onUnknownKeys on User' <<'NIM'
+import sersir, packed
+proc cb(key: string) = discard
+type User {.serde(onUnknownKeys(cb)).} = object
+  id: int
+var r = reader(@[])
+discard decode(r, User)
+NIM
+reject invalidPredicate 'invalid skipSerializeIf on User.id' <<'NIM'
+import sersir, packed
+proc cb(id: int): int = id
+type User {.serde.} = object
+  id {.skipSerializeIf(cb).}: int
+var w: PackedWriter
+discard encode(w, User(id: 1))
+NIM
+reject unmarkedBody 'sersir: missing serialize registration for Data' <<'NIM'
+import sersir/plugin/markers
+type Data = object
+  id*: int
+ssWriteBody(Data, "", system)
+NIM
+reject privateQuoted 'cannot resolve skipSerializeIf(omit) on PrivatePredicate.token' <<'NIM'
+import sersir, named
+from handlers import PrivatePredicate
+func omit(token: string): bool = false
+var w: KeyWriter
+discard encode(w, PrivatePredicate(token: "demo"))
+NIM
+reject privateDefault 'cannot resolve defaultValue(internal) on PrivateDefault.value' <<'NIM'
+import sersir, named
+from handlers import PrivateDefault
+func internal(): int = 99
+var r = script(@[], @[])
+discard decode(r, PrivateDefault)
+NIM
+reject duplicateRefAlias 'sersir: duplicate deserialize registration for Alias' <<'NIM'
+import sersir
+type
+  Payload = object
+  Link = ref Payload
+  Alias = Link
+deriveDeserialize(Link)
+deriveSerde(Alias)
+NIM
+reject duplicateRefFamily 'sersir: duplicate serialize registration' <<'NIM'
+import sersir
+type Node[T] = ref object
+  item: T
+deriveSerialize(Node)
+deriveSerde(Node[int])
+NIM
+reject privateConstructor 'sersir: private field PublicOnly.internal' <<'NIM'
+import sersir, named
+from markedmodels import PublicOnly
+deriveDeserialize(PublicOnly)
+var r = script(@[], @[])
+discard decode(r, PublicOnly)
+NIM
+reject privateDispatch 'sersir: private field HiddenTag.kind' <<'NIM'
+import sersir, named
+from markedmodels import HiddenTag
+deriveSerialize(HiddenTag)
+var w: KeyWriter
+discard encode(w, default(HiddenTag))
+NIM
+reject refMarkerAlias 'sersir: duplicate serialize registration for Alias' <<'NIM'
+import sersir
+type
+  Link {.serde.} = ref object
+    n: int
+  Alias = Link
+deriveSerialize(Alias)
+NIM
+reject narrowAlias 'generic ref alias Narrow; register a concrete specialization' <<'NIM'
+import sersir
+type
+  Both[K, V] = object
+    v: V
+  Narrow[V] = ref Both[int, V]
+deriveSerialize(Narrow)
+NIM
+reject duplicateMarkedGenericRef 'sersir: duplicate deserialize registration' <<'NIM'
+import sersir
+type Node[T] {.serde.} = ref object
+  item: T
+deriveDeserialize(Node[int])
+NIM
+reject duplicateGenericRefAlias 'sersir: duplicate serialize registration' <<'NIM'
+import sersir
+type
+  Val[T] {.serde.} = object
+    id: T
+  Link[T] = ref Val[T]
+  Alias = ref Val[int]
+deriveSerialize(Link[int])
+deriveSerde(Alias)
+NIM
+reject missingExplicitWriter 'cannot resolve deserWith serialize on Unimplemented.n' <<'NIM'
+import sersir, packed
+from settings import Unimplemented
+proc serialize[C; S: Serializer](c: typedesc[C]; v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v)
+var w: PackedWriter
+discard encode(w, Unimplemented(n: 2))
+NIM
+reject missingExplicitReader 'cannot resolve deserWith deserialize on Unimplemented.n' <<'NIM'
+import sersir, packed
+from settings import Unimplemented
+proc deserialize[C; D: Deserializer](c: typedesc[C]; d: var D): int {.raises: SerdeFailure.} = deserialize(d, int)
+var r = reader(@[])
+discard decode(r, Unimplemented)
+NIM
+reject invalidEnumMember 'expected a field in defaultValue on Config.mode' <<'NIM'
+import sersir, named
+type Mode = enum easy, hard
+func client(t: typedesc[Mode]): Mode = hard
+type Config {.serde.} = object
+  mode {.defaultValue: Mode.client.}: Mode
+var r = script(@[], @[])
+discard decode(r, Config)
+NIM
+reject clientField 'sersir: expected a field in defaultValue on MissingField.n' <<'NIM'
+import sersir, named
+from bindmodels import MissingField, Preset
+func missing(p: Preset): int = 99
+var d = script(@[], @[])
+discard decode(d, MissingField)
+NIM
+reject clientIndex 'sersir: expected a generic specialization in defaultValue on Indexed.n' <<'NIM'
+import sersir, named
+from bindmodels import Indexed, Preset
+func `[]`(p: Preset; i: int): int = 99
+var d = script(@[], @[])
+discard decode(d, Indexed)
+NIM
+reject clientType 'sersir: cannot resolve defaultValue(PrivateArg) on HiddenType.n' <<'NIM'
+import sersir, named
+from bindmodels import HiddenType
+type PrivateArg = object
+var d = script(@[], @[])
+discard decode(d, HiddenType)
+NIM
+reject defaultSyntax 'sersir: unsupported defaultValue expression on Row.n' <<'NIM'
+import sersir, named
+type Row {.serde.} = object
+  n {.defaultValue: (if true: 3 else: 4).}: int
+var d = script(@[], @[])
+discard decode(d, Row)
+NIM
+reject predicateSyntax 'sersir: unsupported skipSerializeIf expression on Row.n' <<'NIM'
+import sersir, named
+type Row {.serde.} = object
+  n {.skipSerializeIf(unknown()).}: int
+var w: KeyWriter
+discard encode(w, Row(n: 1))
+NIM
+reject clientTypeIndex 'sersir: expected a generic specialization in defaultValue on Row.n' <<'NIM'
+import sersir, named
+type Preset = object
+func `[]`(t: typedesc[Preset]; idx: int): int = 99
+type Row {.serde.} = object
+  n {.defaultValue: Preset[0].}: int
+var d = script(@[], @[])
+discard decode(d, Row)
+NIM
+reject procIndex 'sersir: expected a generic specialization in defaultValue on Row.n' <<'NIM'
+import sersir, named
+type F = proc (v: int): int {.nimcall.}
+proc first(v: int): int = 0
+let fun: F = first
+proc `[]`(f: F; v: int): int = 99
+type Row {.serde.} = object
+  n {.defaultValue: fun[0].}: int
+var d = script(@[], @[])
+discard decode(d, Row)
+NIM
+reject unresolvedTuple 'sersir: unsupported defaultValue expression on Unresolved.pair' <<'NIM'
+import sersir, named
+from bindmodels import Unresolved
+type ClientOnly = int
+var r = script(@[], @[])
+discard decode(r, Unresolved)
+NIM
+reject invalidAliasMember 'sersir: expected a field in defaultValue on Item.kind' <<'NIM'
+import sersir, named
+type
+  Mode = enum easy, hard
+  Alias = Mode
+func bogus(t: typedesc[Alias]): Mode = hard
+type Item {.serde.} = object
+  kind {.defaultValue: Alias.bogus.}: Alias
+var r = script(@[], @[])
+discard decode(r, Item)
+NIM
+reject foreignWitness 'sersir: unsupported deserWith expression on Parametric.n' <<'NIM'
+import sersir, packed
+from handlers import Parametric
+type Offset = object
+proc serialize[S: Serializer](c: typedesc[Offset]; v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v + 99)
+var w: PackedWriter
+discard encode(w, Parametric[Offset](n: 5))
+NIM
+reject foreignReader 'sersir: unsupported deserWith expression on Parametric.n' <<'NIM'
+import sersir, packed
+from handlers import Parametric
+type Offset = object
+proc deserialize[D: Deserializer](c: typedesc[Offset]; d: var D): int {.raises: SerdeFailure.} = deserialize(d, int) - 99
+var r = reader([6'u8])
+discard decode(r, Parametric[Offset])
+NIM
+# Local instantiation and broad model operations cannot grant ownership of a foreign family.
+reject foreignGenericWriter 'sersir: unsupported deserWith expression on Parametric.n' <<'NIM'
+import sersir, packed
+from handlers import GenericOffset
+type Parametric[C] {.serde.} = object
+  n {.deserWith(C).}: int
+proc serialize[C; S: Serializer](c: typedesc[C]; v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v + 77)
+var w: PackedWriter
+discard encode(w, Parametric[GenericOffset[int]](n: 5))
+NIM
+reject foreignGenericReader 'sersir: unsupported deserWith expression on Parametric.n' <<'NIM'
+import sersir, packed
+from handlers import GenericOffset
+type Parametric[C] {.serde.} = object
+  n {.deserWith(C).}: int
+proc deserialize[C; D: Deserializer](c: typedesc[C]; d: var D): int {.raises: SerdeFailure.} = deserialize(d, int) - 77
+var r = reader([82'u8])
+discard decode(r, Parametric[GenericOffset[int]])
 NIM

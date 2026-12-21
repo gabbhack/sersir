@@ -39,3 +39,21 @@ proc readShift*[D: Deserializer](d: var D): int {.raises: SerdeFailure.} = deser
 
 type Custom* {.serde.} = object
   id* {.serializeWith(writeShift), deserializeWith(readShift).}: int
+
+type PrivateBox*[T] = object
+  secret: T
+
+type
+  PublicOnly* {.skipPrivate.} = object
+    id*: int
+    internal: string
+  PublicWrite* {.skipPrivateSerializing.} = object
+    id*: int
+    internal: string
+  Excluded* = object
+    id*: int
+    internal {.skipSerializing.}: string
+  HiddenTag* {.skipPrivate.} = object
+    case kind {.untagged.}: bool
+    of true: a*: int
+    else: b*: int

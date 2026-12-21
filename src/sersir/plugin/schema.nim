@@ -8,11 +8,12 @@ type
     where*: LineInfo
   Options* = object
     writeName, readName, style, origin: string
-    owner*: string
+    owner*, source*, label*: string
+    generic, instance: NifCursor
     depth*: int
-    renameWrite, renameRead, privateWrite, privateRead: bool
+    renameWrite, renameRead, privateWrite, privateRead, reading: bool
     aliases: seq[string]
-    noWrite*, noRead*, hasDefault*, untagged*: bool
+    strict*, noWrite*, noRead*, hasDefault*, untagged*: bool
     fallback*, predicate*, writer*, reader*, codec*, unknown*: NifCursor
   Field* = object
     decl*: Local
@@ -37,7 +38,7 @@ type
     namedOnly*: bool
   Schema* = object
     model*: NifCursor
-    strict*: bool
+    location*: LineInfo
     name*: string
     opts*: Options
     layouts*: seq[Layout]
@@ -101,23 +102,35 @@ proc marked*(decl: TypeDecl; origin, direction: string): bool =
     if annotation(p, origin) in ["serde", direction]: return true
   result = false
 
+proc genericHead*(decl: TypeDecl): NifCursor =
+  result = default(NifCursor)
+  if decl.typevars.kind == TagLit and decl.typevars.tagText == "at": result = decl.typevars.firstChild
+
+proc innerObject*(decl: TypeDecl): bool =
+  # Nimony lowers `R = ref object` to `ref R.Obj`, copying the pragmas
+  # onto that inner declaration. `R = ref T` has no such inner object.
+  let name = if decl.genericHead.hasMore: decl.genericHead else: decl.name
+  result = name.symId.symBasename.endsWith(".Obj")
+
 proc sourceModule*(decl: TypeDecl): string =
   # A specialization may be emitted in a client module. Use the symbol of
   # the generic declaration to identify the owner of the source fields.
-  if decl.typevars.kind == TagLit and decl.typevars.tagText == "at":
-    result = moduleId(decl.typevars.firstChild.symText)
+  if decl.genericHead.hasMore:
+    result = moduleId(decl.genericHead.symText)
   else:
     result = moduleId(decl.name.symText)
 
-proc options(pragmas: NifCursor; name, origin: string; onType: bool): Options {.raises: SchemaError.} =
-  result = Options(origin: origin)
+proc options(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""): Options {.raises: SchemaError.} =
+  let label = if onType: name else: owner & "." & name
+  result = Options(origin: origin, label: label)
+  template invalid(where: NifCursor; message: string) = bad(where, message & " on " & label)
   var used: seq[string] = @[]
   var nodes: seq[NifCursor] = @[]
   for p in pragmas.children:
     let key = annotation(p, origin)
     if key == "": continue
     if key in ["serde", "serialize", "deserialize", "serdeOptions"]:
-      if not onType: bad(p, "expected a type annotation")
+      if not onType: invalid(p, "expected a type annotation")
       var arg = p.firstChild
       skip arg
       while arg.hasMore:
@@ -128,7 +141,7 @@ proc options(pragmas: NifCursor; name, origin: string; onType: bool): Options {.
     var head = p
     var args: seq[NifCursor] = @[]
     if p.kind == TagLit:
-      if p.tagText notin ["call", "kv", "pragma"]: bad(p, "expected a pragma")
+      if p.tagText notin ["call", "kv", "pragma"]: invalid(p, "expected a pragma")
       head = p.firstChild
       var a = head
       skip a
@@ -136,31 +149,31 @@ proc options(pragmas: NifCursor; name, origin: string; onType: bool): Options {.
         args.add a
         skip a
     let key = spelling(head)
-    if key in used: bad(p, "duplicate pragma " & key)
+    if key in used: invalid(p, "duplicate pragma " & key)
     used.add key
     let needsType = key in ["skipPrivate", "skipPrivateSerializing", "skipPrivateDeserializing",
-                            "renameAll", "onUnknownKeys"]
-    if key != "defaultValue" and needsType != onType: bad(p, "misplaced pragma " & key)
+                            "renameAll", "onUnknownKeys", "denyUnknownFields"]
+    if key != "defaultValue" and needsType != onType: invalid(p, "misplaced pragma " & key)
     case key
     of "skipped", "skipSerializing", "skipDeserializing", "untagged", "skipPrivate",
-       "skipPrivateSerializing", "skipPrivateDeserializing":
-      if args.len != 0: bad(p, key & " takes no arguments")
+       "skipPrivateSerializing", "skipPrivateDeserializing", "denyUnknownFields":
+      if args.len != 0: invalid(p, key & " takes no arguments")
     of "defaultValue":
-      if args.len > 1: bad(p, "defaultValue takes at most one argument")
+      if args.len > 1: invalid(p, "defaultValue takes at most one argument")
     of "aliases":
-      if args.len == 0: bad(p, "aliases requires at least one name")
+      if args.len == 0: invalid(p, "aliases requires at least one name")
     else:
-      if args.len != 1: bad(p, key & " requires one argument")
+      if args.len != 1: invalid(p, key & " requires one argument")
     case key
     of "renameAll": result.style = styleName(args[0])
     of "renamed", "renameSerialize", "renameDeserialize":
       let wire = wireName(args[0], name)
       if key != "renameDeserialize":
-        if result.renameWrite: bad(p, "conflicting write names")
+        if result.renameWrite: invalid(p, "conflicting write names")
         result.renameWrite = true
         result.writeName = wire
       if key != "renameSerialize":
-        if result.renameRead: bad(p, "conflicting read names")
+        if result.renameRead: invalid(p, "conflicting read names")
         result.renameRead = true
         result.readName = wire
     of "aliases":
@@ -179,35 +192,105 @@ proc options(pragmas: NifCursor; name, origin: string; onType: bool): Options {.
     of "serializeWith": result.writer = args[0]
     of "deserializeWith": result.reader = args[0]
     of "deserWith": result.codec = args[0]
+    of "denyUnknownFields": result.strict = true
     of "onUnknownKeys": result.unknown = args[0]
     of "defaultValue":
       result.hasDefault = true
       if args.len == 1: result.fallback = args[0]
     of "untagged":
-      if nodes.len != 1: bad(p, "untagged excludes other tag annotations")
+      if nodes.len != 1: invalid(p, "untagged excludes other tag annotations")
       result.untagged = true
-    else: bad(p, "unknown pragma " & key)
+    else: invalid(p, "unknown pragma " & key)
+  if result.strict and result.unknown.hasMore:
+    bad(pragmas, "conflicting annotations on " & name & ": denyUnknownFields cannot be combined with onUnknownKeys")
   if result.renameRead and result.aliases.len != 0:
-    bad(pragmas, "aliases conflicts with renameDeserialize or renamed")
+    invalid(pragmas, "aliases conflicts with renameDeserialize or renamed")
   if result.codec.hasMore and (result.writer.hasMore or result.reader.hasMore):
-    bad(pragmas, "deserWith conflicts with directional hooks")
+    invalid(pragmas, "deserWith conflicts with directional hooks")
+
+proc fieldPragmas(body: NifCursor; name: NifCursor): NifCursor =
+  result = default(NifCursor)
+  # Nimony 0.6.5 can coalesce custom pragmas on a specialized field.
+  # Recover only its annotations from the generic definition; the concrete
+  # field symbol, visibility, type and branch still come from the instance.
+  if body.otherKind in {FldU, GfldU}:
+    let source = body.asLocal
+    if source.name.kind == SymbolDef and source.name.info.lineCol == name.info.lineCol and
+        source.name.symId.symBasename == name.symId.symBasename:
+      return source.pragmas
+  elif body.typeKind == ObjectT or body.stmtKind in {CaseS, StmtsS} or body.otherKind in {OfU, ElseU}:
+    for child in body.children:
+      result = fieldPragmas(child, name)
+      if result.hasMore: return
+
+proc specialize(dest: var NifBuilder; n, parameters, arguments: NifCursor) =
+  # Nimony preserves parameter symbols in field pragmas but can leave
+  # identifiers in type pragmas. Only bind those in expression positions.
+  let name = if n.exprKind == QuotedX: n.firstChild else: n
+  if name.kind in {Symbol, Ident}:
+    var arg = arguments
+    for param in parameters.children:
+      if not arg.hasMore: break
+      let id = param.firstChild.symId
+      if (name.kind == Symbol and name.symId == id) or
+          (name.kind == Ident and name.identText == id.symBasename):
+        dest.addSubtree arg
+        return
+      skip arg
+  if n.kind != TagLit or n.exprKind == QuotedX:
+    dest.addSubtree n
+  else:
+    dest.openTree(n.tagId, n.info)
+    var first = true
+    for child in n.children:
+      if (first and n.tagText in ["kv", "vv"]) or (not first and n.exprKind == DotX):
+        dest.addSubtree child
+      else: dest.specialize(child, parameters, arguments)
+      first = false
+    dest.closeTree()
+
+proc specialize(opts: var Options; generic, instance: NifCursor) =
+  if not generic.hasMore: return
+  let parameters = generic.asTypeDecl.typevars
+  template substitute(expr: untyped) =
+    if expr.hasMore:
+      var tree = createTree()
+      tree.specialize(expr, parameters, instance)
+      expr = snapshot(tree)
+  substitute(opts.fallback)
+  substitute(opts.unknown)
+  substitute(opts.writer)
+  substitute(opts.reader)
+  substitute(opts.predicate)
+  substitute(opts.codec)
 
 proc addField(m: var Layout; owner: Options; n: NifCursor; gate: int; discriminator: bool) {.raises: SchemaError.} =
   if n.otherKind notin {FldU, GfldU}: bad(n, "expected a field")
   let decl = n.asLocal
   let name = spelling(decl.name)
-  var o = options(decl.pragmas, name, owner.origin, false)
+  var pragmas = decl.pragmas
+  if owner.generic.hasMore and pragmas.kind != DotToken:
+    let generic = owner.generic.asTypeDecl
+    let original = fieldPragmas(generic.body, decl.name)
+    if original.hasMore: pragmas = original
+  var o = options(pragmas, name, owner.origin, false, owner.label)
+  o.specialize(owner.generic, owner.instance)
+  o.source = owner.source
   if decl.exported.kind == DotToken:
     o.owner = owner.owner
     o.noWrite = o.noWrite or owner.privateWrite
     o.noRead = o.noRead or owner.privateRead
+    # Reading constructs even excluded fields. Writing only touches emitted
+    # fields and selectors (including an untagged selector used for dispatch).
+    if o.owner == "" and (owner.reading or discriminator or not o.noWrite):
+      bad(n, "private field " & o.label & "; register the model in its declaring module or export the field")
   o.depth = owner.depth
   if o.untagged:
-    if not discriminator: bad(n, "untagged requires a discriminator")
+    if not discriminator: bad(n, "untagged requires a discriminator: " & o.label)
     o.noWrite = true
     o.noRead = true
   if discriminator and not o.untagged and (o.noWrite or o.noRead or o.predicate.hasMore):
-    bad(n, "cannot skip a discriminator; use untagged")
+    bad(n, "cannot skip a discriminator; use untagged on " & o.label)
   if not o.hasDefault and not discriminator:
     o.hasDefault = owner.hasDefault
     o.fallback = owner.fallback
@@ -220,10 +303,11 @@ proc addField(m: var Layout; owner: Options; n: NifCursor; gate: int; discrimina
       if a notin inputs: inputs.add a
   else: inputs.add(if o.renameRead: o.readName else: normal)
   for other in m.fields:
+    let conflict = " (first field: " & other.opts.label & "; conflicting field: " & o.label & ")"
     if not other.opts.noWrite and not o.noWrite and output == other.output:
-      bad(n, "duplicate write name: " & output)
+      bad(n, "duplicate write name: " & output & conflict)
     for key in inputs:
-      if key in other.inputs: bad(n, "duplicate read name: " & key)
+      if key in other.inputs: bad(n, "duplicate read name: " & key & conflict)
   if o.noRead != o.noWrite or o.predicate.hasMore: m.namedOnly = true
   m.fields.add Field(name: name, decl: decl, opts: o, inputs: inputs, output: output,
     gate: gate, discriminator: discriminator)
@@ -272,6 +356,7 @@ proc addCase(m: var Layout; declarations: NifCursor; owner: Options;
   m.addField(owner, part, gate, true)
   m.choices.add Choice(tag: tag)
   let inferred = m.fields[tag].opts.untagged
+  let label = m.fields[tag].opts.label
   if inferred: m.namedOnly = true
   var emptyCount = 0
   skip part
@@ -284,8 +369,8 @@ proc addCase(m: var Layout; declarations: NifCursor; owner: Options;
       skip body
     else:
       arm.labels = remaining(m.fields[tag].decl.typ, declarations, m.choices[idx].arms)
-      if arm.labels.len == 0: bad(part, "else needs a bool or enum selector")
-    if inferred and arm.labels.len != 1: bad(part, "untagged needs one selector per branch")
+      if arm.labels.len == 0: bad(part, "else needs a bool or enum selector on " & label)
+    if inferred and arm.labels.len != 1: bad(part, "untagged needs one selector per branch on " & label)
     let first = m.fields.len
     m.addItem(declarations, owner, body, arm.id, false)
     if inferred:
@@ -297,11 +382,11 @@ proc addCase(m: var Layout; declarations: NifCursor; owner: Options;
         arm.empty = false
         if f.gate == arm.id and not f.opts.noRead and not f.opts.noWrite and
             not f.opts.predicate.hasMore and f.output in f.inputs: anchored = true
-      if not arm.empty and not anchored: bad(part, "untagged branch needs a stable visible key")
+      if not arm.empty and not anchored: bad(part, "untagged branch needs a stable visible key on " & label)
       if arm.empty: inc emptyCount
     m.choices[idx].arms.add arm
     skip part
-  if emptyCount > 1: bad(n, "untagged has multiple empty branches")
+  if emptyCount > 1: bad(n, "untagged has multiple empty branches on " & label)
 
 proc addItem(m: var Layout; declarations: NifCursor; owner: Options;
              n: NifCursor; gate: int; payload: bool) {.raises: SchemaError.} =
@@ -332,21 +417,29 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
               origin, direction, site: string): Schema {.raises: SchemaError.} =
   # The compiler already instantiated each base, including constrained and
   # static parameters. Visit the base first to preserve positional order.
-  let automatic = hierarchy[0].marked(origin, direction)
-  let registration = if automatic: hierarchy[0].sourceModule else: site
-  result = Schema(model: model, name: spelling(hierarchy[0].name))
+  let registration = if site == "": hierarchy[0].sourceModule else: site
+  result = Schema(model: model, location: hierarchy[0].name.info, name: spelling(hierarchy[0].name))
   var parts: seq[Part] = @[]
   for i in countdown(hierarchy.high, 0):
     let decl = hierarchy[i]
     let owner = decl.sourceModule
     var opts = options(decl.pragmas, spelling(decl.name), origin, true)
+    opts.source = owner
+    opts.reading = direction == "deserialize"
+    if decl.genericHead.hasMore:
+      let head = findTypeDecl(declarations, decl.genericHead.symId)
+      if head.hasMore:
+        opts.generic = head
+        var instance = decl.genericHead
+        skip instance
+        opts.instance = instance
+        opts.specialize(head, instance)
     opts.depth = i
     # The registering module can see its own ancestors' private fields.
     # An external ancestor must opt in itself for the requested direction.
     if owner == registration or decl.marked(origin, direction): opts.owner = owner
     parts.add Part(owner: opts, body: decl.body)
   result.opts = parts[^1].owner
-  result.strict = not automatic and not result.opts.unknown.hasMore
   var sum = default(NifCursor)
   for part in parts:
     var field = part.body.firstChild
@@ -368,6 +461,7 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
       for ctor in arm.firstChild.children:
         let branch = layout(parts, declarations, ctor, payload)
         for prev in result.layouts:
-          if prev.wire == branch.wire: bad(ctor, "duplicate constructor name: " & branch.wire)
+          if prev.wire == branch.wire: bad(ctor, "duplicate constructor name: " & branch.wire & " on " & result.name &
+              " (" & spelling(prev.ctor) & ", " & spelling(ctor) & ")")
         result.layouts.add branch
       skip arm
