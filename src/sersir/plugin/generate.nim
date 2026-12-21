@@ -584,14 +584,15 @@ proc generate*(dest: var NifBuilder; m: Schema; writing: bool) =
     for check in code.checks: dest.addSubtree check
     dest.splice(parseStmt(code.text, m.location), code)
 
-proc guard(c: var Code; model: NifCursor; target, source: TypeDecl; direction: string) {.raises: SchemaError.} =
+proc guard(c: var Code; model: NifCursor; target, source: TypeDecl; refs: int;
+    direction: string) {.raises: SchemaError.} =
   # Module-local compile-time declarations only. Use the resolved symbol, not
   # the unqualified type name. A family overlaps all its specializations, but
   # two concrete specializations do not overlap one another.
   proc key(name: NifCursor): string =
     result = ""
     for ch in name.symText: result.add toHex(ord(ch), 2)
-  let prefix = "sersirRegistered" & direction
+  let prefix = "sersirRegistered" & direction & $refs & "Type"
   let exact = prefix & key(target.name)
   let family = prefix & key(source.name)
   let anyInstance = family & "Instance"
@@ -606,30 +607,36 @@ proc guard(c: var Code; model: NifCursor; target, source: TypeDecl; direction: s
     c.line(2, "when not declared(" & anyInstance & "):")
     c.line(4, "const " & anyInstance & " = true")
 
-proc register*(dest: var NifBuilder; model: NifCursor; decl, target, source: TypeDecl;
-               writing, reading: bool) {.raises: SchemaError.} =
+proc register*(dest: var NifBuilder; arg: NifCursor; siteInfo: LineInfo; decl, target, source: TypeDecl;
+               refs: int; writing, reading: bool) {.raises: SchemaError.} =
   # Explicit opt-in only declares overloads. Their bodies use the same typed
   # plugin as marked models, after Nimony has specialized all parameters.
   var c = default(Code)
   # An explicit derive is allowed to see the owner's private fields only
   # when invoked in the declaring source file. Instantiation may be elsewhere.
-  let here = model.info.filePath
+  let model = if arg.typeKind == RefT: arg.firstChild else: arg
+  let here = siteInfo.filePath
   let local = here != "" and here == source.name.info.filePath
   # Reserve the empty site for the automatic (pragma-checked) entry point.
   let site = c.literal(if local: source.sourceModule else: "<external>")
-  let modelName = c.slot(model)
-  let typ = if decl.isGeneric: "ssModel" else: modelName
+  var modelName = c.slot(arg)
+  if decl.isGeneric and refs != 0:
+    # Constrain the object parameter; the signature itself supplies ref.
+    var bound = createTree()
+    bound.addSymUse(target.name.symId, model.info)
+    modelName = c.slot(snapshot(bound))
+  let typ = if decl.isGeneric: repeat("ref ", refs) & "ssModel" else: modelName
   let params = if decl.isGeneric: "; ssModel: " & modelName else: ""
   let body = " {.untyped, raises: SerdeFailure.} ="
   if writing:
-    c.guard(model, target, source, "serialize")
+    c.guard(model, target, source, refs, "serialize")
     c.base = 2
     c.line(0, "proc serialize*[ssAdapter: Serializer" & params &
         "](ssWriter: var ssAdapter; ssObj: " & typ & ")" & body)
     c.line(2, "ssWriteBody(" & typ & ", " & site & ")")
     c.base = 0
   if reading:
-    c.guard(model, target, source, "deserialize")
+    c.guard(model, target, source, refs, "deserialize")
     c.base = 2
     c.line(0, "proc deserialize*[ssAdapter: Deserializer" & params &
         "](ssReader: var ssAdapter; ssType: typedesc[" & typ & "]): " & typ & body)

@@ -9,31 +9,39 @@ proc markerModule(): string =
   result = moduleId(snapshot(marker).symText)
 
 proc registerModels(input, defs: NifCursor; op: string): NifBuilder {.raises: SchemaError.} =
-  var models: seq[NifCursor] = @[]
+  var models: seq[tuple[typ, name: NifCursor]] = @[]
   var missing: seq[SymId] = @[]
   var arg = callArgs(input)
   while arg.hasMore:
-    if arg.kind != Symbol: bad(arg, "expected a named object type")
+    # A specialized ref object arrives as (ref Instance (notnil)), not
+    # as a symbol. Keep the original argument for the emitted signature.
+    let name = if arg.typeKind == RefT: arg.firstChild else: arg
+    if name.kind != Symbol: bad(arg, "expected a named object type")
     for m in models:
-      if m.symId == arg.symId: bad(arg, "duplicate model " & spelling(arg))
-    models.add arg
-    if not findDecl(defs, arg.symId).hasMore: missing.add arg.symId
+      if m.typ.kind == arg.kind and m.name.symId == name.symId: bad(arg, "duplicate model " & spelling(name))
+    models.add (typ: arg, name: name)
+    if not findDecl(defs, name.symId).hasMore and name.symId notin missing: missing.add name.symId
     skip arg
   if models.len == 0: bad(input, "expected at least one model")
   if missing.len != 0: return needTypes(missing)
   result = createTree()
   result.withTree StmtsS, input.info:
-    for model in models:
+    for entry in models:
+      let model = entry.name
       let node = findTypeDecl(defs, model.symId)
       if not node.hasMore: bad(model, "expected an object type")
-      # Follow aliases for identity and access checks, not for overload types.
-      # An instantiated symbol may have a source location in the client.
+      # Aliases share a registration, but ref changes the overload type.
+      # Follow it to find the fields without discarding it from the key.
       let decl = node.asTypeDecl
       var target = decl
+      var refs = if entry.typ.typeKind == RefT: 1 else: 0
       var seen: seq[SymId] = @[]
       while target.body.kind == Symbol or target.body.typeKind == RefT:
         var name = target.body
-        if name.typeKind == RefT: name = name.firstChild
+        if name.typeKind == RefT:
+          inc refs
+          name = name.firstChild
+          if name.typeKind == AtT: name = name.firstChild
         if name.kind != Symbol: break
         if name.symId in seen: bad(model, "cyclic model: " & spelling(model))
         seen.add name.symId
@@ -51,11 +59,12 @@ proc registerModels(input, defs: NifCursor; op: string): NifBuilder {.raises: Sc
       let writing = op != "deriveDeserialize"
       let reading = op != "deriveSerialize"
       let origin = markerModule()
-      if writing and source.marked(origin, "serialize"):
+      let registered = if decl.body.typeKind == RefT: decl else: source
+      if writing and registered.marked(origin, "serialize"):
         bad(model, "duplicate serialize registration for " & spelling(model))
-      if reading and source.marked(origin, "deserialize"):
+      if reading and registered.marked(origin, "deserialize"):
         bad(model, "duplicate deserialize registration for " & spelling(model))
-      result.register(model, decl, target, source, writing, reading)
+      result.register(entry.typ, input.info, decl, target, source, refs, writing, reading)
 
 proc requestSelectors(node, defs: NifCursor; missing: var seq[SymId]) =
   # An else arm needs the enum members not mentioned in the explicit arms.

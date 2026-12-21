@@ -153,3 +153,26 @@ roundTrip(Half(id: 3), @[3'u8])
 roundTrip(Choice[bool](value: true), @[1'u8])
 roundTrip(Outer[int](item: Inner[int](child: Choice[int](value: 7))), @[7'u8])
 roundTrip(Another(id: 9), @[9'u8])
+
+# Ref is part of the overload identity; ordinary aliases are not.
+type
+  Payload = object
+    n: int
+  Link = ref Payload
+  Entry[T] = ref object
+    n: T
+  Pick[T] = ref object
+    n: T
+  ValueOnly = object
+    n: int
+  NotRegistered = ref ValueOnly
+
+deriveSerde(Payload, Link, Entry, Pick[int], ValueOnly)
+when NotRegistered is Serializable[PackedWriter]: {.error: "value registered a reference".}
+when NotRegistered is Deserializable[PackedReader]: {.error: "value registered a reference".}
+when Pick[bool] is Serializable[PackedWriter]: {.error: "unregistered ref specialization".}
+when Pick[bool] is Deserializable[PackedReader]: {.error: "unregistered ref specialization".}
+roundTrip(Payload(n: 4), @[4'u8])
+roundTrip(Link(n: 5), @[5'u8])
+roundTrip(Entry[int](n: 6), @[6'u8])
+roundTrip(Pick[int](n: 7), @[7'u8])

@@ -355,3 +355,19 @@ func internal(): int = 99
 var r = script(@[], @[])
 discard decode(r, PrivateDefault)
 NIM
+reject duplicateRefAlias 'sersir: duplicate deserialize registration for Alias' <<'NIM'
+import sersir
+type
+  Payload = object
+  Link = ref Payload
+  Alias = Link
+deriveDeserialize(Link)
+deriveSerde(Alias)
+NIM
+reject duplicateRefFamily 'sersir: duplicate serialize registration' <<'NIM'
+import sersir
+type Node[T] = ref object
+  item: T
+deriveSerialize(Node)
+deriveSerde(Node[int])
+NIM
