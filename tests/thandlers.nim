@@ -23,3 +23,8 @@ assert encode(w, Pair(id: 1, other: 2)).get(@[]) == @[2'u8, 3]
 var input = reader([2'u8, 3])
 let pair = decode(input, Pair).get(default(Pair))
 assert pair.id == 1 and pair.other == 2
+
+type More {.serde.} = object
+  v {.defaultValue(int(fallback() + 1)).}: int
+var none = script(@[], @[])
+assert decode(none, More).get(default(More)).v == 100

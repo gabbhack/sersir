@@ -77,6 +77,13 @@ proc name(c: var Code; field: Field): string =
 
 proc qualify(dest: var NifBuilder; c: var Code; n: NifCursor; opts: Options; role: string) =
   if n.kind == Ident and n.identText notin ["true", "false", "nil"]:
+    # Standard scalar constructors in default expressions are not handlers.
+    if role == "defaultValue" and n.identText in ["int", "int8", "int16", "int32", "int64", "uint",
+        "uint8", "uint16", "uint32", "uint64", "float", "float32", "float64", "char", "byte", "bool", "string"]:
+      dest.withTree DotX, n.info:
+        dest.addIdent "system"
+        dest.addSubtree n
+      return
     let path = n.info.filePath
     let file = path[path.rfind('/') + 1 .. ^1]
     let module = if file.endsWith(".nim"): file[0 .. ^5] else: file
@@ -133,14 +140,17 @@ proc select(c: var Code; choice: Choice; selector: string; indent: int) =
     for label in arm.labels: labels.add c.slot(label)
     c.line(indent, "of " & labels.join(", ") & ": " & gate(arm.id) & " = true")
 
-proc checked(c: var Code; f: Field; test, message: string; indent: int) =
+proc checkedAt(c: var Code; n: NifCursor; test, message, label: string; indent: int) =
   # Probe only the selected overload at instantiation. Keep the actual call
   # for the compiler's detailed mismatch report. No runtime branch or copy.
-  let msg = c.literal("sersir: " & message & " on " & f.opts.label)
-  let stmt = parseStmt("when not compiles(" & test & "): {.error: " & msg & ".}", f.decl.name.info)
+  let msg = c.literal("sersir: " & message & " on " & label)
+  let stmt = parseStmt("when not compiles(" & test & "): {.error: " & msg & ".}", n.info)
   var t = createTree()
   t.splice(stmt, c)
   c.line(indent, c.slot(snapshot(t)))
+
+proc checked(c: var Code; f: Field; test, message: string; indent: int) =
+  c.checkedAt(f.decl.name, test, message, f.opts.label, indent)
 
 proc writeValue(c: var Code; f: Field; indent: int) =
   let v = c.access(f)
@@ -360,7 +370,9 @@ proc emitRead(c: var Code; schema: Schema; m: Layout) =
   c.line(6, "of -2: ignoreValue(ssReader)")
   c.line(6, "else:")
   if schema.opts.unknown.hasMore:
-    c.line(8, c.hook(schema.opts.unknown, schema.opts, "onUnknownKeys") & "(" & c.literal(schema.name) & ", ssPath)")
+    let callback = c.hook(schema.opts.unknown, schema.opts, "onUnknownKeys") & "(" & c.literal(schema.name) & ", ssPath)"
+    c.checkedAt(schema.opts.unknown, callback, "invalid onUnknownKeys", schema.name, 8)
+    c.line(8, callback)
   if schema.opts.strict: c.line(8, "reject(unknownField, \"unknown field\")")
   else: c.line(8, "ignoreValue(ssReader)")
   c.line(4, "inc ssIndex")
@@ -368,7 +380,8 @@ proc emitRead(c: var Code; schema: Schema; m: Layout) =
 proc fieldValue(c: var Code; f: Field; i, indent: int): string =
   if f.opts.hasDefault or f.opts.noRead:
     let typ = c.slot(f.decl.typ)
-    let store = value(i) & " = filled[" & c.slot(f.decl.typ) & "]("
+    let slot = "filled[" & typ & "]("
+    let store = value(i) & " = " & slot
     c.line(indent, "if not " & seen(i) & ":")
     if not f.opts.fallback.hasMore:
       c.checked(f, "default(" & typ & ")", "no default(T); provide defaultValue", indent+2)
@@ -378,8 +391,12 @@ proc fieldValue(c: var Code; f: Field; i, indent: int): string =
       if f.opts.fallback.kind == Ident:
         let generic = provider & "[" & typ & "]()"
         c.line(indent+2, "when compiles(" & generic & "): " & store & generic & ")")
-        c.line(indent+2, "else: " & store & provider & ")")
-      else: c.line(indent+2, store & provider & ")")
+        c.line(indent+2, "else:")
+        c.checked(f, slot & provider & ")", "invalid defaultValue", indent+4)
+        c.line(indent+4, store & provider & ")")
+      else:
+        c.checked(f, slot & provider & ")", "invalid defaultValue", indent+2)
+        c.line(indent+2, store & provider & ")")
   result = "takeField(" & value(i) & ", " & c.literal(f.inputs[0]) & ")"
 
 proc infer(c: var Code; m: Layout; choice: Choice; indent: int): string =

@@ -312,3 +312,26 @@ type User {.serde.} = object
 var r = reader(@[])
 discard decode(r, User)
 NIM
+reject badFallback 'invalid defaultValue on User.id' <<'NIM'
+import sersir, packed
+type User {.serde.} = object
+  id {.defaultValue: "unknown".}: int
+var r = reader(@[])
+discard decode(r, User)
+NIM
+reject badUnknown 'invalid onUnknownKeys on User' <<'NIM'
+import sersir, packed
+proc cb(key: string) = discard
+type User {.serde(onUnknownKeys(cb)).} = object
+  id: int
+var r = reader(@[])
+discard decode(r, User)
+NIM
+reject invalidPredicate 'invalid skipSerializeIf on User.id' <<'NIM'
+import sersir, packed
+proc cb(id: int): int = id
+type User {.serde.} = object
+  id {.skipSerializeIf(cb).}: int
+var w: PackedWriter
+discard encode(w, User(id: 1))
+NIM
