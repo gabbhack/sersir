@@ -85,7 +85,7 @@ type User {.serde.} = object
 var input = reader(@[])
 discard decode(input, User)
 NIM
-reject collision 'sersir: duplicate read name' <<'NIM'
+reject collision 'sersir: duplicate read name: nick (first field: User.name; conflicting field: User.nick)' <<'NIM'
 import sersir, packed
 type User {.serde.} = object
   name {.aliases("nick").}: string
@@ -177,7 +177,7 @@ import sersir
 type Kind = enum left, right
 deriveSerde(Kind)
 NIM
-reject privateImport "undeclared field: 'hidden'" <<'NIM'
+reject privateImport 'sersir: private field Private.hidden' <<'NIM'
 import sersir, packed
 from markedmodels import Private
 deriveSerde(Private)
@@ -191,7 +191,7 @@ type Item {.serde(renameAll(NotAStyle)).} = object
 var writer: PackedWriter
 discard encode(writer, Item(id: 1))
 NIM
-reject privateWrite "undeclared field: 'hidden'" <<'NIM'
+reject privateWrite 'sersir: private field Private.hidden' <<'NIM'
 import sersir, packed
 from markedmodels import Private
 deriveSerialize(Private)
@@ -250,10 +250,65 @@ type Box[T] = object
 deriveSerde(Box[bool])
 deriveDeserialize(Box)
 NIM
-reject privateInstance "undeclared field: 'secret'" <<'NIM'
+reject privateInstance 'sersir: private field PrivateBox.secret' <<'NIM'
 import sersir, packed
 from markedmodels import PrivateBox
 deriveSerde(PrivateBox[int])
 var r = reader(@[])
 discard decode(r, PrivateBox[int])
+NIM
+reject badArity 'denyUnknownFields takes no arguments on User' <<'NIM'
+import sersir, packed
+type User {.serde(denyUnknownFields(1)).} = object
+  id: int
+var r = reader(@[])
+discard decode(r, User)
+NIM
+reject missingWriter 'sersir: missing serialize codec on User.token' <<'NIM'
+import sersir, packed
+type
+  Token = object
+  User {.serde.} = object
+    token: Token
+var w: PackedWriter
+discard encode(w, User(token: Token()))
+NIM
+reject missingReader 'sersir: missing deserialize codec on User.token' <<'NIM'
+import sersir, packed
+type
+  Token = object
+  User {.serde.} = object
+    token: Token
+var r = reader(@[])
+discard decode(r, User)
+NIM
+reject invalidHandler 'sersir: invalid serializeWith on User.id' <<'NIM'
+import sersir, packed
+proc writeId(s: string) = discard
+type User {.serde.} = object
+  id {.serializeWith(writeId).}: int
+var w: PackedWriter
+discard encode(w, User(id: 1))
+NIM
+reject wrongReturn 'sersir: invalid deserializeWith on User.id' <<'NIM'
+import sersir, packed
+proc readId(d: var PackedReader): string = "x"
+type User {.serde.} = object
+  id {.deserializeWith(readId).}: int
+var r = reader(@[])
+discard decode(r, User)
+NIM
+reject noDefault 'no default(T); provide defaultValue on User.name' <<'NIM'
+import sersir, packed
+type User {.serde.} = object
+  name {.skipped.}: openArray[char]
+var r = reader(@[])
+discard decode(r, User)
+NIM
+reject rawField 'cannot deserialize openArray; use string or TextSpan' <<'NIM'
+import sersir, packed
+type User {.serde.} = object
+  name: openArray[char]
+var r = reader(@[])
+discard decode(r, User)
 NIM

@@ -133,14 +133,29 @@ proc select(c: var Code; choice: Choice; selector: string; indent: int) =
     for label in arm.labels: labels.add c.slot(label)
     c.line(indent, "of " & labels.join(", ") & ": " & gate(arm.id) & " = true")
 
+proc checked(c: var Code; f: Field; test, message: string; indent: int) =
+  # Probe only the selected overload at instantiation. Keep the actual call
+  # for the compiler's detailed mismatch report. No runtime branch or copy.
+  let msg = c.literal("sersir: " & message & " on " & f.opts.label)
+  let stmt = parseStmt("when not compiles(" & test & "): {.error: " & msg & ".}", f.decl.name.info)
+  var t = createTree()
+  t.splice(stmt, c)
+  c.line(indent, c.slot(snapshot(t)))
+
 proc writeValue(c: var Code; f: Field; indent: int) =
   let v = c.access(f)
   if f.opts.codec.hasMore:
-    c.line(indent, "serialize(" & c.hook(f.opts.codec, f.opts, "deserWith") & ", " & v & ", ssWriter)")
+    let call = "serialize(" & c.hook(f.opts.codec, f.opts, "deserWith") & ", " & v & ", ssWriter)"
+    c.checked(f, call, "invalid deserWith writer", indent)
+    c.line(indent, call)
   elif f.opts.writer.hasMore:
-    c.line(indent, c.hook(f.opts.writer, f.opts, "serializeWith") & "(" & v & ", ssWriter)")
+    let call = c.hook(f.opts.writer, f.opts, "serializeWith") & "(" & v & ", ssWriter)"
+    c.checked(f, call, "invalid serializeWith", indent)
+    c.line(indent, call)
   else:
-    c.line(indent, "serialize(ssWriter, " & v & ")")
+    let call = "serialize(ssWriter, " & v & ")"
+    c.checked(f, call, "missing serialize codec", indent)
+    c.line(indent, call)
 
 proc writeRecord(c: var Code; m: Layout) =
   if m.namedOnly: c.line(2, "requireNamed(ssWriter)")
@@ -179,7 +194,9 @@ proc writeRecord(c: var Code; m: Layout) =
     if m.tagPrefix and f.discriminator: includeIf.add " and compiles(ssWriter.namedFields())"
     if f.opts.predicate.hasMore:
       let pred = c.hook(f.opts.predicate, f.opts, "skipSerializeIf")
-      includeIf.add " and not " & pred & "(" & c.access(f) & ")"
+      let call = pred & "(" & c.access(f) & ")"
+      c.checked(f, "true and " & call, "invalid skipSerializeIf", 2)
+      includeIf.add " and not " & call
     c.line(2, "let ssWrite" & $i & " = " & includeIf)
     c.line(2, "if ssWrite" & $i & ": inc ssCount")
   c.line(2, "ssWriter.beginRecord(ssCount)")
@@ -285,16 +302,28 @@ func value(i: int): string = "ssValue" & $i
 func seen(i: int): string = "present(" & value(i) & ")"
 
 proc readValue(c: var Code; f: Field; i, indent: int) =
-  let store = value(i) & " = filled[" & c.slot(f.decl.typ) & "]("
+  let slot = "filled[" & c.slot(f.decl.typ) & "]("
+  let store = value(i) & " = "
   if f.opts.codec.hasMore:
-    c.line(indent, store & "deserialize(" & c.hook(f.opts.codec, f.opts, "deserWith") & ", ssReader))")
+    let expr = slot & "deserialize(" & c.hook(f.opts.codec, f.opts, "deserWith") & ", ssReader))"
+    c.checked(f, expr, "invalid deserWith reader", indent)
+    c.line(indent, store & expr)
   elif f.opts.reader.hasMore:
     let hook = c.hook(f.opts.reader, f.opts, "deserializeWith")
-    let generic = hook & "[" & c.slot(f.decl.typ) & ", typeof(ssReader)](ssReader)"
-    c.line(indent, "when compiles(" & generic & "): " & store & generic & ")")
-    c.line(indent, "else: " & store & hook & "(ssReader))")
+    let generic = slot & hook & "[" & c.slot(f.decl.typ) & ", typeof(ssReader)](ssReader))"
+    let plain = slot & hook & "(ssReader))"
+    c.line(indent, "when compiles(" & generic & "): " & store & generic)
+    c.line(indent, "else:")
+    c.checked(f, plain, "invalid deserializeWith", indent+2)
+    c.line(indent+2, store & plain)
   else:
-    c.line(indent, store & "deserialize(ssReader, " & c.slot(f.decl.typ) & "))")
+    let call = "deserialize(ssReader, " & c.slot(f.decl.typ) & ")"
+    let typ = f.decl.typ
+    if typ.kind == Symbol and typ.symId.symBasename == "openArray":
+      c.checked(f, call, "cannot deserialize openArray; use string or TextSpan for text, seq[byte] or ByteSpan for bytes", indent)
+    else:
+      c.checked(f, call, "missing deserialize codec", indent)
+    c.line(indent, store & slot & call & ")")
 
 proc readPrefix(c: var Code; m: Layout; count: int) =
   # Positional adapters need the exact active field count *before* opening
@@ -342,6 +371,7 @@ proc fieldValue(c: var Code; f: Field; i, indent: int): string =
     let store = value(i) & " = filled[" & c.slot(f.decl.typ) & "]("
     c.line(indent, "if not " & seen(i) & ":")
     if not f.opts.fallback.hasMore:
+      c.checked(f, "default(" & typ & ")", "no default(T); provide defaultValue", indent+2)
       c.line(indent+2, store & "default(" & typ & "))")
     else:
       let provider = c.hook(f.opts.fallback, f.opts, "defaultValue")
@@ -441,7 +471,7 @@ proc generate*(dest: var NifBuilder; m: Schema; writing: bool) =
   else: code.emitReader(m)
   dest.withTree StmtsS, m.model.info:
     for check in code.checks: dest.addSubtree check
-    dest.splice(parseStmt(code.text, m.model.info), code)
+    dest.splice(parseStmt(code.text, m.location), code)
 
 proc guard(c: var Code; model: NifCursor; target, source: TypeDecl; direction: string) {.raises: SchemaError.} =
   # Module-local compile-time declarations only. Use the resolved symbol, not
