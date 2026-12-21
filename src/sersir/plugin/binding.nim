@@ -69,9 +69,26 @@ proc verify(c: var Bindings; candidate: NifCursor; owner, label: string) =
     check.addStrLit label
     check.addSubtree candidate
     if candidate.exprKind == AtX: check.addSubtree candidate.firstChild
+    if owner == ".":
+      check.addSubtree candidate.firstChild
+      check.withTree CallS, candidate.info:
+        check.bindSym "typeof"
+        check.addSubtree candidate.firstChild
   c.checks.add snapshot(check)
 
-proc checkBinding*(input: NifCursor): NifBuilder {.raises: SchemaError.} =
+proc containsMember(body: NifCursor; member: SymId): bool =
+  result = false
+  # The compiler represents both `Enum.label` and `Sum.Branch` as an
+  # enum-field symbol. Match it against the receiver's actual declaration.
+  for item in body.children:
+    if item.kind == TagLit and item.tagText == "efld" and item.firstChild.symId == member: return true
+    if item.stmtKind == CaseS and item.firstChild.asLocal.name.symId.symBasename == "`kind":
+      for arm in item.children:
+        if arm.otherKind == OfU:
+          for tag in arm.firstChild.children:
+            if tag.kind == Symbol and tag.symId == member: return true
+
+proc checkBinding*(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   var arg = callArgs(input)
   let owner = arg.stringValue
   skip arg
@@ -83,7 +100,17 @@ proc checkBinding*(input: NifCursor): NifBuilder {.raises: SchemaError.} =
   case owner
   of ".":
     # A missing field can turn `obj.name` into a call to a client proc.
-    if arg.exprKind != DotX: bad(arg, "expected a field in " & label & "; use a model-local factory")
+    if arg.exprKind notin {DotX, DdotX, TupatX}:
+      var receiver = arg
+      skip receiver
+      var typ = receiver
+      skip typ
+      var member = false
+      if arg.kind == Symbol and receiver.kind == Symbol and typ.kind == Symbol and receiver.symId == typ.symId:
+        let decl = findTypeDecl(defs, typ.symId)
+        if not decl.hasMore: return needTypes(typ.symId)
+        member = containsMember(decl.asTypeDecl.body, arg.symId)
+      if not member: bad(arg, "expected a field in " & label & "; use a model-local factory")
   of "[]":
     # `at` also denotes indexing. A specialization yields a symbol or
     # structural type, never a call to a client-defined `[]`. An overload
@@ -106,14 +133,16 @@ proc checkedName(c: var Bindings; s: Scope; n: NifCursor; owner: string): NifCur
   let name = if n.kind == Ident: n.identText else: renderNode(n.firstChild)
   c.verify(result, owner, s.role & "(" & name & ") on " & s.label)
 
-proc qualifier(n: NifCursor; s: Scope): string =
+proc qualifier(n: NifCursor; s: Scope; callable: bool): string =
   # Only these namespaces have an identity we can establish independently
   # of the client's imports. Other dot roots must denote a value.
   if n.exprKind == DotX and n.firstChild.kind == Ident:
     let name = n.firstChild.identText
     if name == "system": return systemModule()
     if name == "opt": return optModule()
-    if name & ".nim" == n.filename: return s.owner
+    # The model's short name is allowed on named hooks and calls. A bare
+    # value selector never infers a module from the source filename.
+    if callable and name & ".nim" == n.filename: return s.owner
   result = ""
 
 proc unsupported(n: NifCursor; s: Scope): NifCursor =
@@ -121,66 +150,97 @@ proc unsupported(n: NifCursor; s: Scope): NifCursor =
       "; use a named model-local provider", n.info)
   snapshot(err)
 
-proc walk(dest: var NifBuilder; c: var Bindings; n: NifCursor; s: Scope; flags: var NifCursor; probe: bool) =
-  # First collect declared() queries, then consume sem's answers in the same
-  # order. A whole call must reach overload resolution, not a proc value.
+proc lookup(dest: var NifBuilder; s: Scope; n: NifCursor; scopes: var NifCursor; probe, call: bool) =
+  # Request the qualified names as typed arguments. Absent names have no
+  # symbol. Keep the first visible value, but pass *all* callable candidates
+  # to sem in a closed choice: +(Money, Money) must not shadow system.+ on int.
+  # The self-module identifier can itself be shadowed. In the declaration
+  # module, query the bare name and retain only symbols owned by that module.
+  let local = s.module != alias(s.owner)
+  if probe:
+    if local: dest.addSubtree n
+    else: dest.addSubtree qualified(s.module, n)
+    dest.addSubtree qualified("system", n)
+    dest.addSubtree qualified(alias(optModule()), n)
+    return
+  var symbols: seq[NifCursor] = @[]
+  for owner in [s.owner, systemModule(), optModule()]:
+    let candidate = scopes
+    skip scopes
+    if not call and symbols.len != 0: continue
+    template includeSymbol(sym: NifCursor) =
+      if sym.kind == Symbol and moduleId(sym.symText) == owner:
+        symbols.add sym
+      elif not local or owner != s.owner:
+        dest.addSubtree unsupported(n, s)
+        return
+    if candidate.exprKind in {OchoiceX, CchoiceX}:
+      for sym in candidate.children: includeSymbol(sym)
+    elif candidate.kind == Symbol: includeSymbol(candidate)
+  case symbols.len
+  of 0:
+    let name = if n.kind == Ident: n.identText else: renderNode(n.firstChild)
+    var err = errorTree("sersir: cannot resolve " & s.role & "(" & name & ") on " & s.label &
+        "; export the handler from the model module", n.info)
+    dest.addSubtree snapshot(err)
+  of 1: dest.addSubtree symbols[0]
+  else:
+    dest.withTree CchoiceX, n.info:
+      for sym in symbols: dest.addSubtree sym
+
+proc walk(dest: var NifBuilder; c: var Bindings; n: NifCursor; s: Scope;
+          scopes: var NifCursor; probe: bool; callable = false) =
+  # Collect typed queries and consume their answers in the same order.
   if n.isProvider:
-    if probe:
-      for module in [s.module, "system", alias(optModule())]:
-        dest.withTree CallS, n.info:
-          dest.bindSym "declared"
-          dest.addSubtree qualified(module, n)
-    else:
-      let local = flags.exprKind == TrueX
-      skip flags
-      let builtin = flags.exprKind == TrueX
-      skip flags
-      let optional = flags.exprKind == TrueX
-      skip flags
-      let owner = if local or not (builtin or optional): s.owner elif builtin: systemModule() else: optModule()
-      dest.addSubtree c.checkedName(s, n, owner)
+    dest.lookup(s, n, scopes, probe, false)
   elif n.kind != TagLit or n.typeKind in {IT, UT, FT, CT, BoolT}:
     if not probe: dest.addSubtree n
   elif n.exprKind == DotX:
-    var member = n.firstChild
-    skip member
-    let owner = qualifier(n, s)
-    if not member.isName:
+    let dot = n.asDot
+    let owner = qualifier(n, s, callable)
+    if not dot.field.isName:
       if not probe: dest.addSubtree unsupported(n, s)
-    elif owner != "":
-      if not probe: dest.addSubtree c.checkedName(s, member, owner)
-    elif probe: dest.walk(c, n.firstChild, s, flags, true)
+    elif probe: dest.walk(c, dot.obj, s, scopes, true)
+    elif owner != "" and (scopes.exprKind == ErrX or
+        (scopes.kind == Symbol and moduleId(scopes.symText) != s.owner)):
+      # A visible model declaration wins over a possible module qualifier.
+      for i in 1 .. 3: skip scopes
+      dest.addSubtree c.checkedName(s, dot.field, owner)
     else:
       var field = createTree()
       field.withTree DotX, n.info:
-        field.walk(c, n.firstChild, s, flags, false)
-        field.addSubtree member
+        field.walk(c, dot.obj, s, scopes, false)
+        field.addSubtree dot.field
       let value = snapshot(field)
       c.verify(value, ".", s.role & " on " & s.label)
       dest.addSubtree value
-  elif (n.exprKind == AtX and not n.firstChild.isName and qualifier(n.firstChild, s) == "") or
-      (n.tagText == "kv" and not n.firstChild.isName):
+  elif (n.exprKind == AtX and not n.firstChild.isName and qualifier(n.firstChild, s, true) == "") or
+      (n.tagText in ["kv", "vv"] and not n.firstChild.isName):
     if not probe: dest.addSubtree unsupported(n, s)
-  elif n.exprKind == AtX and not probe:
-    var app = createTree()
-    app.openTree(n.tagId, n.info)
-    for child in n.children: app.walk(c, child, s, flags, false)
-    app.closeTree()
-    let value = snapshot(app)
-    c.verify(value, "[]", s.role & " on " & s.label)
-    dest.addSubtree value
-  elif n.tagText in ["at", "call", "infix", "prefix", "par", "oconstr", "kv", "bracket", "tuple", "suf",
+  elif n.tagText in ["at", "call", "infix", "prefix", "par", "oconstr", "kv", "vv", "bracket", "tup", "suf",
                      "true", "false", "nil"]:
+    var tree = createTree()
     if not probe:
-      if n.tagText in ["infix", "prefix"]: dest.openTree("call", n.info)
-      else: dest.openTree(n.tagId, n.info)
+      if n.tagText in ["infix", "prefix"]: tree.openTree("call", n.info)
+      else: tree.openTree(n.tagId, n.info)
     var first = true
     for child in n.children:
-      if first and n.tagText == "kv":
-        if not probe: dest.addSubtree child
-      else: dest.walk(c, child, s, flags, probe)
+      let head = first and n.tagText in ["at", "call", "oconstr"]
+      if first and child.isProvider and n.tagText in ["call", "infix", "prefix"]:
+        if probe: dest.lookup(s, child, scopes, true, true)
+        else: tree.lookup(s, child, scopes, false, true)
+      elif (first and n.tagText in ["kv", "vv"]) or (not first and s.role == "default(T)"):
+        # Labels and the semantic type in the synthesized default(T) call
+        # are not user expressions. Preserve them without another lookup.
+        if not probe: tree.addSubtree child
+      elif probe: dest.walk(c, child, s, scopes, true, head)
+      else: tree.walk(c, child, s, scopes, false, head)
       first = false
-    if not probe: dest.closeTree()
+    if not probe:
+      tree.closeTree()
+      let value = snapshot(tree)
+      if n.exprKind == AtX: c.verify(value, "[]", s.role & " on " & s.label)
+      dest.addSubtree value
   elif not probe: dest.addSubtree unsupported(n, s)
 
 proc expression(c: var Bindings; n: NifCursor; s: Scope): NifCursor =
@@ -194,8 +254,8 @@ proc expression(c: var Bindings; n: NifCursor; s: Scope): NifCursor =
     call.addStrLit s.label
     call.addStrLit s.role
     call.addSubtree n
-    var flags = default(NifCursor)
-    call.walk(c, n, s, flags, true)
+    var scopes = default(NifCursor)
+    call.walk(c, n, s, scopes, true)
   result = snapshot(call)
 
 proc resolveExpr*(input: NifCursor): NifBuilder =
@@ -224,7 +284,7 @@ proc hook*(c: var Bindings; n: NifCursor; opts: Options; role: string): NifCurso
   let s = c.scope(n, opts, role)
   var head = if n.exprKind == AtX: n.firstChild else: n
   if head.isName: result = c.checkedName(s, head, s.owner)
-  elif qualifier(head, s) == s.owner:
+  elif qualifier(head, s, true) == s.owner:
     var name = head.firstChild
     skip name
     if not name.isName: return unsupported(n, s)
@@ -246,3 +306,10 @@ proc defaultExpr*(c: var Bindings; n: NifCursor; opts: Options): NifCursor =
   if n.isProvider: return c.hook(n, opts, "defaultValue")
   if n.kind != TagLit: return n
   c.expression(n, c.scope(n, opts, "defaultValue"))
+
+proc implicitDefault*(c: var Bindings; f: Field): NifCursor =
+  var call = createTree()
+  call.withTree CallS, f.decl.name.info:
+    call.addIdent "default"
+    call.addSubtree f.decl.typ
+  result = c.expression(snapshot(call), c.scope(f.decl.name, f.opts, "default(T)"))

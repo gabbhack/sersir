@@ -88,7 +88,7 @@ proc requestSelectors(node, defs: NifCursor; missing: var seq[SymId]) =
 
 proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   let op = pluginName(input)
-  if op == "ssCheckBinding": return checkBinding(input)
+  if op == "ssCheckBinding": return checkBinding(input, defs)
   if op == "ssBindExpr": return resolveExpr(input)
   if op in ["deriveSerde", "deriveSerialize", "deriveDeserialize"]:
     return registerModels(input, defs, op)

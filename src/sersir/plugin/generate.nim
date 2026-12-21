@@ -355,8 +355,9 @@ proc fieldValue(c: var Code; f: Field; i, indent: int): string =
   if f.opts.hasDefault or f.opts.noRead:
     let typ = c.slot(f.decl.typ)
     let slot = "filled[" & typ & "]("
-    var fallback = "default(" & typ & ")"
+    var fallback = ""
     if not f.opts.fallback.hasMore:
+      fallback = c.slot(c.bindings.implicitDefault(f))
       c.checked(f, fallback, "no default(T); provide defaultValue", indent)
     else:
       let provider = c.slot(c.bindings.defaultExpr(f.opts.fallback, f.opts))

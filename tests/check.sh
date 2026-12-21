@@ -417,6 +417,15 @@ type
 deriveSerialize(Link[int])
 deriveSerde(Alias)
 NIM
+reject invalidEnumMember 'expected a field in defaultValue on Config.mode' <<'NIM'
+import sersir, named
+type Mode = enum easy, hard
+func client(t: typedesc[Mode]): Mode = hard
+type Config {.serde.} = object
+  mode {.defaultValue: Mode.client.}: Mode
+var r = script(@[], @[])
+discard decode(r, Config)
+NIM
 reject clientField 'sersir: expected a field in defaultValue on MissingField.n' <<'NIM'
 import sersir, named
 from bindmodels import MissingField, Preset
