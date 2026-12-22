@@ -4,6 +4,7 @@
 import std/[assertions, opt, result, tables]
 import sersir, sersir/maps
 export sersir, maps
+include dispatch
 
 # Do not hide checks behind `assert`: even -d:noAssertions must run the suite.
 proc fail(test, message: string) {.noreturn.} =
@@ -51,42 +52,47 @@ template checkWriter*(write, expected: untyped) {.untyped.} =
 
 # Check framing directly. Inverse codecs alone could agree on the wrong counts,
 # skip a child together or silently treat an invalid negative count as unknown.
-proc field[D: Deserializer](d: var D; index: int; name: string) {.untyped, raises: SerdeFailure.} =
-  case d.nextField(index, 4)
+proc field(key: FieldKey; index: int; name: string; named: bool) {.raises: SerdeFailure.} =
+  case key
   of NoField(): reject(missingField, name)
-  of ByName(key):
-    when not compiles(d.namedFields()): reject(invalidValue, "unexpected named field")
-    if key != name: reject(invalidValue, "expected field " & name)
+  of ByName(k):
+    if not named: reject(invalidValue, "unexpected named field")
+    if k != name: reject(invalidValue, "expected field " & name)
   of ByIndex(i):
-    when compiles(d.namedFields()): reject(invalidValue, "unexpected positional field")
+    if named: reject(invalidValue, "unexpected positional field")
     if i != index: reject(invalidValue, "incorrect field index")
 
-proc items[D: Deserializer](d: var D; expected: openArray[int]) {.raises: SerdeFailure.} =
-  let n = d.openSeq()
-  if n != UnknownCount and n != expected.len: reject(invalidValue, "incorrect element count")
-  for i, wanted in expected:
-    if not d.nextElement(i, n): reject(invalidValue, "early end of sequence")
-    let x = deserialize(d, Opt[int])
-    if wanted == 0:
-      if x.isSome: reject(invalidValue, "expected absent value")
-    elif x.get(0) != wanted: reject(invalidValue, "incorrect present value")
-  if d.nextElement(expected.len, n): reject(invalidValue, "extra element")
-  d.closeSeq()
-
-proc deserialize*[D: Deserializer](d: var D; t: typedesc[Framing]): Framing {.raises: SerdeFailure.} =
+proc framing[D: Deserializer](d: var D; named: bool): Framing {.raises: SerdeFailure.} =
+  # Only pass library data to the oracle, never the adapter itself.
+  const names = ["ok", "text", "items", "empty"]
+  const expected = [7, 0, 11]
   d.openRecord()
-  field(d, 0, "ok")
-  if not d.readBool(): reject(invalidValue, "expected true")
-  field(d, 1, "text")
-  if d.readString() != "A\n": reject(invalidValue, "incorrect text")
-  field(d, 2, "items")
-  items(d, [7, 0, 11])
-  field(d, 3, "empty")
-  items(d, [])
+  for index, name in names:
+    field(d.nextField(index, 4), index, name, named)
+    case index
+    of 0:
+      if not d.readBool(): reject(invalidValue, "expected true")
+    of 1:
+      if d.readString() != "A\n": reject(invalidValue, "incorrect text")
+    else:
+      let size = if index == 2: expected.len else: 0
+      let n = d.openSeq()
+      if n != UnknownCount and n != size: reject(invalidValue, "incorrect element count")
+      for i in 0 ..< size:
+        if not d.nextElement(i, n): reject(invalidValue, "early end of sequence")
+        let x = deserialize(d, Opt[int])
+        if expected[i] == 0:
+          if x.isSome: reject(invalidValue, "expected absent value")
+        elif x.get(0) != expected[i]: reject(invalidValue, "incorrect present value")
+      if d.nextElement(size, n): reject(invalidValue, "extra element")
+      d.closeSeq()
   case d.nextField(4, 4)
   of NoField(): d.closeRecord()
   else: reject(invalidValue, "extra field")
   result = Framing()
+
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[Framing]): Framing {.untyped, raises: SerdeFailure.} =
+  result = closed(framing[D])(d, compiles(d.namedFields()))
 
 template checkReader*(read, sample, truncated, trailing, overflow: untyped) {.untyped.} =
   ## Check a reference message and three independent malformed/mistyped inputs.

@@ -18,6 +18,9 @@ proc closeMap*(d: var PackedReader) {.raises: SerdeFailure.} =
   if d.readInt() != 0xfc: reject(invalidSyntax, "expected end")
 
 type Counts = Table[int, seq[int]]
+proc writeMap*(w: var PackedWriter; xs: Counts) = panic "writeMap"
+proc readMap*(d: var PackedReader; t: typedesc[Counts]): Counts = panic "readMap"
+proc readKey*(d: var PackedReader; xs: Counts): int = panic "readKey"
 var counts = initTable[int, seq[int]]()
 counts[5] = @[1, 2]
 var w = default(PackedWriter)

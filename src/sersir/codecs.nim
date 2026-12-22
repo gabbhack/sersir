@@ -2,6 +2,7 @@
 import std/opt
 import sersir/[protocol, numbers]
 export numbers
+include dispatch
 
 proc serialize*[S: Serializer](s: var S; x: bool) {.raises: SerdeFailure.} =
   s.writeBool(x)
@@ -40,10 +41,10 @@ proc writeItems[S: Serializer; T: Serializable[S]](s: var S; x: openArray[T]) {.
     when compiles(s.writeBytes(x)):
       s.writeBytes(x)
       return
-  writeSequence(s, x)
+  closed(writeSequence[S, T])(s, x)
 
-proc serialize*[S: Serializer](s: var S; x: openArray[byte]) {.raises: SerdeFailure.} =
-  writeItems(s, x)
+proc serialize*[S: Serializer](s: var S; x: openArray[byte]) {.untyped, raises: SerdeFailure.} =
+  closed(writeItems[S, byte])(s, x)
 
 proc serialize*[S: Serializer; T: Serializable[S]](s: var S; x: Opt[T]) {.raises: SerdeFailure.} =
   case x
@@ -53,27 +54,33 @@ proc serialize*[S: Serializer; T: Serializable[S]](s: var S; x: Opt[T]) {.raises
     serialize(s, v)
 
 proc deserialize*[D: Deserializer; T: Deserializable[D]](d: var D; t: typedesc[Opt[T]]): Opt[T]
-    {.raises: SerdeFailure.} =
-  if d.readPresence(): result = some(deserialize(d, T))
+    {.untyped, raises: SerdeFailure.} =
+  if d.readPresence(): result = closed(some[T])(deserialize(d, T))
   else: result = none[T]()
 
-proc serialize*[S: Serializer; T: Serializable[S]](s: var S; x: seq[T]) {.raises: SerdeFailure.} =
-  writeItems(s, x.toOpenArray())
+# These helpers take only a system-owned sequence. Select the append
+# specialization separately, before the model-owned element participates
+# in lookup. A local import in this hot path invalidates the concept cache.
+func seqView[T](xs: seq[T]): openArray[T] {.inline, readonlyView.} = xs.toOpenArray()
+func seqLen[T](xs: seq[T]): int {.inline.} = xs.len
+func emptySeq[T](): seq[T] {.inline.} = @[]
+template appendItem[T](): untyped = system.add[T]
 
-proc readSequence[D: Deserializer; T: Deserializable[D]](d: var D; t: typedesc[T]): seq[T]
-    {.raises: SerdeFailure.} =
-  result = @[]
-  let count = d.openSeq()
-  while d.nextElement(result.len, count):
-    atPath($result.len):
-      result.add deserialize(d, T)
-  d.closeSeq()
+proc serialize*[S: Serializer; T: Serializable[S]](s: var S; x: seq[T]) {.untyped, raises: SerdeFailure.} =
+  closed(writeItems[S, T])(s, seqView(x))
+
+func indexName(index: int): string = $index
 
 proc deserialize*[D: Deserializer; T: Deserializable[D]](d: var D; t: typedesc[seq[T]]): seq[T]
     {.untyped, raises: SerdeFailure.} =
   when T is byte:
     when compiles(d.readBytes()): return d.readBytes()
-  result = readSequence(d, T)
+  result = emptySeq[T]()
+  let count = d.openSeq()
+  while d.nextElement(seqLen(result), count):
+    atPath(indexName(seqLen(result))):
+      appendItem[T]()(result, deserialize(d, T))
+  d.closeSeq()
 
 # A callback reads one contiguous value. Its result must not borrow the
 # argument: a stream or an escaped token may need temporary storage.
@@ -84,7 +91,7 @@ proc readChars*[D: Deserializer; R](d: var D;
     result = d.applyChars(consume)
   else:
     let tmp = d.readString()
-    result = consume(tmp)
+    result = closed(consume)(tmp)
 
 proc readByteSlice*[D: Deserializer; R](d: var D;
     consume: proc (bytes: openArray[byte]): R {.raises: SerdeFailure.}): R {.untyped, raises: SerdeFailure.} =
@@ -93,7 +100,7 @@ proc readByteSlice*[D: Deserializer; R](d: var D;
     result = d.applyBytes(consume)
   else:
     let tmp = deserialize(d, seq[byte])
-    result = consume(tmp)
+    result = closed(consume)(tmp)
 
 proc serialize*[S: Serializer; E: OrdinalEnum](s: var S; x: E) {.raises: SerdeFailure.} =
   s.writeString($x)
@@ -104,17 +111,16 @@ proc enumMember[E: OrdinalEnum](name: openArray[char]): E {.raises: SerdeFailure
   reject(invalidValue, "unknown enum value")
 
 proc deserialize*[D: Deserializer; E: OrdinalEnum](d: var D; t: typedesc[E]): E {.untyped, raises: SerdeFailure.} =
-  result = d.readChars(enumMember[E])
+  result = closed(readChars[D, E])(d, enumMember[E])
 
 # Fixed-size products use sequence framing, including named tuples. Require
 # each slot and reject surplus elements before attempting to decode them.
-proc requireItem[D: Deserializer](d: var D; index, count: int) {.raises: SerdeFailure.} =
-  if not d.nextElement(index, count): reject(invalidValue, "missing element")
+proc requireItem(more: bool) {.inline, raises: SerdeFailure.} =
+  if not more: reject(invalidValue, "missing element")
 
-proc finishFixed[D: Deserializer](d: var D; index, count: int) {.raises: SerdeFailure.} =
-  if d.nextElement(index, count):
+proc finishFixed(more: bool; index: int) {.inline, raises: SerdeFailure.} =
+  if more:
     atPath($index): reject(invalidValue, "unexpected element")
-  d.closeSeq()
 
 proc serialize*[S: Serializer; N: static[int]; T: Serializable[S]](s: var S; x: array[N, T])
     {.raises: SerdeFailure.} =
@@ -134,15 +140,15 @@ proc deserialize*[D: Deserializer; N: static[int]; T: Deserializable[D] and HasD
   var i = 0
   while i < N:
     atPath($i):
-      d.requireItem(i, count)
+      requireItem(d.nextElement(i, count))
       result[i] = deserialize(d, T)
     inc i
-  d.finishFixed(N, count)
+  finishFixed(d.nextElement(N, count), N)
+  d.closeSeq()
 
 # Nimony expands fields() in the instantiating module, even in a checked
 # generic. Only the element codec needs that scope.
 proc countItem(index: var int) {.inline.} = inc index
-func indexName(index: int): string = $index
 
 proc serialize*[S: Serializer; T: tuple](s: var S; x: T) {.raises: SerdeFailure.} =
   var n = 0
@@ -163,7 +169,8 @@ proc deserialize*[D: Deserializer; T: tuple and HasDefault](d: var D; t: typedes
   var i = 0
   for field in fields(result):
     atPath(indexName(i)):
-      requireItem(d, i, count)
+      requireItem(d.nextElement(i, count))
       field = deserialize(d, typeof(field))
     countItem(i)
-  d.finishFixed(i, count)
+  finishFixed(d.nextElement(i, count), i)
+  d.closeSeq()

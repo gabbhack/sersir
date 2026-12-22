@@ -1,9 +1,10 @@
 ## Dynamic tables. Object fields are names; map keys are values.
 import std/tables
 import sersir/[protocol, codecs]
+include dispatch
 
-# Resolve table operations and counters in checked generics. Only the
-# capability probes below and the actual codecs need caller lookup.
+# Iteration over Table is library-owned. Only protocol operations and
+# ordinary key/value codecs need caller lookup.
 proc writeNamed[S: Serializer; T: Serializable[S]](s: var S; x: Table[string, T]) {.raises: SerdeFailure.} =
   s.beginRecord(x.len)
   var i = 0
@@ -33,48 +34,52 @@ proc serialize*[S: Serializer; K: Keyable and Serializable[S]; T: Serializable[S
     s: var S; x: Table[K, T]) {.untyped, raises: SerdeFailure.} =
   when K is string:
     when compiles(s.namedFields()):
-      writeNamed(s, x)
+      closed(writeNamed[S, T])(s, x)
       return
-  when S is MapSerializer: writeMap(s, x)
+  when S is MapSerializer: closed(writeMap[S, K, T])(s, x)
   else: reject(unsupportedValue, "format cannot encode these map keys")
 
 proc readNamed[D: Deserializer; T: Deserializable[D]](
-    d: var D; t: typedesc[T]): Table[string, T] {.raises: SerdeFailure.} =
-  result = initTable[string, T]()
+    d: var D): Table[string, T] {.untyped, raises: SerdeFailure.} =
+  from std/tables import nil
+  result = tables.initTable[string, T]()
   d.openRecord()
   while true:
-    case d.nextField(result.len, 0)
+    case d.nextField(tables.len(result), 0)
     of NoField(): break
     of ByName(name):
       atPath(name):
-        if result.hasKey(name): reject(duplicateField, "duplicate key")
-        result[name] = deserialize(d, T)
+        if tables.contains(result, name): reject(duplicateField, "duplicate key")
+        tables.`[]=`(result, name, deserialize(d, T))
     of ByIndex(i): reject(invalidValue, "expected a named field")
   d.closeRecord()
 
 proc readKey[D: Deserializer; K: Keyable and Deserializable[D]; T](
-    d: var D; table: Table[K, T]): K {.raises: SerdeFailure.} =
+    d: var D; table: Table[K, T]): K {.untyped, raises: SerdeFailure.} =
+  from std/tables import nil
   atPath("key"):
     result = deserialize(d, K)
-    if table.hasKey(result): reject(duplicateField, "duplicate key")
+    if tables.contains(table, result): reject(duplicateField, "duplicate key")
 
 proc readMap[D: MapDeserializer; K: Keyable and Deserializable[D]; T: Deserializable[D]](
-    d: var D; t: typedesc[Table[K, T]]): Table[K, T] {.raises: SerdeFailure.} =
-  result = initTable[K, T]()
+    d: var D): Table[K, T] {.untyped, raises: SerdeFailure.} =
+  from std/system import nil
+  from std/tables import nil
+  result = tables.initTable[K, T]()
   let count = d.openMap()
   var i = 0
   while d.nextKey(i, count):
-    atPath($i):
-      let key = readKey(d, result)
+    atPath(system.`$`(i)):
+      let key = closed(readKey[D, K, T])(d, result)
       atPath("value"):
         d.nextValue(i)
-        result[key] = deserialize(d, T)
-    inc i
+        tables.`[]=`(result, key, deserialize(d, T))
+    system.inc i
   d.closeMap()
 
 proc deserialize*[D: Deserializer; K: Keyable and Deserializable[D]; T: Deserializable[D]](
     d: var D; t: typedesc[Table[K, T]]): Table[K, T] {.untyped, raises: SerdeFailure.} =
   when K is string:
-    when compiles(d.namedFields()): return readNamed(d, T)
-  when D is MapDeserializer: result = readMap(d, t)
+    when compiles(d.namedFields()): return closed(readNamed[D, T])(d)
+  when D is MapDeserializer: result = closed(readMap[D, K, T])(d)
   else: reject(unsupportedValue, "format cannot decode these map keys")
