@@ -27,6 +27,48 @@ does not prevent this search either: Nimony takes its lookup name from the
 first symbol. Sersir isolates calls through explicit annotations, not ordinary
 adapter or codec calls.
 
+## A checked template can lose a qualifier
+
+```bash
+for b in c n; do
+  run "$b" -r checked.nim
+  run "$b" -d:release -r checked.nim
+done
+```
+
+[Direct, regular, deferred](checked.nim) prints **`true:false:true`**.
+No explicit type arguments or plugins. The template return type `untyped`
+does not defer body checking. In `che*.s.nif`, `regular` contains a call
+to the owner's symbol, without a `dot`. At expansion `semcall.nim` can
+recover its basename and `considerTypeboundOps` adds the client's `pick`.
+The `{.untyped.}` body retains `dot owner pick`. The qualified call does not
+set a lookup name.
+
+Extending lookup by argument type is intentional. Whether a qualifier
+should lose its effect here is unclear. Compare [checked templates with
+untyped parameters](https://github.com/planetis-m/nimony-bugs-llms/issues/59)
+and [explicit bind](https://github.com/nim-lang/nimony/issues/2877). This
+example has no parameters and silently selects a different function.
+
+## A proc value in a closed choice can crash derefs
+
+```bash
+for b in c n; do
+  run "$b" -r procvalue.nim
+  run "$b" -d:useChoice procvalue.nim  # expected compiler failure
+done
+```
+
+[A direct call](procvalue.nim) prints `6`. The [plugin](closed.nim) puts
+the variable and a function accepting `string` in a `cchoice`, then calls
+it with `5`. Both debug and release stop at **`[Bug] derefs trCall: callee
+type not params`**. `derefs.nim` expects a parameter list for the selected
+callee. This is a plugin-generated input, not a claim that arbitrary
+values are legal overload candidates. Sersir keeps proc variables out of
+routine choices. [Object field defaults](https://github.com/planetis-m/nimony-bugs-llms/issues/35)
+share the diagnostic, not this trigger. [Sink proc parameters](https://github.com/planetis-m/nimony-bugs-llms/issues/271)
+fail in a different pass.
+
 ## A typed argument is not a symbol lookup
 
 ```bash
