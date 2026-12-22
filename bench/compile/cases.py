@@ -30,7 +30,7 @@ def formats(case):
     return FORMATS['both'] if case in ('local', 'split') else FORMATS.get(case, ())
 
 
-def project(case):
+def project(case, *, raises=False):
     """Keep the same two modules, model declarations and construction in controls."""
     domain = DOMAIN
     if case in ('plain', 'tiny', 'parser', 'core'):
@@ -50,6 +50,14 @@ echo page.items.len
 '''
     calls = ''
     for fmt in formats(case):
+        if raises:
+            calls += f'''try:
+  let wire = to{fmt}(page)
+  let p = from{fmt}(wire, Page[Order])
+  echo wire.len, ":", p.items[0].items[0].units
+except SerdeFailure as e: echo diagnostic(e).message
+'''
+            continue
         calls += f'''case to{fmt}(page)
 of Ok(wire):
   case from{fmt}(wire, Page[Order])
