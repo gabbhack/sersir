@@ -371,7 +371,7 @@ proc readValue(c: var Code; f: Field; dest: string; indent: int) =
   elif f.opts.reader.hasMore:
     let hook = c.hook(f.opts.reader, f.opts, "deserializeWith")
     var level = indent
-    if f.opts.reader.exprKind != AtX:
+    if f.opts.reader.ungroup.exprKind != AtX:
       let generic = slot & hook & "[" & c.slot(f.decl.typ) & ", typeof(ssReader)](ssReader))"
       c.line(indent, "when compiles(" & generic & "): " & store & generic)
       c.line(indent, "else:")

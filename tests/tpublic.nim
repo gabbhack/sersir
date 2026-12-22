@@ -4,7 +4,8 @@ when declared(emptySlot) or declared(filled) or declared(present) or declared(ta
     declared(requireNamed) or declared(ignoreValue) or declared(openVariant) or declared(closeVariant) or
     declared(readVariant) or declared(finishVariant) or declared(ssWriteBody) or declared(ssReadBody) or
     declared(ssDefaultExpr) or declared(ssCheckHook) or declared(ssBindExpr) or declared(ssCheckBinding) or
-    declared(ssPrefer) or declared(ssExact) or declared(NoExact) or
+    declared(ssPrefer) or declared(ssExact) or declared(ssExplicit) or declared(ssLabels) or
+    declared(ssExplicitLabels) or declared(NoExact) or
     declared(ssWriteFlag) or declared(ssReadFlag) or
     declared(SersirOrigin) or declared(Registration):
   {.error: "generator symbol in the public import".}

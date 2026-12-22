@@ -1,7 +1,7 @@
 ## Pragma arguments are syntax, not typed expressions. Keep a closed grammar
 ## here. Only sem chooses overloads and types; never look up a free name in
 ## the client or pass an unrecognized subtree through unchanged.
-import plugins, schema, markers
+import plugins, schema, markers, probes
 import std/strutils
 from std/opt import Opt
 
@@ -50,6 +50,11 @@ proc scope(c: var Bindings; n: NifCursor; opts: Options; role: string): Scope =
   Scope(module: c.localModule(n, opts.source, n.filename), owner: opts.source, label: opts.label, role: role)
 
 proc isName(n: NifCursor): bool = n.kind == Ident or n.exprKind == QuotedX
+
+proc ungroup*(n: NifCursor): NifCursor =
+  # Only in callee position. Keep tuples and argument syntax intact.
+  result = n
+  while result.exprKind == ParX: result = result.firstChild
 
 proc isProvider*(n: NifCursor): bool =
   n.isName and not (n.kind == Ident and n.identText in ["true", "false", "nil"])
@@ -199,7 +204,8 @@ proc resolvedStructure(n: NifCursor): bool =
       label = false
   result = true
 
-proc walk(c: var Bindings; n: NifCursor; s: Scope; callable = false): NifCursor =
+proc walk(c: var Bindings; node: NifCursor; s: Scope; callable = false): NifCursor =
+  let n = if callable: node.ungroup else: node
   if n.isProvider: return c.reference(s, n)
   if n.kind != TagLit or n.typeKind in {IT, UT, FT, CT, BoolT} or
       (n.typeKind in {TupleT, ArrayT} and resolvedStructure(n)):
@@ -227,7 +233,7 @@ proc walk(c: var Bindings; n: NifCursor; s: Scope; callable = false): NifCursor 
       tree.addSubtree dot.field
     result = snapshot(tree)
     c.checks.verify(result, ".", s.role & " on " & s.label)
-  elif (n.exprKind == AtX and not n.firstChild.isName and qualifier(n.firstChild, s, true) == "") or
+  elif (n.exprKind == AtX and not n.firstChild.ungroup.isName and qualifier(n.firstChild.ungroup, s, true) == "") or
       (n.tagText in ["kv", "vv"] and not n.firstChild.isName):
     return unsupported(n, s)
   elif n.tagText in ["at", "call", "infix", "prefix", "par", "oconstr", "kv", "vv", "bracket", "tup", "suf",
@@ -294,6 +300,8 @@ proc bindBody*(dest: var NifBuilder; c: Bindings; body: NifCursor) =
 
 type Answers = object
   names, types, receivers: seq[NifCursor]
+  declarations: NifCursor
+  applied: seq[SymId]
   anchor, client: string
   checks, deferred: seq[NifCursor]
 
@@ -325,7 +333,7 @@ proc candidates(a: Answers; n: NifCursor; call: bool): tuple[syms: seq[NifCursor
     if not call and result.syms.len > 0: break
     first = false
 
-proc choice(a: var Answers; n: NifCursor; syms: seq[NifCursor]; closed: bool; probe = false): NifCursor =
+proc choice(a: var Answers; n: NifCursor; syms: seq[NifCursor]; closed: bool): NifCursor =
   if syms.len == 0:
     var label = n.firstChild
     skip label
@@ -342,10 +350,6 @@ proc choice(a: var Answers; n: NifCursor; syms: seq[NifCursor]; closed: bool; pr
       if a.anchor == "": a.anchor = "`" & genSym().symText
       tree.addSymUse a.anchor, n.info
     for sym in syms: tree.addSubtree sym
-    if probe:
-      var marker = createTree()
-      marker.bindSym "ssExact"
-      for sym in snapshot(marker).children: tree.addSubtree sym
   snapshot(tree)
 
 proc dot(a: var Answers; n: NifCursor): NifCursor =
@@ -380,49 +384,62 @@ proc bindCall(dest: var NifBuilder; a: var Answers; n: NifCursor) =
   if name.kind == TagLit and name.tagText == "ssDot": name = a.dot(name)
   var args = n.firstChild
   skip args
-  if name.kind != TagLit or name.tagText != "ssRef":
-    dest.withTree CallS, n.info:
-      dest.replace(a, head)
-      while args.hasMore:
-        dest.replace(a, args)
-        skip args
-    return
-  let found = a.candidates(name, true)
   var tail = createTree()
   tail.withTree StmtsS, n.info:
     while args.hasMore:
       tail.replace(a, args)
       skip args
   let params = snapshot(tail)
+  template plainCall() =
+    dest.withTree CallS, n.info:
+      dest.replace(a, head)
+      for param in params.children: dest.addSubtree param
+  if name.kind != TagLit or name.tagText != "ssRef":
+    plainCall()
+    return
+  let found = a.candidates(name, true)
+  if head.exprKind == AtX and found.syms.len > 0:
+    # Id[T](v) and pick[T](v) parse alike. A conversion needs the type
+    # itself; a routine specialization needs the closed-choice guard.
+    let id = found.syms[0].symId
+    if not a.declarations.firstChild.hasMore:
+      if id notin a.applied: a.applied.add id
+    elif findTypeDecl(a.declarations, id).hasMore:
+      plainCall()
+      return
   let mixed = found.local > 0 and found.local < found.syms.len and
     moduleId(found.syms[0].symText) != a.client
-  template emit(dest: var NifBuilder; syms: untyped; probe: bool) =
+  template emit(dest: var NifBuilder; syms: untyped) =
     dest.withTree CallS, n.info:
       if head.exprKind == AtX:
         dest.withTree AtX, head.info:
-          dest.addSubtree a.choice(name, syms, true, probe)
+          dest.addSubtree a.choice(name, syms, true)
           var typ = head.firstChild
           skip typ
           while typ.hasMore:
             dest.replace(a, typ)
             skip typ
-      elif syms.len == 1 and not probe and found.module != "":
+      elif not mixed and syms.len == 1 and found.module != "":
         dest.addSubtree qualified(found.module, name.firstChild)
-      else: dest.addSubtree a.choice(name, syms, true, probe)
-      for param in params.children:
-        # The comparison overload has no knowledge of the user's labels.
-        # Preserve them on both real calls, not on the conversion probe.
-        if probe and param.otherKind == VvU:
-          var value = param.firstChild
-          skip value
-          dest.addSubtree value
-        else: dest.addSubtree param
+      else: dest.addSubtree a.choice(name, syms, true)
+      for param in params.children: dest.addSubtree param
   if mixed:
-    # Nimony uses the current module as a tie-breaker, even for cchoice.
-    # Probe the declaration's overloads before consulting the union. Give
-    # each nested call one definition: duplicating its tree in all three
-    # alternatives would grow exponentially with nesting depth.
+    # Keep one definition per nested call. Copying an entire nested probe
+    # into each alternative would grow exponentially with nesting depth.
     let local = found.syms[0 ..< found.local]
+    let library = found.syms[found.local .. ^1]
+    var marker = createTree()
+    if head.exprKind == AtX: marker.bindSym "ssExplicit"
+    else: marker.bindSym "ssExact"
+    var control: seq[NifCursor] = @[]
+    for sym in snapshot(marker).children: control.add sym
+    for param in params.children:
+      if param.otherKind == VvU:
+        var labels = createTree()
+        if head.exprKind == AtX: labels.bindSym "ssExplicitLabels"
+        else: labels.bindSym "ssLabels"
+        for sym in snapshot(labels).children: control.add sym
+        break
     let id = genSym()
     var runner = createTree()
     runner.withTree TemplateS, n.info:
@@ -434,12 +451,15 @@ proc bindCall(dest: var NifBuilder; a: var Answers; n: NifCursor) =
       runner.withTree StmtsS, n.info:
         runner.withTree CallS, n.info:
           runner.bindSym "ssPrefer"
-          emit(runner, local, false)
-          emit(runner, local, true)
-          emit(runner, found.syms, false)
+          emit(runner, local)
+          emit(runner, library)
+          emit(runner, control)
+          emit(runner, local & control)
+          emit(runner, library & control)
+          emit(runner, found.syms)
     a.deferred.add snapshot(runner)
     dest.withTree CallS, n.info: dest.addSymUse id, n.info
-  else: emit(dest, found.syms, false)
+  else: emit(dest, found.syms)
 
 proc replace(dest: var NifBuilder; a: var Answers; n: NifCursor; call = false) =
   if n.kind != TagLit: dest.addSubtree n
@@ -459,9 +479,9 @@ proc replace(dest: var NifBuilder; a: var Answers; n: NifCursor; call = false) =
       first = false
     dest.closeTree()
 
-proc resolveExpr*(input: NifCursor): NifBuilder =
+proc resolveExpr*(input, defs: NifCursor): NifBuilder =
   var args = callArgs(input)
-  var a = Answers(client: args.stringValue)
+  var a = Answers(client: args.stringValue, declarations: defs)
   skip args
   var body = args.firstChild.firstChild
   skip body
@@ -477,6 +497,13 @@ proc resolveExpr*(input: NifCursor): NifBuilder =
     skip args
   var resolved = createTree()
   resolved.replace(a, body)
+  if a.applied.len > 0:
+    # needTypes omits routines. Include a known type so even an all-routine
+    # batch has a distinguishable second round.
+    var known = createTree()
+    known.bindSym "Opt"
+    a.applied.add snapshot(known).symId
+    return needTypes(a.applied)
   result = createTree()
   result.withTree StmtsS, input.info:
     if a.anchor != "":
@@ -488,12 +515,13 @@ proc resolveExpr*(input: NifCursor): NifBuilder =
     for check in a.checks: result.addSubtree check
     result.addSubtree snapshot(resolved)
 
-proc hook*(c: var Bindings; n: NifCursor; opts: Options; role: string): NifCursor =
+proc hook*(c: var Bindings; node: NifCursor; opts: Options; role: string): NifCursor =
+  let n = node.ungroup
   if role == "deserWith" and n.kind == Symbol:
     c.checks.verify(n, "deserWith", opts.label, opts.source)
     return n
   let s = c.scope(n, opts, role)
-  var head = if n.exprKind == AtX: n.firstChild else: n
+  let head = if n.exprKind == AtX: n.firstChild.ungroup else: n
   if head.isName: result = c.reference(s, head, s.owner)
   elif qualifier(head, s, true) == s.owner:
     var name = head.firstChild
@@ -505,10 +533,11 @@ proc hook*(c: var Bindings; n: NifCursor; opts: Options; role: string): NifCurso
     var app = createTree()
     app.openTree(n.tagId, n.info)
     app.addSubtree result
-    skip head
-    while head.hasMore:
-      app.addSubtree c.expression(head, s)
-      skip head
+    var arg = n.firstChild
+    skip arg
+    while arg.hasMore:
+      app.addSubtree c.expression(arg, s)
+      skip arg
     app.closeTree()
     result = snapshot(app)
     c.checks.verify(result, "[]", role & " on " & s.label)
