@@ -18,6 +18,11 @@ longer exports `Result`, `Ok` or `Err`. `Opt` still represents absence.
 | `writeJson`, `writeJsonArray` | Bytes written (`int`) |
 | `readJsonArray` | Items delivered (`int`) |
 
+`sersir_json`, `sersir_json/io` and `sersir_msgpack` export `SerdeFailure`,
+`SerdeError` and `diagnostic`, not the `ErrorKind` names. To compare
+`diagnostic(failure).kind == trailingData`, also `import sersir/protocol`
+or `import sersir`.
+
 ## Propagate, then recover
 
 The example uses the core's [test format](../tests/packed.nim) (`--path:tests`).
@@ -61,4 +66,8 @@ views and [read-only slice rules](ownership.md) are unchanged.
 Keep single-value codecs, field hooks, events and `finishRead` / `finishWrite`
 unchanged. Update complete wrappers and [conformance tests](conformance.md)
 to return the output or `T` and declare `{.raises: SerdeFailure.}`. Check
-`SersirProtocolVersion == 2` at the [adapter boundary](../DESIGN.md#compatibility-boundary).
+`SersirProtocolVersion == 2` on import at the [adapter boundary](../DESIGN.md#compatibility-boundary).
+
+When implementing an adapter, bind complete-message and series helpers
+before supplying arguments. Only the single-value codecs and protocol
+operations are [extension points](../DESIGN.md#compatibility-boundary).

@@ -16,6 +16,14 @@ when SersirProtocolVersion != 2:
   {.error: "This adapter requires Sersir Protocol 2".}
 ```
 
+Check at adapter import, not just in tests. Bind `encode`, `decode`,
+`decodeBorrowed`, `readSeries` and `writeSeries` before passing models or
+callback state. In Nimony even a type-only import can bring competing
+operations into lookup. Explicit type parameters alone do not close a call.
+Use a private identity template like [closed](src/sersir/dispatch.nim) on
+the specialization, e.g. `closed(decode[Reader, T])(d, T)`. Keep `serialize`,
+`deserialize` and adapter events (including finalizers) open.
+
 Within this version:
 
 - Keep the signatures and call order of the four base concepts, model
