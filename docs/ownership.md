@@ -43,7 +43,7 @@ argument: decoding or refilling a stream can invalidate it immediately.
 
 ## Borrow a document
 
-`decodeBorrowed(input, d, T)` returns `Result[Borrowed[T,E], SerdeError]`.
+`decodeBorrowed(input, d, T)` returns `Borrowed[T,E]`.
 Pass the **same slice** the adapter reads. `input` comes first because a view
 result borrows the first argument. The cursor is mutable and never escapes.
 
@@ -53,9 +53,10 @@ import std/assertions
 from packed import fromPackedBorrowed
 
 let wire = [3'u8, 10, 20, 30]
-case fromPackedBorrowed(wire, ByteSpan)
-of Ok(doc): assert doc[doc.value] == [10'u8, 20, 30]
-of Err(e): assert false, e.message
+try:
+  let doc = fromPackedBorrowed(wire, ByteSpan)
+  assert doc[doc.value] == [10'u8, 20, 30]
+except SerdeFailure as e: panic diagnostic(e).message
 ```
 
 Keep the original buffer stable and alive; keep the document by value.

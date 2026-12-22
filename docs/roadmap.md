@@ -1,7 +1,7 @@
 # Sersir roadmap
 
-Sersir is experimental. The [current API](../README.md) uses `Result` at
-complete-message boundaries and [Protocol 1](../DESIGN.md#compatibility-boundary).
+Sersir is experimental. The [current API](../README.md) uses `SerdeFailure` at
+complete-message boundaries and [Protocol 2](../DESIGN.md#compatibility-boundary).
 
 ## Completed
 
@@ -14,12 +14,13 @@ complete-message boundaries and [Protocol 1](../DESIGN.md#compatibility-boundary
   and [MessagePack](https://github.com/gabbhack/sersir_msgpack/pull/2) state from client defaults.
 - **0.4a.3:** recorded the [Result baseline](https://github.com/gabbhack/sersir/pull/7)
   for all four [memory management strategies](#memory-management-benchmarks).
+- **0.4b:** [return values directly](migration.md) across core, JSON and
+  MessagePack. See the [paired comparison](../bench/compile/propagation.md).
 
 ## Planned
 
 | Step | Goal |
 |---|---|
-| 0.4b | [Return values directly and raise `SerdeFailure`](#public-errors). Migrate core, JSON and MessagePack together. |
 | 0.4c | Add `transparent` wrappers and `flatten` fields. Resolve static key collisions at compile time. |
 | 0.4d | Assess internal, adjacent and untagged sum layouts without speculative reads. |
 | 0.4e | Add field and model validation, conversions and fallible conversions. Preserve error paths. |
@@ -62,21 +63,3 @@ retained and borrowed paths where supported.
 - Hold inputs, allocator and unrelated flags constant. Include backend,
   strategy and instrumentation in cache keys and results. Compare strategies
   at one revision and revisions within a strategy.
-
-## Public errors
-
-Proposed for 0.4b, **not the current API**. Keep operation names but replace
-`Result[T, SerdeError]` with `T` and `{.raises: SerdeFailure.}`. Callers could
-propagate failures or use `diagnostic(e)` for an owned error. Stop re-exporting
-`Result`, `Ok` and `Err` only with the coordinated move to Protocol 2.
-
-Migrate `encode`, `decode`, `decodeBorrowed`, conformance helpers and both
-adapters' message and stream APIs together. Return `Borrowed[T, E]` directly
-without changing the input borrow or copying data to handle errors. Retire
-the [borrowed error workaround](https://github.com/nim-lang/nimony/issues/3578#issuecomment-7925982049).
-Preserve single-value codecs, adapter events, span ownership and wire formats.
-
-Update adapter pins, fixtures, examples and migration guidance together.
-Test propagation, nested paths, trailing data, finalization and stream errors.
-Never return a partial model; stream output and callbacks cannot be rolled
-back. Compare success and failure costs with the pre-migration baseline.
