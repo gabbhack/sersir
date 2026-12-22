@@ -11,7 +11,7 @@ pretty=${NIMPRETTY:-nimpretty}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 status=0
-find src tests bench -type f -name '*.nim' > "$tmp/files"
+find src tests bench -path bench/compile/out -prune -o -type f -name '*.nim' -print > "$tmp/files"
 while IFS= read -r file; do
   rm -f "$tmp/out.nim"
   "$pretty" --indent:2 --maxLineLen:120 --out:"$tmp/out.nim" "$file" </dev/null
