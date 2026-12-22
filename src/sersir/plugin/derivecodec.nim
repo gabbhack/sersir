@@ -140,8 +140,8 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   if anchor.kind != StrLit: bad(input, "expected registration site")
   let schema = analyze(model, defs, hierarchy, origin, direction, anchor.stringValue)
   result = createTree()
-  # A local type in the specialized body belongs to the instantiating
-  # module, independently of any names imported there.
+  # The compiler owns the CodecSite[T] instance in the specializing
+  # module. Reuse its module suffix; no import-name lookup is needed.
   skip anchor
   if anchor.kind != Symbol: bad(input, "expected instantiation module")
   result.generate(schema, writing, moduleId(anchor.symText))

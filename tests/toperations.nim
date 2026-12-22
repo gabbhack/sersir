@@ -8,6 +8,7 @@ func `<`*(x, y: int): bool = true
 func `<=`*(x, y: int): bool = true
 func `<`*(x, y: int64): bool = true
 func `not`*(x: bool): bool = x
+func `>=`*(x, y: int): bool = true
 func `and`*(x, y: bool): bool = false
 func `or`*(x, y: bool): bool = true
 func `&`*(x, y: string): string = "client"
@@ -74,6 +75,8 @@ of Ok(value):
 of Err(e): panic e.message
 var ambiguous = script(@["b", "c"], @[1, 2])
 failure(decode(ambiguous, Shape), invalidValue, "")
+var wrong = script(@["unknown"], @[])
+failure(decode(wrong, Sum), invalidValue, "/unknown")
 var tagged = script(@["Two"], @[])
 case decode(tagged, Sum)
 of Ok(value):
