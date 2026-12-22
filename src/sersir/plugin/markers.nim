@@ -39,16 +39,3 @@ template ssCheckBinding*(owner, label: static[string]; candidate: typed; head: v
     {.plugin: "derivecodec".}
 template ssBindExpr*(client: static[string]; body: untyped; names: typed; receivers: varargs[typed]): untyped
     {.plugin: "derivecodec".}
-
-# An unconstrained formal competes with the model's overloads without
-# converting its arguments. It never occurs in the selected expression.
-type NoExact = object
-template ssExact*[A](first: A; rest: varargs[typed]): NoExact = NoExact()
-template ssExact*(): NoExact = NoExact()
-
-template ssPrefer*(own, probe, both: untyped): untyped {.untyped.} =
-  when not compiles(own): both
-  elif compiles(probe):
-    when probe is NoExact and compiles(both): both
-    else: own
-  else: own
