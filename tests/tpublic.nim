@@ -1,6 +1,6 @@
 import sersir
 
-when declared(emptySlot) or declared(filled) or declared(present) or declared(takeField) or
+when declared(closed) or declared(emptySlot) or declared(filled) or declared(present) or declared(takeField) or
     declared(requireNamed) or declared(ignoreValue) or declared(openVariant) or declared(closeVariant) or
     declared(readVariant) or declared(finishVariant) or declared(ssWriteBody) or declared(ssReadBody) or
     declared(ssDefaultExpr) or declared(ssCheckHook) or declared(ssBindExpr) or declared(ssCheckBinding) or

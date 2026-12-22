@@ -31,6 +31,11 @@ template deserializeWith*(reader: untyped) {.pragma.}
 template deserWith*(codec: untyped) {.pragma.}
 template untagged*() {.pragma.}
 
+# A compiler-owned module witness for both derivation paths. Specialize
+# once per model, not once per backend, direction or adapter. No value
+# of this type is constructed.
+type CodecSite*[T] = object
+
 template ssWriteBody*[T](model: typedesc[T]; site: static[string]; context: typed)
     {.plugin: "derivecodec".}
 template ssReadBody*[T](model: typedesc[T]; site: static[string]; context: typed)
