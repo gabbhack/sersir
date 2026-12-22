@@ -15,7 +15,8 @@ template ignoreValue*(reader: untyped) {.untyped.} =
 # default(T). Unlike std/opt.some and pattern extraction, both boundaries
 # consume their arguments, so sequences pass through without a deep copy.
 type FieldSlot[T] = object
-  case ready: bool
+  # Grouped slots use array defaults. Never ask the client for default(bool).
+  case ready: bool = false
   of false: discard
   of true: value: T
 
