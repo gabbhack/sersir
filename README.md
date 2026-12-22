@@ -87,6 +87,7 @@ Upgrading? See [0.2 migration](CHANGELOG.md).
 | Model variants, generics and inheritance | [Model layouts](docs/models.md) |
 | Avoid copying text and bytes | [Ownership](docs/ownership.md) |
 | Serialize `Table[K,V]` or process arrays item by item | [Maps and series](DESIGN.md#collections-and-streaming) |
+| Measure build overhead | [Baseline](docs/compile-time.md) · [Decoder results](docs/decoders.md) · [Benchmarks](bench/compile/README.md) |
 | Write a format adapter | [Protocol 1](DESIGN.md) · [Conformance tests](docs/conformance.md) |
 
 Built-in codecs cover booleans, integers, floats on capable adapters, strings,

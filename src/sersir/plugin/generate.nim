@@ -38,6 +38,10 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: Code) =
     case n.identText
     of "ssWriteBody": dest.bindSym "ssWriteBody"
     of "ssReadBody": dest.bindSym "ssReadBody"
+    of "emptySlots": dest.bindSym "emptySlots"
+    of "supplied": dest.bindSym "supplied"
+    of "requireFields": dest.bindSym "requireFields"
+    of "takeReady": dest.bindSym "takeReady"
     of "emptySlot": dest.bindSym "emptySlot"
     of "filled": dest.bindSym "filled"
     of "present": dest.bindSym "present"
@@ -79,8 +83,8 @@ proc name(c: var Code; field: Field): string =
 proc hook(c: var Code; n: NifCursor; opts: Options; role: string): string =
   c.slot(c.bindings.hook(n, opts, role))
 
-func gate(id: int): string =
-  if id == 0: "true" else: "ssGate" & $id
+func gate(id: int; prefix = "ssGate"): string =
+  if id == 0: "true" else: prefix & $id
 
 proc access(c: var Code; f: Field): string =
   if f.opts.owner == "" and not (f.payload and f.decl.exported.kind != DotToken):
@@ -97,12 +101,12 @@ proc access(c: var Code; f: Field): string =
 
 func tagPrefix(m: Layout): bool = m.choices.len != 0 and not m.namedOnly
 
-proc select(c: var Code; choice: Choice; selector: string; indent: int) =
+proc select(c: var Code; choice: Choice; selector: string; indent: int; prefix = "ssGate") =
   c.line(indent, "case " & selector)
   for arm in choice.arms:
     var labels: seq[string] = @[]
     for label in arm.labels: labels.add c.slot(label)
-    c.line(indent, "of " & labels.join(", ") & ": " & gate(arm.id) & " = true")
+    c.line(indent, "of " & labels.join(", ") & ": " & gate(arm.id, prefix) & " = true")
 
 proc checkedAt(c: var Code; n: NifCursor; test, message, label: string; indent: int) =
   # Probe only the selected overload at instantiation. Keep the actual call
@@ -275,9 +279,61 @@ func value(i: int): string = "ssValue" & $i
 func seen(i: int): string = "present(" & value(i) & ")"
 func ignored(i: int): string = "ssIgnored" & $i
 
-proc readValue(c: var Code; f: Field; i, indent: int) =
+type ReadPlan = object
+  batch: bool
+  groups: seq[seq[int]]
+  # Empty for individual slots. Group indices are dense, unlike field IDs.
+  indexed: seq[string]
+  offsets: seq[string]
+
+proc scalarKey(t: NifCursor): string =
+  # Compare closed builtin types only. Do not equate aliases by spelling,
+  # drop foreign attributes, or move managed values out of array elements.
+  if t.typeKind notin {IT, UT, FT, BoolT}: return ""
+  result = t.tagText
+  var bits = t.firstChild
+  if bits.hasMore:
+    if bits.kind != IntLit: return ""
+    result.add $bits.intValue
+    skip bits
+    if bits.hasMore: return ""
+
+proc plan(m: Layout): ReadPlan =
+  result = default(ReadPlan)
+  if m.choices.len != 0 or m.fields.len < 16: return
+  # Defaults for ignored keys run inline in the constructor, interspersed
+  # with required-field checks. Nimony also orders multiple ancestors
+  # differently inside a constructor. Keep both evaluation orders intact.
+  for f in m.fields:
+    if f.opts.noRead or f.opts.depth > 1: return
+  result.batch = true
+  var keys: seq[string] = @[]
+  var groups: seq[seq[int]] = @[]
+  for i, f in m.fields:
+    result.indexed.add ""
+    result.offsets.add "0"
+    if f.opts.reader.hasMore or f.opts.codec.hasMore: continue
+    let key = scalarKey(f.decl.typ)
+    if key == "": continue
+    let j = keys.find(key)
+    if j >= 0: groups[j].add i
+    else:
+      keys.add key
+      groups.add @[i]
+  for group in groups:
+    if group.len < 8: continue
+    let name = "ssGroup" & $result.groups.len
+    result.groups.add group
+    for pos, index in group:
+      result.indexed[index] = name & "[" & $pos & "]"
+      result.offsets[index] = $pos
+
+func storage(p: ReadPlan; i: int): string =
+  if p.batch and p.indexed[i] != "": p.indexed[i] else: value(i)
+
+proc readValue(c: var Code; f: Field; dest: string; indent: int) =
   let slot = "filled[" & c.slot(f.decl.typ) & "]("
-  let store = value(i) & " = "
+  let store = dest & " = "
   if f.opts.codec.hasMore:
     let op = c.slot(c.bindings.codecOperation(f, "deserialize"))
     let expr = slot & op & "(" & c.hook(f.opts.codec, f.opts, "deserWith") & ", ssReader))"
@@ -314,7 +370,7 @@ proc readPrefix(c: var Code; m: Layout; count: int) =
     let key = c.literal(f.inputs[0])
     c.line(4, "if " & gate(f.gate) & ":")
     c.line(6, "atPath(" & key & "):")
-    c.readValue(f, choice.tag, 8)
+    c.readValue(f, value(choice.tag), 8)
     c.select(choice, "takeField(" & value(choice.tag) & ", " & key & ")", 6)
   c.line(4, "var ssPositions = default(array[" & $count & ", int])")
   c.line(4, "ssCount = 0")
@@ -327,14 +383,23 @@ proc readPrefix(c: var Code; m: Layout; count: int) =
       c.line(6, "inc ssCount")
     inc ordinal
 
-proc emitRead(c: var Code; schema: Schema; m: Layout) =
+proc emitRead(c: var Code; schema: Schema; m: Layout; p: ReadPlan) =
   c.line(4, "atPath(ssPath):")
   # Four dense cases already trigger padded computed jumps on native x64.
   # Direct comparisons are cheaper on the small record fixtures; keep
   # switch dispatch for wide schemas.
   let small = m.fields.len <= 4
   if not small: c.line(6, "case ssSlot")
+  for j, group in p.groups:
+    var indices: seq[string] = @[]
+    for index in group: indices.add $index
+    c.line(6, "of " & indices.join(", ") & ":")
+    let index = if group.len == m.fields.len: "ssSlot" else: "ssOffset[ssSlot]"
+    let dest = "ssGroup" & $j & "[" & index & "]"
+    c.line(8, "if present(" & dest & "): reject(duplicateField, \"duplicate field\")")
+    c.readValue(m.fields[group[0]], dest, 8)
   for i, f in m.fields:
+    if p.batch and p.indexed[i] != "": continue
     let present = if f.opts.noRead: ignored(i) else: seen(i)
     if small: c.line(6, (if i == 0: "if " else: "elif ") & "ssSlot == " & $i & ":")
     else: c.line(6, "of " & $i & ":")
@@ -342,7 +407,7 @@ proc emitRead(c: var Code; schema: Schema; m: Layout) =
     if f.opts.noRead:
       c.line(8, ignored(i) & " = true")
       c.line(8, "ignoreValue(ssReader)")
-    else: c.readValue(f, i, 8)
+    else: c.readValue(f, value(i), 8)
   let indent = if m.fields.len == 0: 6 else: 8
   if m.fields.len != 0: c.line(6, "else:")
   if schema.opts.unknown.hasMore:
@@ -353,7 +418,8 @@ proc emitRead(c: var Code; schema: Schema; m: Layout) =
   else: c.line(indent, "ignoreValue(ssReader)")
   c.line(4, "inc ssIndex")
 
-proc fieldValue(c: var Code; f: Field; i, indent: int): string =
+proc fieldValue(c: var Code; f: Field; i, indent: int; staged = ""): string =
+  let v = if staged == "": value(i) else: staged
   if f.opts.hasDefault or f.opts.noRead:
     let typ = c.slot(f.decl.typ)
     let slot = "filled[" & typ & "]("
@@ -371,8 +437,9 @@ proc fieldValue(c: var Code; f: Field; i, indent: int): string =
     # Ignored inputs keep just a presence bit. Construct their own default
     # only for the selected branch, never from the discarded wire value.
     if f.opts.noRead: return fallback
-    c.line(indent, "if not " & seen(i) & ": " & value(i) & " = " & slot & fallback & ")")
-  result = "takeField(" & value(i) & ", " & c.literal(f.inputs[0]) & ")"
+    c.line(indent, "if not present(" & v & "): " & v & " = " & slot & fallback & ")")
+  if staged != "": return "takeReady(" & v & ")"
+  result = "takeField(" & v & ", " & c.literal(f.inputs[0]) & ")"
 
 proc infer(c: var Code; m: Layout; choice: Choice; indent: int): string =
   result = "ssBranch" & $choice.tag
@@ -391,14 +458,15 @@ proc infer(c: var Code; m: Layout; choice: Choice; indent: int): string =
   if fallback != -1: c.line(indent, "if " & result & " == -1: " & result & " = " & $fallback)
 
 proc construct(c: var Code; m: Layout; model: string; indent, start: int;
-               active: seq[int]; tags: seq[string]) =
+               active: seq[int]; tags: seq[string]; prepared: seq[string]) =
   # Select before constructing. A constant label is required when the
   # constructor also supplies branch members; never switch a live object.
   for i in start ..< m.choices.len:
     let choice = m.choices[i]
     let f = m.fields[choice.tag]
     if f.gate notin active: continue
-    let selector = if f.opts.untagged: c.infer(m, choice, indent)
+    let selector = if prepared.len != 0: prepared[choice.tag]
+                   elif f.opts.untagged: c.infer(m, choice, indent)
                    else: c.fieldValue(f, choice.tag, indent)
     c.line(indent, "case " & selector)
     for arm in choice.arms:
@@ -407,12 +475,14 @@ proc construct(c: var Code; m: Layout; model: string; indent, start: int;
         let test = if f.opts.untagged: $arm.id else: selected
         c.line(indent, "of " & test & ":")
         let tag = c.name(f) & ": " & selected
-        c.construct(m, model, indent+2, i+1, active & @[arm.id], tags & @[tag])
+        c.construct(m, model, indent+2, i+1, active & @[arm.id], tags & @[tag], prepared)
     if f.opts.untagged: c.line(indent, "else: reject(invalidValue, \"missing branch evidence\")")
     return
   var fields = tags
   for i, f in m.fields:
-    if f.gate notin active:
+    if prepared.len != 0:
+      if f.gate in active and not f.discriminator: fields.add c.name(f) & ": " & prepared[i]
+    elif f.gate notin active:
       if not f.opts.noRead:
         c.line(indent, "if " & seen(i) & ":")
         c.line(indent+2, "atPath(" & c.literal(f.inputs[0]) & "): reject(invalidValue, \"inactive field\")")
@@ -421,14 +491,111 @@ proc construct(c: var Code; m: Layout; model: string; indent, start: int;
       fields.add c.name(f) & ": " & item
   c.line(indent, "result = " & model & "(" & fields.join(", ") & ")")
 
+func shareChecks(m: Layout): bool =
+  # The direct tree is small for single selectors. Nested selectors may not
+  # even exist at run time, so don't try to read them unconditionally.
+  if m.choices.len < 2: return false
+  var combinations = 1
+  for choice in m.choices:
+    if m.fields[choice.tag].gate != 0: return false
+    if combinations < 8:
+      var labels = 0
+      for arm in choice.arms: labels += arm.labels.len
+      combinations *= labels
+  if combinations < 8: return false
+  # As in plan(), ignored payloads and multiple ancestor levels require
+  # the original order of evaluation inside a total constructor.
+  for f in m.fields:
+    if f.opts.depth > 1 or (not f.discriminator and f.opts.noRead): return false
+  result = true
+
+proc requireBatch(c: var Code; keys: seq[string]; checks: string) =
+  if keys.len == 0: return
+  c.line(2, "const ssRequired = [" & keys.join(", ") & "]")
+  c.line(2, "requireFields(" & checks & ", ssRequired)")
+
+proc constructIndependent(c: var Code; m: Layout; model: string) =
+  # Share selection, inactive checks and defaults across all leaves. Select
+  # every tag first; defaults and inactive checks follow declaration order.
+  var ready, keys, items: seq[string] = @[]
+  for f in m.fields: items.add ""
+  for choice in m.choices:
+    let i = choice.tag
+    let f = m.fields[i]
+    let tag = "ssTag" & $i
+    items[i] = tag
+    for arm in choice.arms: c.line(2, "var " & gate(arm.id, "ssActive") & " = false")
+    if f.opts.untagged:
+      let inferred = c.infer(m, choice, 2)
+      c.line(2, "let " & tag & " = " & inferred)
+      c.line(2, "case " & tag)
+      for arm in choice.arms:
+        c.line(2, "of " & $arm.id & ": " & gate(arm.id, "ssActive") & " = true")
+      c.line(2, "else: reject(invalidValue, \"missing branch evidence\")")
+    else:
+      let selector = c.fieldValue(f, i, 2)
+      c.line(2, "let " & tag & " = " & selector)
+      c.select(choice, tag, 2, "ssActive")
+  for i, f in m.fields:
+    if f.discriminator: continue
+    let active = gate(f.gate, "ssActive")
+    let key = c.literal(f.inputs[0])
+    if f.gate != 0:
+      c.line(2, "if not " & active & " and " & seen(i) & ":")
+      c.line(4, "atPath(" & key & "): reject(invalidValue, \"inactive field\")")
+    let conditional = f.gate != 0 and f.opts.hasDefault
+    if conditional: c.line(2, "if " & active & ":")
+    items[i] = c.fieldValue(f, i, (if conditional: 4 else: 2), value(i))
+    let skip = if f.gate == 0: "" else: "not " & active & " or "
+    ready.add skip & "supplied(" & value(i) & ")"
+    keys.add key
+  c.requireBatch(keys, "[" & ready.join(", ") & "]")
+  # Bind cheap scalars once, not once per leaf. An inactive slot supplies
+  # only a typed zero to the local, never a field of the result. Do not
+  # materialize placeholders for types that may own resources.
+  for i, f in m.fields:
+    if f.discriminator or scalarKey(f.decl.typ) == "": continue
+    let local = "ssScalar" & $i
+    var expr = items[i]
+    if f.gate != 0:
+      let zero = if f.decl.typ.typeKind == BoolT: "false" else: c.slot(f.decl.typ) & "(0)"
+      expr = "(if " & gate(f.gate, "ssActive") & ": " & expr & " else: " & zero & ")"
+    c.line(2, "let " & local & " = " & expr)
+    items[i] = local
+  # Keep total constructors: a runtime discriminator would invoke default(T)
+  # even on a supplied value and still expand to a product of branches.
+  c.construct(m, model, 2, 0, @[0], @[], items)
+
+proc constructBatch(c: var Code; m: Layout; model: string; p: ReadPlan) =
+  # Finish defaults first, then report the first missing key in declaration
+  # order. A single raising edge replaces one per constructor argument.
+  var names, fields, present: seq[string] = @[]
+  let uniform = p.groups.len == 1 and p.groups[0].len == m.fields.len
+  for i, f in m.fields:
+    let v = p.storage(i)
+    let item = c.fieldValue(f, i, 2, v)
+    names.add c.literal(f.inputs[0])
+    if not uniform: present.add "supplied(" & v & ")"
+    fields.add c.name(f) & ": " & item
+  let checks = if uniform: "ssGroup0" else: "[" & present.join(", ") & "]"
+  c.requireBatch(names, checks)
+  c.line(2, "result = " & model & "(" & fields.join(", ") & ")")
+
 proc readRecord(c: var Code; schema: Schema; m: Layout; model: string) =
   if m.namedOnly: c.line(2, "requireNamed(ssReader)")
   var count = 0
+  let p = plan(m)
+  for j, group in p.groups:
+    let typ = c.slot(m.fields[group[0]].decl.typ)
+    c.line(2, "var ssGroup" & $j & " = emptySlots[" & $group.len & ", " & typ & "]()")
+  if p.groups.len > 0 and p.groups[0].len != m.fields.len:
+    c.line(2, "const ssOffset = [" & p.offsets.join(", ") & "]")
   for i, f in m.fields:
     if f.opts.noRead:
       c.line(2, "var " & ignored(i) & " = false")
     else:
-      c.line(2, "var " & value(i) & " = emptySlot(" & c.slot(f.decl.typ) & ")")
+      if not p.batch or p.indexed[i] == "":
+        c.line(2, "var " & value(i) & " = emptySlot(" & c.slot(f.decl.typ) & ")")
       inc count
   if m.tagPrefix: c.readPrefix(m, count)
   c.line(2, "ssReader.openRecord()")
@@ -436,9 +603,11 @@ proc readRecord(c: var Code; schema: Schema; m: Layout; model: string) =
   let hasTable = c.emitKeyTable(m)
   c.line(2, "while true:")
   c.emitKey(m, count, hasTable)
-  c.emitRead(schema, m)
+  c.emitRead(schema, m, p)
   c.line(2, "ssReader.closeRecord()")
-  c.construct(m, model, 2, 0, @[0], @[])
+  if p.batch: c.constructBatch(m, model, p)
+  elif m.shareChecks: c.constructIndependent(m, model)
+  else: c.construct(m, model, 2, 0, @[0], @[], @[])
 
 proc emitReader(c: var Code; schema: Schema) =
   let model = c.slot(schema.model)

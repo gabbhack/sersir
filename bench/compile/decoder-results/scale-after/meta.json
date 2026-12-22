@@ -1,0 +1,66 @@
+{
+  "date": "2026-12-22T10:27:07.330008+05:00",
+  "system": "Linux-7.3.9-2-cachyos-x86_64-with-glibc2.44",
+  "cpu": "AMD Ryzen 7 8845H w/ Radeon 780M Graphics",
+  "cpus": 16,
+  "python": "3.14.10",
+  "pins": {
+    "sersir": "11b7ecadf822794dce1989327c27421e4e546804",
+    "sersir_json": "b09a919781dcef4c82d8685fc956ae7c676e11a9",
+    "sersir_msgpack": "a135e879d24aceaad19e116cd18002b05063d072"
+  },
+  "nimony": "e5cbbd7794d574cfa4be22057ba1f9c851d80b74",
+  "compiler": "0.6.5 [linux; amd64]",
+  "binaries": {
+    "arkham": "cbd9f5eb84d6687391331e58ca23ae41754a673bc9d224c1a8d22ef75a4665c4",
+    "dagon": "df8e5b0fe4a608378f9871b42e7e797bb26b714ee3ed9bba3eeefa57a486e225",
+    "hastur": "f44b9541042cc298b11cc49c70117f27e2221ed2982da3a75fa22efbe3ce99a8",
+    "lengc": "ddac1875a4e64e6e8fcdd22abc45f80341ae98b305b9f117a86c3b25633eeaf0",
+    "nifasm": "aa4ff042d72652274a8b8428b9ce1b514d31cc557296711ebfdf1b14bd98cac8",
+    "nifler": "0f9b77c6c155e8ff9dd23d871862594c29e1b3ad8eb644c72f0fd91dc17f2104",
+    "nifler2": "eea3835c89fe8f66e46fea2832a7c83d1fa40492f55aad3f744549e04723a289",
+    "niflink": "8360e2e53cbadee2985be5fe2b132c1acee8f9dd2129721a4707ba032ef89113",
+    "nifmake": "94dea3e5c989f6bdbacc8aea5f501f53684311c27ed5a58009c4c6db34034507",
+    "nimony": "04d8c45eaddc32de189338dc8df4568b04c8b80f234d7af7ceb15e22afbdec3a",
+    "nimsem": "55267d19ba57fd72b2d6da9b0f9e250fd8fd69a4cd147ba1d8846843f4b30ceb",
+    "pnak": "f9849af6c2fa82c0887b2ab5b826d7f96cf0f8ceb0085c3b4aac186d663b009b",
+    "shoggoth": "e3a016a8d8a1daa57335682f82a1110b87b9cb1a13f7ec09d342492336ff2ef8",
+    "validator": "c6d17bb465505507db827fc66f1159930d3443b50c83ea61e0300b0e566ea970"
+  },
+  "cc": "cc (GCC) 16.2.1 20261122",
+  "command": [
+    "/home/work/nimony/bin/nimony",
+    "--silentMake",
+    "--profile",
+    "--report",
+    "--parallelBuild:4",
+    "--nimcache:$TMP/build",
+    "--stdcache:$TMP/std",
+    "--path:sersir/src",
+    "--path:sersir_json/src",
+    "--path:sersir_msgpack/src",
+    "BACKEND",
+    "-o:build/program",
+    "app.nim"
+  ],
+  "suite": "scale",
+  "cases": [
+    "flat1",
+    "flat16",
+    "wide16",
+    "wide64",
+    "wideread128",
+    "wide128",
+    "choices2",
+    "choices4",
+    "choices6",
+    "choices8"
+  ],
+  "backends": [
+    "n",
+    "c"
+  ],
+  "jobs": 4,
+  "seed": 303,
+  "reps": 3
+}
