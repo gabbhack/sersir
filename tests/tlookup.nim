@@ -32,3 +32,12 @@ of Ok(m):
   assert m.nested.get(0) == 3 and m.selected.get(0) == 7
   assert m.lazy == 43 and calls == 1
 of Err(e): assert false, e.message
+
+# No operator is imported into the decoder's module.
+from opvalues import Operators, RegisteredOps, deserialize
+case decode(empty, Operators)
+of Ok(m): assert m.infix == 78 and m.quoted == 78 and m.prefix == 49
+of Err(e): assert false, e.message
+case decode(empty, RegisteredOps)
+of Ok(m): assert m.product == 78
+of Err(e): assert false, e.message
