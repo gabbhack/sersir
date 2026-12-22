@@ -27,15 +27,23 @@ proc deserialize*[D: Deserializer](d: var D; t: typedesc[Lease]): Lease {.untype
 proc drain*() =
   when defined(gcOrc) or defined(gcYrc): GC_fullCollect()
 
-proc check(r: sink Result[Batch, SerdeError]; mode: int; bad: ErrorKind) =
-  case r
-  of Ok(batch):
-    if mode != 0 or not batch.ok or batch.items.len != 2 or batch.items[0].id != 0 or batch.items[1].id != 1:
-      panic "wrong batch"
-  of Err(e):
-    if mode == 0 or e.message.len == 0: panic "unexpected failure"
-    if mode == 1 and (e.kind != bad or e.path != "/ok"): panic "wrong late field failure"
-    if mode == 2 and (e.kind != trailingData or e.path != ""): panic "wrong finalization failure"
+proc success(batch: Batch; mode: int) =
+  if mode != 0 or not batch.ok or batch.items.len != 2 or batch.items[0].id != 0 or batch.items[1].id != 1:
+    panic "wrong batch"
+
+proc failure(e: SerdeError; mode: int; bad: ErrorKind) =
+  if mode == 0 or e.message.len == 0: panic "unexpected failure"
+  if mode == 1 and (e.kind != bad or e.path != "/ok"): panic "wrong late field failure"
+  if mode == 2 and (e.kind != trailingData or e.path != ""): panic "wrong finalization failure"
+
+template check(call, mode, bad: untyped) {.untyped.} =
+  when SersirProtocolVersion == 1:
+    case call
+    of Ok(batch): success(batch, mode)
+    of Err(e): failure(e, mode, bad)
+  else:
+    try: success(call, mode)
+    except SerdeFailure as e: failure(diagnostic(e), mode, bad)
 
 proc acquire(format, mode: int) =
   const

@@ -146,6 +146,7 @@ class Build:
             (self.work / mm).write_text(f'include std/system/{self.manager}\n'
                                         'proc allocations*(): int = getMemCounters(allocator)[0]\n')
         src = root / version
+        self.raises = 'SersirProtocolVersion* = 2' in (src / 'sersir/src/sersir/protocol.nim').read_text()
         self.cmd = [str(compiler), '--silentMake', '--profile', '--report', f'--parallelBuild:{args.jobs}',
                     '--nimcache:' + str(self.work / 'build'), '--stdcache:' + str(self.work / 'std'),
                     '--depfile:' + str(self.work / 'deps'), '--mm:' + mm, *flags,
@@ -203,7 +204,7 @@ class Build:
             shutil.copy2(self.work / 'domain.nim', self.work / 'original')
 
     def builds(self, rep):
-        domain, app, _ = project('both')
+        domain, app, _ = project('both', raises=self.raises)
         cache = self.work / 'build'
         for phase in PHASES:
             if phase in ('clean', 'first'):

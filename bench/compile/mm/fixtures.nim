@@ -94,103 +94,102 @@ proc checkWire[T](actual, expected: openArray[T]): int {.untyped.} =
   if actual.len != expected.len or cmpMem(addr actual[0], addr expected[0], actual.len) != 0: panic "wrong bytes"
   result = actual.len + ord(actual[0]) + ord(actual[actual.len - 1])
 
-proc unpack[T](wire: openArray[byte]; t: typedesc[T]): Result[T, SerdeError] {.untyped.} =
-  var d = reader(wire)
-  result = decode(d, T)
+# Only the invocation differs between revisions. Keep the same oracles in
+# the timed loop, including address checks and the failure diagnostic.
+when SersirProtocolVersion == 1:
+  proc unpack[T](wire: openArray[byte]; t: typedesc[T]): Result[T, SerdeError] {.untyped.} =
+    var d = reader(wire)
+    result = decode(d, T)
 
-proc pack[T](x: T): Result[seq[byte], SerdeError] {.untyped.} =
-  var w = default(PackedWriter)
-  result = encode(w, x)
+  proc pack[T](x: T): Result[seq[byte], SerdeError] {.untyped.} =
+    var w = default(PackedWriter)
+    result = encode(w, x)
+
+  template checked(name, call, body: untyped) {.untyped.} =
+    case call
+    of Ok(v):
+      template name: untyped = v
+      body
+    of Err(e): panic e.message
+
+  template rejected(call, kind: untyped): int {.untyped.} =
+    case call
+    of Ok(v): panic "expected failure"
+    of Err(e): checkError(e, kind, badPath)
+else:
+  proc unpack[T](wire: openArray[byte]; t: typedesc[T]): T {.untyped, raises: SerdeFailure.} =
+    var d = reader(wire)
+    result = decode(d, T)
+
+  proc pack[T](x: T): seq[byte] {.untyped, raises: SerdeFailure.} =
+    var w = default(PackedWriter)
+    result = encode(w, x)
+
+  template checked(name, call, body: untyped) {.untyped.} =
+    try:
+      let name = call
+      body
+    except SerdeFailure as e: panic diagnostic(e).message
+
+  template rejected(call, kind: untyped): int {.untyped.} =
+    try:
+      discard call
+      panic "expected failure"
+    except SerdeFailure as e: checkError(diagnostic(e), kind, badPath)
 
 proc coreValue*(): int =
-  case unpack(flatCore, Value)
-  of Ok(x): result = checkFlat(x.id, x.ok)
-  of Err(e): panic e.message
+  checked(x, unpack(flatCore, Value)): result = checkFlat(x.id, x.ok)
 
 proc coreFlat*(): int =
-  case unpack(flatCore, Flat)
-  of Ok(x): result = checkFlat(x.id, x.ok)
-  of Err(e): panic e.message
+  checked(x, unpack(flatCore, Flat)): result = checkFlat(x.id, x.ok)
 
 proc coreWrite*(): int =
-  case pack(flat)
-  of Ok(x): result = checkWire(x, flatCore)
-  of Err(e): panic e.message
+  checked(x, pack(flat)): result = checkWire(x, flatCore)
 
 proc coreTree*(): int =
-  case unpack(coreWire, Node)
-  of Ok(x): result = checkTree(x)
-  of Err(e): panic e.message
+  checked(x, unpack(coreWire, Node)): result = checkTree(x)
 
 proc coreEncode*(): int =
-  case pack(tree)
-  of Ok(x): result = checkWire(x, coreWire)
-  of Err(e): panic e.message
+  checked(x, pack(tree)): result = checkWire(x, coreWire)
 
 proc coreFail*(): int =
-  case unpack(coreBad, Node)
-  of Ok(v): panic "expected failure"
-  of Err(e): result = checkError(e, invalidValue, badPath)
+  result = rejected(unpack(coreBad, Node), invalidValue)
 
 proc jsonValue*(): int =
-  case fromJson(flatJson, Value)
-  of Ok(x): result = checkFlat(x.id, x.ok)
-  of Err(e): panic e.message
+  checked(x, fromJson(flatJson, Value)): result = checkFlat(x.id, x.ok)
 
 proc jsonFlat*(): int =
-  case fromJson(flatJson, Flat)
-  of Ok(x): result = checkFlat(x.id, x.ok)
-  of Err(e): panic e.message
+  checked(x, fromJson(flatJson, Flat)): result = checkFlat(x.id, x.ok)
 
 proc jsonWrite*(): int =
-  case toJson(flat)
-  of Ok(x): result = checkWire(x, flatJson)
-  of Err(e): panic e.message
+  checked(x, toJson(flat)): result = checkWire(x, flatJson)
 
 proc jsonNested*(): int =
-  case fromJson(json, Node)
-  of Ok(x): result = checkTree(x)
-  of Err(e): panic e.message
+  checked(x, fromJson(json, Node)): result = checkTree(x)
 
 proc jsonEncode*(): int =
-  case toJson(tree)
-  of Ok(x): result = checkWire(x, json)
-  of Err(e): panic e.message
+  checked(x, toJson(tree)): result = checkWire(x, json)
 
 proc jsonFail*(): int =
-  case fromJson(jsonBad, Node)
-  of Ok(v): panic "expected failure"
-  of Err(e): result = checkError(e, wrongType, badPath)
+  result = rejected(fromJson(jsonBad, Node), wrongType)
 
 proc mpValue*(): int =
-  case fromMsgPack(flatMp, Value)
-  of Ok(x): result = checkFlat(x.id, x.ok)
-  of Err(e): panic e.message
+  checked(x, fromMsgPack(flatMp, Value)): result = checkFlat(x.id, x.ok)
 
 proc mpFlat*(): int =
-  case fromMsgPack(flatMp, Flat)
-  of Ok(x): result = checkFlat(x.id, x.ok)
-  of Err(e): panic e.message
+  checked(x, fromMsgPack(flatMp, Flat)): result = checkFlat(x.id, x.ok)
 
 proc mpWrite*(): int =
-  case toMsgPack(flat)
-  of Ok(x): result = checkWire(x, flatMp)
-  of Err(e): panic e.message
+  checked(x, toMsgPack(flat)): result = checkWire(x, flatMp)
 
 proc mpTree*(): int =
-  case fromMsgPack(mp, Node)
-  of Ok(x): result = checkTree(x)
-  of Err(e): panic e.message
+  checked(x, fromMsgPack(mp, Node)): result = checkTree(x)
 
 proc mpEncode*(): int =
-  case toMsgPack(tree)
-  of Ok(x): result = checkWire(x, mp)
-  of Err(e): panic e.message
+  checked(x, toMsgPack(tree)): result = checkWire(x, mp)
 
 proc mpFail*(): int =
-  case fromMsgPack(mpBad, Node)
-  of Ok(v): panic "expected failure"
-  of Err(e): result = checkError(e, wrongType, badPath)
+  result = rejected(fromMsgPack(mpBad, Node), wrongType)
 
 # Validate the actual ranges, not just an API flag or an allocation count.
 proc textAt(x: openArray[char]; expected: string; source: uint; shared: bool): int =
@@ -204,47 +203,34 @@ proc bytesAt(x: openArray[byte]; shared: bool): int =
   result = x.len
 
 proc coreOwned*(): int =
-  case unpack(blob, seq[byte])
-  of Ok(x): result = bytesAt(x, false)
-  of Err(e): panic e.message
+  checked(x, unpack(blob, seq[byte])): result = bytesAt(x, false)
 
 proc coreBorrowed*(): int =
-  case fromPackedBorrowed(blob, ByteSpan)
-  of Ok(doc): result = bytesAt(doc[doc.value], true)
-  of Err(e): panic e.message
+  checked(doc, fromPackedBorrowed(blob, ByteSpan)): result = bytesAt(doc[doc.value], true)
 
 proc mpOwned*(): int =
-  case fromMsgPack(message, Packet[string, seq[byte]])
-  of Ok(row): result = textAt(row.t, label, cast[uint](addr message[5]), false) + bytesAt(row.b, false)
-  of Err(e): panic e.message
+  checked(row, fromMsgPack(message, Packet[string, seq[byte]])):
+    result = textAt(row.t, label, cast[uint](addr message[5]), false) + bytesAt(row.b, false)
 
 proc mpBorrowed*(): int =
-  case fromMsgPackBorrowed(message, Packet[TextSpan, ByteSpan])
-  of Ok(doc):
+  checked(doc, fromMsgPackBorrowed(message, Packet[TextSpan, ByteSpan])):
     result = textAt(doc[doc.value.t], label, cast[uint](addr message[5]), true) + bytesAt(doc[doc.value.b], true)
-  of Err(e): panic e.message
 
 proc checkWords(a, b: openArray[char]; shared: bool): int =
   result = textAt(a, label, cast[uint](readRawData(words, 2)), shared) +
     textAt(b, other, cast[uint](readRawData(words, 5 + label.len)), shared)
 
 proc jsonOwned*(): int =
-  case fromJson(words, seq[string])
-  of Ok(xs):
+  checked(xs, fromJson(words, seq[string])):
     if xs.len != 2: panic "wrong length"
     result = checkWords(xs[0], xs[1], false)
-  of Err(e): panic e.message
 
 proc jsonRetained*(): int =
-  case fromJsonView(words, seq[TextView])
-  of Ok(xs):
+  checked(xs, fromJsonView(words, seq[TextView])):
     if xs.len != 2 or not xs[0].sharesInput or not xs[1].sharesInput: panic "not retained"
     result = checkWords(xs[0].chars, xs[1].chars, true)
-  of Err(e): panic e.message
 
 proc jsonBorrowed*(): int =
-  case fromJsonBorrowed(words, seq[TextSpan])
-  of Ok(doc):
+  checked(doc, fromJsonBorrowed(words, seq[TextSpan])):
     if doc.value.len != 2: panic "wrong length"
     result = checkWords(doc[doc.value[0]], doc[doc.value[1]], true)
-  of Err(e): panic e.message
