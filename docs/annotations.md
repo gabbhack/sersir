@@ -90,12 +90,17 @@ An enum or sum type alias can select a member of its underlying type.
 A selector cannot stand for a call to a client function.
 
 Names resolve in the declaring module, then `system`, then `std/opt`.
-Grouping a callee does not change lookup. `Id[int](12)` converts to a
-specialized type; `pick[int](12)` calls a specialized routine. Neither
-considers client overloads. A model overload wins a tie; an exact library
-match beats a model conversion. If both groups need conversions or the
-compiler cannot compare their call shape, use a model-local function.
-See [call tests](../tests/tcallscope.nim).
+Grouping a callee does not change lookup. A value named after the file
+cannot supply an extra argument. `Point()`, `Key(7)` and `Id[int](12)`
+construct or convert; `pick[int](12)` calls a specialized routine. A
+proc-valued `let` or `var` in the model shadows imported routines. Normal
+synchronization rules for globals still apply. See [lookup tests](../tests/tlookup.nim).
+
+A model overload wins a tie; an exact library match beats a model
+conversion. When both groups match, Sersir can compare up to three
+arguments and common library labels. If it reports `unsupported mixed
+overload` or `competing conversions`, move the call into a model-local
+function. A sole match needs no such comparison. See [call tests](../tests/tcallscope.nim).
 
 The same lookup applies to implicit `default(T)` for `defaultValue`,
 `skipped` and `skipDeserializing`. Export custom overloads, including

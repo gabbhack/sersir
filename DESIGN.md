@@ -204,12 +204,17 @@ declaration. Substitute concrete arguments in expressions, never in labels.
 
 [Binding](src/sersir/plugin/binding.nim) keeps syntax as NIF. Per body, a
 single uninstantiated template asks Nimony for qualified names, including
-lone templates and overloads. Filter by module identity, not filename.
-Strip grouping parentheses only from callees. Qualify single calls when
-possible. A non-callable first symbol keeps closed choices from reopening
-lookup in the argument type's module. `Id[T](x)` and `pick[T](x)` parse
-alike. Batch applied heads in one `needTypes` round per body: type
-conversions take the type itself, never the routine guard.
+lone templates and overloads. Accept `module.f(arg)` only if the answer
+still has the single probe argument. If a value shadows the self-module,
+Nimony can return `f(value, arg)` instead. Retry without the qualifier and
+filter by module identity. Never trust a filename alone.
+
+Strip grouping parentheses only from callees. Qualify unambiguous calls
+directly. For other heads, batch declaration requests in one `needTypes`
+round per body. `T()`, `T(x)` and `T[U](x)` take the type itself. An `addr`
+probe in the same dormant template identifies callable variables; call the
+value outside any overload set. Only routine choices get a non-callable
+first symbol to block lookup in the argument type's module.
 
 Nimony ranks calls in the compiling module. For a foreign model competing
 with `system` or `opt`, [ssPrefer](src/sersir/plugin/probes.nim) checks each
@@ -219,8 +224,16 @@ cover zero to three arguments and common library labels. Keep the labels
 and infer one type per argument; explicit specializations use a separate
 control. Prefer an exact model match, then an exact library match. Reject
 unsupported shapes or two converting groups. Nimony checks the calls;
-Sersir neither reads signatures nor runs the arguments. Each nested probe
-gets one local template to bound code growth.
+Sersir neither reads signatures nor runs the arguments.
+
+Choose a **declaration**, not a value. A compile-time `when` emits one
+`{.untyped.}` template per mixed call. A checked template can reopen lookup.
+Diagnose at the declaration, outside the enclosing expression's `compiles`
+probe. Keep the name defined on error to avoid secondary failures.
+Bind ordinary and explicit arguments once, in dependency order. Reuse each
+nested call by symbol and name intrinsic `typeof` results with local type
+aliases. Only the chosen call expands at the use site. A present field
+never runs its default.
 
 This approximates the module tie-break, not arbitrary declaration scopes.
 In particular, Nimony resolves defaults for omitted object fields at the
