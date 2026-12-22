@@ -1,0 +1,42 @@
+# Contributing to Sersir
+
+Sersir is experimental. Keep changes focused. Document public behavior with
+an executable `nim` example and cover regressions in `tests/t*.nim` or the
+diagnostic checks in [tests/check.sh](tests/check.sh). Respect the
+[Protocol 1 boundary](DESIGN.md#compatibility-boundary).
+
+## Verification
+
+Run from the core root on Linux x86-64 in Bash. Use Nimony `e5cbbd77`
+(`NIMONY` names the executable) and Nim 2.4.4 `nimpretty`, or install both
+with `source tools/nimony.sh pinned`. Test **C and native only**;
+[LLVM is suspended](docs/roadmap.md#backend-matrix).
+
+```bash
+tools/format.sh --check       # --write to apply formatting
+tests/check.sh --check-only   # semantic checks and negative cases
+tools/ci.sh test              # format, check, debug + release, faults, examples
+tools/ci.sh bench             # release smoke test, no adapters required
+```
+
+With sibling adapters at the [CI revisions](.github/workflows/ci.yml), run
+`tools/ci.sh integration ../sersir_json ../sersir_msgpack`. This adds the
+README JSON example, both suites and MessagePack interoperability. For one
+adapter use `tools/ci.sh test ../sersir_json`. See [CI and pin updates](docs/conformance.md#verification).
+
+## Research artifacts
+
+- **Benchmarks:** commit runners, deterministic fixtures and checks. Write
+  [new runs](bench/compile/README.md#compare-revisions) under ignored
+  `bench/compile/out/`. Keep CSVs, machine metadata, profiles, logs and
+  generated code out of Git. Report the conclusion, commands, full revisions,
+  flags, sample counts, medians and spread in the PR. For review or replay,
+  archive the raw run and tool versions externally; link it with a checksum.
+- **Experiments:** use a separate branch or worktree. Keep patch files,
+  scratch programs and discarded implementations outside the checkout.
+  Keep the decision and its trade-offs in [DESIGN.md](DESIGN.md).
+- **Compiler investigations:** reduce the case outside the checkout. Record
+  the compiler revision, command, expected and actual behavior upstream.
+  Link the issue and test the Sersir behavior here. Keep a standalone probe
+  only when it explains a current workaround that a library test cannot
+  show. Document how to run it and what to recheck on a compiler update.

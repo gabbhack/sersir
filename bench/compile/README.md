@@ -1,137 +1,76 @@
 # Compile and runtime benchmarks
 
-[Baseline](../../docs/compile-time.md) · [Decoder results](../../docs/decoders.md) · [Compiler reproducers](nimony)
-
-Linux x86-64, Python 3.12+ (standard library), Git, GCC and a full Nimony
-build including `validator`. The runners export committed sources into
-separate temporary trees, not the working copies. The historical defaults
-are the merged 0.2 revisions below.
-
-| Repository | Revision |
-|---|---|
-| `gabbhack/sersir` | `8a346ae` |
-| `gabbhack/sersir_json` | `b09a919` |
-| `gabbhack/sersir_msgpack` | `a135e87` |
-| `nim-lang/nimony` | `e5cbbd77` (0.6.5) |
+Run from the core root on Linux x86-64. Use the [pinned Nimony build](../../tools/nimony.sh)
+(0.6.5, `e5cbbd77`) on `PATH` or set `NIMONY` to its absolute executable path.
+`tools/ci.sh bench` runs the [core fixture](../codecs.nim) on C and native in
+release mode. It checks outputs and allocations, prints results to stdout and
+discards the build cache. No adapters required.
 
 ## Compare revisions
 
-From the core root with sibling adapter checkouts and `nimony` on `PATH`.
-Use fresh subdirectories of the ignored `bench/compile/out/` directory.
+Use Bash, Python 3.12+ (standard library), Git, GCC, Nimony's `validator` and
+sibling [JSON](https://github.com/gabbhack/sersir_json) and
+[MessagePack](https://github.com/gabbhack/sersir_msgpack) clones. The runners
+export **committed** sources to temporary trees. Override checkout roots
+with `--sersir`, `--sersir-json`, `--sersir-msgpack` (not `src` directories).
+
+Use a fresh directory under ignored `bench/compile/out/` for each run. Fetch
+`origin/main` in each clone first. For a smoke test set `reps=1`.
 
 ```bash
 b=bench/compile
 mkdir -p "$b/out"
 out=$(mktemp -d "$b/out/run.XXXXXXXX")
 refs=(--base-ref origin/main --core-ref HEAD --json-ref origin/main --msgpack-ref origin/main)
-python3 "$b/run.py" project "$out/build" --paired "${refs[@]}" --cases both --reps 3
+reps=3
+python3 "$b/run.py" project "$out/build" --paired "${refs[@]}" --cases plain both --reps "$reps"
+python3 "$b/summary.py" "$out/build/after" --cols ms mad low high
 python3 "$b/compare.py" "$out/build/before" "$out/build/after"
-python3 "$b/runtime.py" "$out/runtime" "${refs[@]}" --fixtures core traversal
+python3 "$b/runtime.py" "$out/runtime" "${refs[@]}" --fixtures core traversal --reps "$reps"
 python3 "$b/compare.py" "$out/runtime"
 ```
 
-`--base-ref` selects the core baseline for `run.py --paired` and `runtime.py`.
-`--core-ref` selects the candidate (compile default: merged 0.2; runtime: `HEAD`).
-Both sides use the same adapter revisions. For exact replay, pass the full
-commit IDs recorded in `meta.json` instead of branch names.
+`--paired` primes independent trees and alternates the order of whole
+repetitions. `runtime.py` always pairs revisions. Both sides use the same
+adapter commits. Replay with the full commit IDs from `meta.json` rather
+than moving refs. Defaults for compatibility:
 
-`runtime.py --fixtures` accepts `core`, `owned-keys`, `slice-keys`, `mp`, `json`
-and [traversal](traversal.nim). The default runs the original five. Traversal
-checks JSON sequence and named-table round trips, a MessagePack integer-keyed
-map round trip and a fixed-array read. Both revisions use the harness copy.
+| Revision | `run.py` | `runtime.py` |
+|---|---|---|
+| `--base-ref` (paired only) | `8a346ae` | `8a346ae` |
+| `--core-ref` | `8a346ae` | `HEAD` |
+| `--json-ref` | `b09a919` | `b09a919` |
+| `--msgpack-ref` | `a135e87` | `a135e87` |
 
-## Compare decoders (0.3b)
+`runtime.py` builds once per revision, backend and fixture, then alternates
+execution order. The defaults are `core`, `owned-keys`, `slice-keys`, `mp`
+and `json` (populated wide, mixed and variant readers). Add
+[traversal](traversal.nim) for JSON sequences and named tables, a MessagePack
+integer-keyed map and a fixed-array read. Both revisions use the harness's
+traversal and generated reader fixtures. Each time is the median of seven
+batches; operation and allocation counts cover all seven. These are
+[instrumented release builds](../../docs/ownership.md#measurements).
 
-Recompute from [checked-in samples](decoder-results), without Nimony:
+## Build costs
 
-```bash
-b=bench/compile
-r=$b/decoder-results
-for suite in scale mixed project control; do
-  python3 "$b/compare.py" "$r/$suite-before" "$r/$suite-after"
-done
-python3 "$b/compare.py" "$r/scale-before" "$r/scale-after" --phase first --column sem_bytes
-python3 "$b/compare.py" "$r/runtime"
-```
-
-`compare.py` checks compile settings, tool hashes, adapter revisions and
-sample counts. For runtime pairs it checks repetitions, checksums and
-allocation counts. Change = after / before − 1. Negative means less.
-
-To rerun from the core root with sibling checkouts and the pinned compiler:
+Use the variables above. For a single revision, omit `--paired` and
+`--base-ref`. The `cold` and `probe` examples use the default adapter pins.
 
 ```bash
-b=bench/compile
-out=$(mktemp -d)
-ref=11b7eca  # use HEAD to evaluate another committed change
-for v in before after; do
-  rev=8a346ae
-  if [ "$v" = after ]; then rev=$ref; fi
-  python3 "$b/run.py" scale "$out/scale-$v" --core-ref "$rev" --reps 3 \
-    --cases flat1 flat16 wide16 wide64 wideread128 wide128 choices2 choices4 choices6 choices8
-  python3 "$b/run.py" scale "$out/mixed-$v" --core-ref "$rev" --reps 3 --cases mixed64
-  python3 "$b/run.py" project "$out/project-$v" --core-ref "$rev" --reps 3 --cases both
-done
-python3 "$b/run.py" scale "$out/control" --paired --core-ref "$ref" --reps 6 \
-  --cases flat1 flat16 wide16 choices2
-python3 "$b/compare.py" "$out/control/before" "$out/control/after"
-python3 "$b/runtime.py" "$out/runtime" --core-ref "$ref" --reps 7
-python3 "$b/compare.py" "$out/runtime"
+python3 "$b/run.py" scale "$out/scale" --paired "${refs[@]}" --reps "$reps" \
+  --cases flat1 flat16 wide16 wideread128 mixed64 choices8
+python3 "$b/compare.py" "$out/scale/before" "$out/scale/after" --phase first --column sem_bytes
+python3 "$b/run.py" cold "$out/cold" --core-ref HEAD --reps "$reps"
+python3 "$b/run.py" probe "$out/probe" --core-ref HEAD --reps "$reps"
+python3 "$b/summary.py" "$out/cold" "$out/probe"
 ```
 
-`--paired` primes two independent trees, then alternates
-which revision goes first in each repetition. `mixed64` reads a JSON record
-with 16 repetitions of `int`, `uint8`, `bool`, `string`.
-
-`runtime.py` builds the existing core, JSON (both key modes) and MessagePack
-benchmarks and three populated JSON readers. It uses the stock release flags
-and counting allocator, builds once per revision/backend and alternates
-execution order. Each CSV time is the fixture's median of seven inner samples;
-allocation and operation counts cover all seven. Checks run in release too.
-
-## Run the 0.3a baseline
-
-From the core root with sibling adapter checkouts. Override roots with
-`--sersir`, `--sersir-json`, `--sersir-msgpack` (not their `src` directories).
-Supply `NIMONY=/absolute/path/to/nimony/bin/nimony` or use the pinned CI builder:
-
-```bash
-# Optional bootstrap in Bash; downloads Nim and Nimony.
-source tools/nimony.sh pinned
-
-# Smoke: includes a real schema edit and runtime checks outside the timer.
-b=bench/compile
-out=$(mktemp -d)
-python3 "$b/run.py" project "$out/smoke" --cases plain both --backends n --reps 1
-python3 "$b/summary.py" "$out/smoke"
-```
-
-Full study (serial, several minutes). Every output directory must be new.
-`check` is also available as a frontend-only backend; it cannot verify binaries.
-
-```bash
-python3 "$b/run.py" project "$out/project"
-python3 "$b/run.py" cold "$out/cold" --reps 3
-python3 "$b/run.py" scale "$out/scale-n" --backends n
-python3 "$b/run.py" scale "$out/scale-c" --backends c --reps 3 \
-  --cases flat1 flat16 flat32 wide128 read16 write16 mp16 both16 choices6
-python3 "$b/run.py" probe "$out/probe"
-python3 "$b/run.py" scale "$out/scale-check" --backends check \
-  --cases flat16 hooks16 wide128 choices8
-width=(--backends c --reps 3 --cases wide16 wide64 wideread128 widewrite128)
-python3 "$b/run.py" scale "$out/width-c" "${width[@]}"
-python3 "$b/run.py" scale "$out/width-o0" "${width[@]}" wide128 --cc-o0
-python3 "$b/summary.py" "$out"/{project,cold,probe,scale-*,width-*}
-```
-
-Recompute from the checked-in data without Nimony:
-
-```bash
-b=bench/compile
-python3 "$b/summary.py" "$b"/results/* --cols ms mad low high
-python3 "$b/summary.py" "$b"/results/scale-n --case flat16 \
-  --cols ms nimsem new_out need flag read write body_bytes sem_bytes
-```
+Clean builds include a host plugin build even for unused markers. Reuse
+matching project and stdlib caches. Compare `local` with `split` to see if
+moving codec calls into a stable, non-generic module reduces client edit
+cost. Compare `wide` and `choices` to isolate [generated reader](../../DESIGN.md#generated-readers)
+size and downstream compiler work. First use excludes plugin compilation;
+it cannot predict the cost of a clean build.
 
 ## What runs
 
@@ -157,6 +96,7 @@ python3 "$b/summary.py" "$b"/results/scale-n --case flat16 \
   `mpN` / `bothN`: other formats. `explicitN` / `batchN`:
   `deriveSerde` per model / once for all. `aliasesN`: one extra spelling
   per field. `hooksN`: omit predicate and literal default on every field.
+  `mixed64`: read 16 repetitions of `int`, `uint8`, `bool`, `string`.
   Calls force specialization, not throughput: results are discarded and
   empty input maps can yield `Err`. Only the edit sentinel is checked here.
 
@@ -164,8 +104,8 @@ python3 "$b/summary.py" "$b"/results/scale-n --case flat16 \
 
 Each suite has a private `--stdcache`, `--nimcache` and `XDG_CACHE_HOME`.
 Except for `cold`, an untimed build per backend primes stdlib and host
-artifacts. Jobs within a build: four. Independent trials never overlap.
-Shuffle backend/case pairs per repetition (seed 303). Use the same paths.
+artifacts. Default: four jobs per build. Independent trials never overlap.
+Shuffle backend/case pairs per repetition (default seed 303).
 
 - `clean`: delete project cache, build. `noop`: rebuild without writing
   sources. `client`: change a trailing `echo` literal, keeping codec input
@@ -183,24 +123,26 @@ Shuffle backend/case pairs per repetition (seed 303). Use the same paths.
   cost of rerunning plugins and writing answers with the same live code.
   This is a diagnostic intervention, not a normal rebuild or a proposed cache.
 
-`--cc-o0` adds `--opt:none` for C. Otherwise this study uses Nimony defaults
-(`-O1` for GCC). Run `width-c` alongside `scale-c`: the latter already
-includes `wide128`. Use `--cases` to select a subset; see `cases.py` for sizes.
+`--backends c` or `--backends n` selects a single backend. Run
+`--backends check` separately for frontend-only measurements; it cannot
+verify binaries. `--cc-o0` adds `--opt:none` for C. Otherwise the compiler
+uses its defaults (`-O1` for GCC). See [cases.py](cases.py) for sizes.
 
-For GCC attribution on the same host, run `python3 "$b/gcc_probe.py"`.
-It generates a 128-field reader and writer, profiles each main C file once
-with `-ftime-report`, then alternates three direct `gcc -O1` compilations
-per setting, with and without `-fno-tree-dse`. The two settings use the same
-input file. [Output](results/width-c/gcc.txt) is separate from build timings;
-compiler passes can nest. This control does not measure runtime or link time.
+For GCC attribution, `python3 "$b/gcc_probe.py" > "$out/gcc.txt"` uses the
+fixed default pins. It profiles the generated 128-field reader and writer
+with `-ftime-report`, then alternates three direct `gcc -O1` compilations of
+each input with and without `-fno-tree-dse`. Compiler passes can nest. This
+control does not measure runtime or link time.
 
 ## Data contract
 
-`meta.json` records tool hashes, machine, revisions, command and design.
-`raw.csv` has one row per successful timed compiler invocation. Local `logs/`
-contains the original profiles, including untimed setup. Failures abort;
-`summary.py` rejects missing or duplicate samples. Statistics: median, median
-absolute deviation (`mad`), `low` and `high`. No trimming.
+`run.py` and `runtime.py` write `meta.json` and `raw.csv`. Compile runs include
+tool hashes, command, machine, one row per timed compiler invocation and `logs/` with the
+original profiles. `summary.py` rejects missing or duplicate compile samples.
+`compare.py` checks compile settings, tools and adapter revisions or, for
+runtime pairs, repetitions, operations, checksums and allocation counts.
+Statistics: median, median absolute deviation (`mad`), minimum and maximum.
+No trimming. Change = after / before − 1.
 
 - `ms`: monotonic wall time from spawning Nimony to exit; includes profiling,
   excludes generation, cleanup, inspection and execution. Other time columns
@@ -216,15 +158,21 @@ absolute deviation (`mad`), `low` and `high`. No trimming.
   project size or executable size. These counters are specific to these inputs
   and compiler; paths and source locations can affect byte counts.
 
-## Independent regression check
+## Historical evidence
 
-Optional, not timed. In the supplied `sersir-0.3a.zip` (SHA-256
-`7605e23fb5ffb9f4d13ba05f1f8e80b1fd9f7d8247ef85e63e1f3a8aade0eb19`),
-run the unpacked suite against the three pinned checkout **roots**:
+The merge of [PR #5](https://github.com/gabbhack/sersir/pull/5) preserves
+the 0.3 build and decoder studies, their full recipes, compiler probes and
+raw data. With full Git history, extract that snapshot **outside** the
+checkout and recompute the tables without Nimony:
 
 ```bash
-bash handoff/regression/run.sh "$core" "$json" "$msgpack"
+archive=$(mktemp -d)
+git archive 6d71096ca51e5cb4ff94bad6328bb002e2906720 | tar -x -C "$archive"
+b=bench/compile
+r=$archive/$b
+python3 "$b/summary.py" "$r"/results/* --cols ms mad low high
+for suite in scale mixed project control; do
+  python3 "$b/compare.py" "$r/decoder-results/$suite-before" "$r/decoder-results/$suite-after"
+done
+python3 "$b/compare.py" "$r/decoder-results/runtime"
 ```
-
-Observed 186/186 passes, 93 per backend. No suite files are needed to run
-the benchmarks or recompute the tables.
