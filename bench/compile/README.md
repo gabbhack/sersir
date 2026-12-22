@@ -6,9 +6,10 @@ Run from the core root on Linux x86-64. Use the [pinned Nimony build](../../tool
 release mode. It checks outputs and allocations, prints results to stdout and
 discards the build cache. No adapters required.
 
-For the **0.4a.3 Result baseline**, use the [memory manager matrix](memory.md).
-It has its own pins, per-strategy stock timing and separate allocation builds.
-The historical entry points and defaults below have not switched to that protocol.
+Use the [memory manager matrix](memory.md) for the **0.4a.3 vs 0.4b**
+[comparison](propagation.md). It pairs complete revision triplets and keeps
+stock timings separate from counters. The single-protocol runners below
+require **Protocol 2 on both sides**. For 0.2–0.4a.3 use the old harness.
 
 ## Compare revisions
 
@@ -25,7 +26,7 @@ Use a fresh directory under ignored `bench/compile/out/` for each run. Fetch
 b=bench/compile
 mkdir -p "$b/out"
 out=$(mktemp -d "$b/out/run.XXXXXXXX")
-refs=(--base-ref origin/main --core-ref HEAD --json-ref origin/main --msgpack-ref origin/main)
+refs=(--base-ref 0ebd5c2fc0f9e8f9c73e92cc9a928e0da95ff3a3 --core-ref HEAD)
 reps=3
 python3 "$b/run.py" project "$out/build" --paired "${refs[@]}" --cases plain both --reps "$reps"
 python3 "$b/summary.py" "$out/build/after" --cols ms mad low high
@@ -37,14 +38,14 @@ python3 "$b/compare.py" "$out/runtime"
 `--paired` primes independent trees and alternates the order of whole
 repetitions. `runtime.py` always pairs revisions. Both sides use the same
 adapter commits. Replay with the full commit IDs from `meta.json` rather
-than moving refs. Defaults for compatibility:
+than moving refs. Defaults:
 
 | Revision | `run.py` | `runtime.py` |
 |---|---|---|
-| `--base-ref` (paired only) | `8a346ae` | `8a346ae` |
-| `--core-ref` | `8a346ae` | `HEAD` |
-| `--json-ref` | `b09a919` | `b09a919` |
-| `--msgpack-ref` | `a135e87` | `a135e87` |
+| `--base-ref` (paired only) | `0ebd5c2` | `0ebd5c2` |
+| `--core-ref` | `0ebd5c2` | `HEAD` |
+| `--json-ref` | `2a1791d` | `2a1791d` |
+| `--msgpack-ref` | `2455c10` | `2455c10` |
 
 `runtime.py` builds once per revision, backend and fixture, then alternates
 execution order. The defaults are `core`, `owned-keys`, `slice-keys`, `mp`

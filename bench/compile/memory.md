@@ -1,8 +1,8 @@
-# Result baseline · 0.4a.3
+# Paired error boundaries · 0.4a.3 and 0.4b
 
 This measures the cost of a **checked, complete operation** on one thread,
-not parser instructions in isolation. No cycles, threads, streaming, LLVM or
-changes to Protocol 1. Compare strategies **within** a backend and fixture.
+not parser instructions in isolation. No cycles, threads, streaming or LLVM.
+Compare strategies **within** a backend and fixture. See the [Protocol 2 report](propagation.md).
 
 ## Replay
 
@@ -54,9 +54,8 @@ are adjacent within each backend/strategy/case (whole phase sequence for
 builds), before first on odd trials, after first on even trials. The table
 reports median and full range of the **paired differences**, not the
 difference of two medians. A single-revision run gives absolute values side
-by side. This runner expects `Result` on both sides: for an incompatible
-future API, adapt the call boundary separately, keeping oracles, operation
-counts and the original checkout for replay.
+by side. The two protocols share all fixtures, timed oracles and operation
+counts. Only the complete call sites differ (`case` or `try`).
 
 ## Evidence gates
 
@@ -69,8 +68,8 @@ counts and the original checkout for replay.
 - Build **all** selected debug, stock `-d:release` and counted release apps
   and run `check` before sampling. Nonzero exits, wrong output, unexpected
   phase jobs or residual occupied heap abort the run. `memory_report.py`
-  checks preflight transcripts, coverage, repetition IDs, operation counts,
-  checksums and separation of metrics; it rejects incomplete runs.
+  checks metadata, counter controls, dependencies, profiles, command coverage,
+  preflight and sample transcripts, counts, checksums and metric separation.
 - [Fixtures](mm/fixtures.nim): `core` uses the in-tree Packed test adapter;
   `json` and `mp` use the actual packages. `value` and `flat` read the same
   two fields as a value and a ref; `write` encodes that ref. `tree` reads
