@@ -24,9 +24,9 @@ from cases import DIRECTIONS, PROBES, PROJECTS, SCALE, formats, project, scale
 
 HERE = Path(__file__).resolve().parent
 PINS = {
-    'sersir': '0ebd5c2fc0f9e8f9c73e92cc9a928e0da95ff3a3',
-    'sersir_json': '2a1791dc895680c7761f3090fc52bab433e8dc63',
-    'sersir_msgpack': '2455c10793cee0bfe4e3e52450c5a18532187221',
+    'sersir': '04bd9c8718e2cd415cfd23434e9f70331131fe33',
+    'sersir_json': 'dee690a24fd93d781e7d66ad1a7637ca4a903ec2',
+    'sersir_msgpack': '10e800b4807b3c09a75a87f027ece8dbb9b6b243',
 }
 NIMONY = 'e5cbbd7794d574cfa4be22057ba1f9c851d80b74'
 TOOLS = 'pluginbuild nimsem hexer dceLive dceEmit arkham lengc cc link'.split()
