@@ -9,7 +9,7 @@ type
   Bindings* = object
     client*: string
     imports: seq[string]
-    prelude, queries, receivers, checks: seq[NifCursor]
+    prelude, queries, addresses, receivers, checks: seq[NifCursor]
   Scope = object
     module, owner, label, role: string
 
@@ -167,12 +167,13 @@ proc unsupported(n: NifCursor; s: Scope): NifCursor =
 # First pass: put a reference in the skeleton and a qualified lookup in a
 # template. Ordinary typed arguments cannot carry a lone template or magic
 # ("must be called"). An untyped argument defers the call but not lookup.
-proc request(c: var Bindings; module: string; n: NifCursor): int =
+proc request(c: var Bindings; module: string; n: NifCursor; checkValue = false): int =
   result = c.queries.len
   if module == "": c.queries.add n
   else: c.queries.add qualified(module, n)
+  if checkValue: c.addresses.add c.queries[^1]
 
-proc reference(c: var Bindings; s: Scope; n: NifCursor; owner = ""): NifCursor =
+proc reference(c: var Bindings; s: Scope; n: NifCursor; owner = ""; callable = false): NifCursor =
   var refNode = createTree()
   refNode.openTree("ssRef", n.info)
   let name = if n.kind == Ident: n.identText else: renderNode(n.firstChild)
@@ -187,9 +188,10 @@ proc reference(c: var Bindings; s: Scope; n: NifCursor; owner = ""): NifCursor =
     let module = if id == s.owner: s.module elif id == systemModule(): "system" else: alias(id)
     refNode.addStrLit id
     refNode.addStrLit module
-    refNode.addIntLit c.request(module, n)
+    refNode.addIntLit c.request(module, n, callable and module == alias(s.owner))
     # The self-module may be shadowed (e.g. const settings in settings.nim).
-    if id == s.owner and s.module != alias(s.owner): refNode.addIntLit c.request("", n)
+    if id == s.owner and s.module != alias(s.owner):
+      refNode.addIntLit c.request("", n, true)
   refNode.closeTree()
   snapshot(refNode)
 
@@ -206,7 +208,7 @@ proc resolvedStructure(n: NifCursor): bool =
 
 proc walk(c: var Bindings; node: NifCursor; s: Scope; callable = false): NifCursor =
   let n = if callable: node.ungroup else: node
-  if n.isProvider: return c.reference(s, n)
+  if n.isProvider: return c.reference(s, n, callable = callable)
   if n.kind != TagLit or n.typeKind in {IT, UT, FT, CT, BoolT} or
       (n.typeKind in {TupleT, ArrayT} and resolvedStructure(n)):
     return n
@@ -292,6 +294,13 @@ proc bindBody*(dest: var NifBuilder; c: Bindings; body: NifCursor) =
                 dest.withTree CallS, q.info:
                   dest.addSubtree q
                   dest.addSymUse arg, q.info
+              # `needTypes` cannot distinguish a proc variable from a routine.
+              # Ask sem for addressable model values in the same dormant body.
+              for q in c.addresses:
+                dest.withTree DiscardS, q.info:
+                  dest.withTree CallS, q.info:
+                    dest.bindSym "addr"
+                    dest.addSubtree q
         for r in c.receivers:
           dest.withTree CallS, r.info:
             dest.bindSym "typeof"
@@ -301,12 +310,20 @@ proc bindBody*(dest: var NifBuilder; c: Bindings; body: NifCursor) =
 type Answers = object
   names, types, receivers: seq[NifCursor]
   declarations: NifCursor
-  applied: seq[SymId]
+  requested, values: seq[SymId]
+  shared: seq[NifCursor]
+  typeOfSym: SymId
+  checked: seq[bool]
   anchor, client: string
   checks, deferred: seq[NifCursor]
 
-proc candidates(a: Answers; n: NifCursor; call: bool): tuple[syms: seq[NifCursor]; local: int; module: string] =
-  result = (syms: @[], local: 0, module: "")
+type Candidates = object
+  syms: seq[NifCursor]
+  local, key: int
+  module: string
+
+proc candidates(a: Answers; n: NifCursor; call: bool): Candidates =
+  result = Candidates()
   var arg = n.firstChild
   skip arg
   skip arg
@@ -318,6 +335,8 @@ proc candidates(a: Answers; n: NifCursor; call: bool): tuple[syms: seq[NifCursor
     skip arg
     var module = arg.stringValue
     skip arg
+    # Each source reference has its own queries, even for identical names.
+    if first: result.key = int(arg.intValue)
     let start = result.syms.len
     while arg.hasMore and arg.kind == IntLit:
       let head = a.names[int(arg.intValue)]
@@ -372,100 +391,158 @@ proc dot(a: var Answers; n: NifCursor): NifCursor =
     field.addSubtree receiver
     field.addSubtree arg
   result = snapshot(field)
-  a.checks.verify(result, ".", label)
+  if not a.checked[index]:
+    a.checked[index] = true
+    a.checks.verify(result, ".", label)
 
 proc replace(dest: var NifBuilder; a: var Answers; n: NifCursor; call = false)
 
-proc bindCall(dest: var NifBuilder; a: var Answers; n: NifCursor) =
-  var head = n.firstChild
-  if head.kind == TagLit and head.tagText == "ssDot": head = a.dot(head)
-  var name = head
-  if head.exprKind == AtX: name = head.firstChild
-  if name.kind == TagLit and name.tagText == "ssDot": name = a.dot(name)
-  var args = n.firstChild
-  skip args
-  var tail = createTree()
-  tail.withTree StmtsS, n.info:
-    while args.hasMore:
-      tail.replace(a, args)
-      skip args
-  let params = snapshot(tail)
-  template plainCall() =
-    dest.withTree CallS, n.info:
-      dest.replace(a, head)
-      for param in params.children: dest.addSubtree param
+proc arguments(a: var Answers; node: NifCursor): NifCursor =
+  # Bind once, before copying any alternatives. Type arguments can contain
+  # arbitrary nested calls too, e.g. some[typeof(1 + 2)](1).
+  var arg = node.firstChild
+  skip arg
+  var tree = createTree()
+  tree.withTree StmtsS, node.info:
+    while arg.hasMore:
+      tree.replace(a, arg)
+      skip arg
+  snapshot(tree)
+
+type BoundCall = object
+  info: LineInfo
+  params, types: NifCursor
+
+proc emit(dest: var NifBuilder; call: BoundCall; head: NifCursor) =
+  dest.withTree CallS, call.info:
+    if call.types.hasMore:
+      dest.withTree AtX, call.types.info:
+        dest.addSubtree head
+        for typ in call.types.children: dest.addSubtree typ
+    else: dest.addSubtree head
+    for param in call.params.children: dest.addSubtree param
+
+proc controls(call: BoundCall): seq[NifCursor] =
+  var marker = createTree()
+  if call.types.hasMore: marker.bindSym "ssExplicit"
+  else: marker.bindSym "ssExact"
+  result = @[]
+  for sym in snapshot(marker).children: result.add sym
+  for param in call.params.children:
+    if param.otherKind == VvU:
+      var labels = createTree()
+      if call.types.hasMore: labels.bindSym "ssExplicitLabels"
+      else: labels.bindSym "ssLabels"
+      for sym in snapshot(labels).children: result.add sym
+      break
+
+proc prefer(a: var Answers; call: BoundCall; name: NifCursor; found: Candidates): NifCursor =
+  # Select a *declaration*, not a value. A checked template reopens even a
+  # closed choice. Only the winning untyped template reaches the caller,
+  # with no ranking probes left in its body.
+  let local = found.syms[0 ..< found.local]
+  let library = found.syms[found.local .. ^1]
+  let control = call.controls()
+  let id = genSym()
+  var select = createTree()
+  select.withTree CallS, call.info:
+    select.bindSym "ssPrefer"
+    for group in [local, library, control, local & control, library & control]:
+      select.emit(call, a.choice(name, group, true))
+    for group in [local, library, found.syms]:
+      select.withTree StmtsS, call.info:
+        select.withTree TemplateS, call.info:
+          select.addSymDef id, call.info
+          select.addEmptyNode3()
+          select.withTree ParamsU, call.info: discard
+          select.withTree UntypedT, call.info: discard
+          select.withTree PragmasU, call.info:
+            select.withTree UntypedP, call.info: discard
+          select.addEmptyNode()
+          select.withTree StmtsS, call.info:
+            select.emit(call, a.choice(name, group, true))
+  a.deferred.add snapshot(select)
+  var use = createTree()
+  use.withTree CallS, call.info: use.addSymUse id, call.info
+  snapshot(use)
+
+proc bindTypeOf(a: var Answers; call: BoundCall; head: NifCursor): NifCursor =
+  # Nimony can recheck an explicit type argument more than once per call.
+  # Name the *type*, never the value, so nested f[typeof(...)] stays cheap.
+  let id = genSym()
+  var decl = createTree()
+  decl.withTree TypeS, call.info:
+    decl.addSymDef id, call.info
+    decl.addEmptyNode3()
+    decl.emit(call, head)
+  a.deferred.add snapshot(decl)
+  var use = createTree()
+  use.addSymUse id, call.info
+  snapshot(use)
+
+proc valueHead(found: Candidates; name: NifCursor): NifCursor =
+  # A proc variable shadows imported routines. Keeping it inside a choice
+  # crashes derefs. On self fallback use a computed callee so the argument
+  # type cannot introduce a different routine.
+  if found.module != "": return qualified(found.module, name.firstChild)
+  var value = createTree()
+  value.withTree DerefX, name.info:
+    value.withTree AddrX, name.info: value.addSubtree found.syms[0]
+  snapshot(value)
+
+proc bindArgs(a: var Answers; n: NifCursor): BoundCall =
+  result = BoundCall(info: n.info, params: a.arguments(n))
+  if n.firstChild.exprKind == AtX: result.types = a.arguments(n.firstChild)
+
+proc bindCall(dest: var NifBuilder; a: var Answers; n, head: NifCursor) =
+  let name = if head.tagText == "ssDot": a.dot(head) else: head
   if name.kind != TagLit or name.tagText != "ssRef":
-    plainCall()
+    dest.emit(a.bindArgs(n), name)
     return
   let found = a.candidates(name, true)
-  if head.exprKind == AtX and found.syms.len > 0:
-    # Id[T](v) and pick[T](v) parse alike. A conversion needs the type
-    # itself; a routine specialization needs the closed-choice guard.
+  # The same source call can occur in a specialization check, a diagnostic
+  # probe and the default. Share its bound syntax, not its evaluation.
+  if a.shared[found.key].hasMore:
+    dest.addSubtree a.shared[found.key]
+    return
+  let call = a.bindArgs(n)
+  if found.syms.len > 0:
     let id = found.syms[0].symId
+    if not call.types.hasMore:
+      if found.syms.len == 1 and id == a.typeOfSym:
+        a.shared[found.key] = a.bindTypeOf(call, found.syms[0])
+        dest.addSubtree a.shared[found.key]
+        return
+      if found.syms.len == 1 and found.module != "":
+        dest.emit(call, qualified(found.module, name.firstChild))
+        return
+      if id in a.values:
+        dest.emit(call, found.valueHead(name))
+        return
+    # T(x), T() and T[U](x) take a type, never a guarded set of routines.
     if not a.declarations.firstChild.hasMore:
-      if id notin a.applied: a.applied.add id
-    elif findTypeDecl(a.declarations, id).hasMore:
-      plainCall()
+      if id notin a.requested: a.requested.add id
+      return # This pass only collects requests; arguments have been visited.
+    if findTypeDecl(a.declarations, id).hasMore:
+      dest.emit(call, found.syms[0])
       return
-  let mixed = found.local > 0 and found.local < found.syms.len and
-    moduleId(found.syms[0].symText) != a.client
-  template emit(dest: var NifBuilder; syms: untyped) =
-    dest.withTree CallS, n.info:
-      if head.exprKind == AtX:
-        dest.withTree AtX, head.info:
-          dest.addSubtree a.choice(name, syms, true)
-          var typ = head.firstChild
-          skip typ
-          while typ.hasMore:
-            dest.replace(a, typ)
-            skip typ
-      elif not mixed and syms.len == 1 and found.module != "":
-        dest.addSubtree qualified(found.module, name.firstChild)
-      else: dest.addSubtree a.choice(name, syms, true)
-      for param in params.children: dest.addSubtree param
-  if mixed:
-    # Keep one definition per nested call. Copying an entire nested probe
-    # into each alternative would grow exponentially with nesting depth.
-    let local = found.syms[0 ..< found.local]
-    let library = found.syms[found.local .. ^1]
-    var marker = createTree()
-    if head.exprKind == AtX: marker.bindSym "ssExplicit"
-    else: marker.bindSym "ssExact"
-    var control: seq[NifCursor] = @[]
-    for sym in snapshot(marker).children: control.add sym
-    for param in params.children:
-      if param.otherKind == VvU:
-        var labels = createTree()
-        if head.exprKind == AtX: labels.bindSym "ssExplicitLabels"
-        else: labels.bindSym "ssLabels"
-        for sym in snapshot(labels).children: control.add sym
-        break
-    let id = genSym()
-    var runner = createTree()
-    runner.withTree TemplateS, n.info:
-      runner.addSymDef id, n.info
-      runner.addEmptyNode3()
-      runner.withTree ParamsU, n.info: discard
-      runner.withTree UntypedT, n.info: discard
-      runner.addEmptyNode2()
-      runner.withTree StmtsS, n.info:
-        runner.withTree CallS, n.info:
-          runner.bindSym "ssPrefer"
-          emit(runner, local)
-          emit(runner, library)
-          emit(runner, control)
-          emit(runner, local & control)
-          emit(runner, library & control)
-          emit(runner, found.syms)
-    a.deferred.add snapshot(runner)
-    dest.withTree CallS, n.info: dest.addSymUse id, n.info
-  else: emit(dest, found.syms)
+  if found.local > 0 and found.local < found.syms.len and moduleId(found.syms[0].symText) != a.client:
+    a.shared[found.key] = a.prefer(call, name, found)
+    dest.addSubtree a.shared[found.key]
+  else:
+    dest.emit(call, a.choice(name, found.syms, true))
 
 proc replace(dest: var NifBuilder; a: var Answers; n: NifCursor; call = false) =
-  if n.kind != TagLit: dest.addSubtree n
-  elif n.tagText == "call" and n.firstChild.kind == TagLit and n.firstChild.tagText in ["at", "ssRef", "ssDot"]:
-    dest.bindCall(a, n)
-  elif n.tagText == "ssDot":
+  if n.kind != TagLit:
+    dest.addSubtree n
+    return
+  if n.tagText == "call":
+    var head = n.firstChild
+    if head.exprKind == AtX: head = head.firstChild
+    if head.kind == TagLit and head.tagText in ["ssRef", "ssDot"]:
+      dest.bindCall(a, n, head)
+      return
+  if n.tagText == "ssDot":
     let value = a.dot(n)
     dest.replace(a, value, call)
   elif n.tagText == "ssRef":
@@ -486,24 +563,44 @@ proc resolveExpr*(input, defs: NifCursor): NifBuilder =
   var body = args.firstChild.firstChild
   skip body
   skip args
-  for item in args.firstChild.asRoutine.body.children:
-    if item.stmtKind == CallS: a.names.add item.firstChild
-    else: a.names.add item
+  let lookup = args.firstChild.asRoutine
+  let param = lookup.params.firstChild.asLocal.name.symId
+  for item in lookup.body.children:
+    if item.stmtKind == DiscardS:
+      let address = item.firstChild
+      if address.exprKind == AddrX and address.firstChild.kind == Symbol:
+        a.values.add address.firstChild.symId
+    else:
+      var head = item
+      if item.stmtKind == CallS:
+        # A shadowed module turns m.f(arg) into f(m, arg). Only accept
+        # the original query shape; otherwise try the self-lookup fallback.
+        var arg = item.firstChild
+        skip arg
+        if arg.hasMore and arg.kind == Symbol and arg.symId == param:
+          skip arg
+          if not arg.hasMore: head = item.firstChild
+      a.names.add head
+  a.shared = newSeq[NifCursor](a.names.len)
+  var intrinsic = createTree()
+  intrinsic.bindSym "typeof"
+  a.typeOfSym = snapshot(intrinsic).symId
   skip args
   while args.hasMore:
     a.types.add args
     skip args
     a.receivers.add args
     skip args
+  a.checked = newSeq[bool](a.receivers.len)
   var resolved = createTree()
   resolved.replace(a, body)
-  if a.applied.len > 0:
+  if a.requested.len > 0:
     # needTypes omits routines. Include a known type so even an all-routine
     # batch has a distinguishable second round.
     var known = createTree()
     known.bindSym "Opt"
-    a.applied.add snapshot(known).symId
-    return needTypes(a.applied)
+    a.requested.add snapshot(known).symId
+    return needTypes(a.requested)
   result = createTree()
   result.withTree StmtsS, input.info:
     if a.anchor != "":
