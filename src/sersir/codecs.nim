@@ -15,24 +15,32 @@ proc serialize*[S: Serializer](s: var S; x: string) {.raises: SerdeFailure.} =
 proc deserialize*[D: Deserializer](d: var D; t: typedesc[string]): string {.raises: SerdeFailure.} =
   d.readString()
 
+func ownedText(x: openArray[char]): string =
+  result = ""
+  result.add x
+
 proc serialize*[S: Serializer](s: var S; x: openArray[char]) {.untyped, raises: SerdeFailure.} =
   ## Borrow for this call. Never assume an arbitrary slice is pre-escaped.
   when compiles(s.writeChars(x)): s.writeChars(x)
   else:
-    var text = ""
-    text.add x
-    s.writeString(text)
+    s.writeString(ownedText(x))
+
+proc writeSequence[S: Serializer; T: Serializable[S]](s: var S; x: openArray[T]) {.raises: SerdeFailure.} =
+  s.beginSeq(x.len)
+  var i = 0
+  while i < x.len:
+    atPath($i):
+      s.writeElement(i)
+      serialize(s, x[i])
+    inc i
+  s.endSeq()
 
 proc writeItems[S: Serializer; T: Serializable[S]](s: var S; x: openArray[T]) {.untyped, raises: SerdeFailure.} =
-  when T is byte and compiles(s.writeBytes(x)):
-    s.writeBytes(x)
-  else:
-    s.beginSeq(x.len)
-    for i in 0 ..< x.len:
-      atPath($i):
-        s.writeElement(i)
-        serialize(s, x[i])
-    s.endSeq()
+  when T is byte:
+    when compiles(s.writeBytes(x)):
+      s.writeBytes(x)
+      return
+  writeSequence(s, x)
 
 proc serialize*[S: Serializer](s: var S; x: openArray[byte]) {.raises: SerdeFailure.} =
   writeItems(s, x)
@@ -52,15 +60,20 @@ proc deserialize*[D: Deserializer; T: Deserializable[D]](d: var D; t: typedesc[O
 proc serialize*[S: Serializer; T: Serializable[S]](s: var S; x: seq[T]) {.raises: SerdeFailure.} =
   writeItems(s, x.toOpenArray())
 
-proc deserialize*[D: Deserializer; T: Deserializable[D]](d: var D; t: typedesc[seq[T]]): seq[T]
-    {.untyped, raises: SerdeFailure.} =
-  when T is byte and compiles(d.readBytes()): return d.readBytes()
+proc readSequence[D: Deserializer; T: Deserializable[D]](d: var D; t: typedesc[T]): seq[T]
+    {.raises: SerdeFailure.} =
   result = @[]
   let count = d.openSeq()
   while d.nextElement(result.len, count):
     atPath($result.len):
       result.add deserialize(d, T)
   d.closeSeq()
+
+proc deserialize*[D: Deserializer; T: Deserializable[D]](d: var D; t: typedesc[seq[T]]): seq[T]
+    {.untyped, raises: SerdeFailure.} =
+  when T is byte:
+    when compiles(d.readBytes()): return d.readBytes()
+  result = readSequence(d, T)
 
 # A callback reads one contiguous value. Its result must not borrow the
 # argument: a stream or an escaped token may need temporary storage.
@@ -104,44 +117,53 @@ proc finishFixed[D: Deserializer](d: var D; index, count: int) {.raises: SerdeFa
   d.closeSeq()
 
 proc serialize*[S: Serializer; N: static[int]; T: Serializable[S]](s: var S; x: array[N, T])
-    {.untyped, raises: SerdeFailure.} =
+    {.raises: SerdeFailure.} =
   s.beginSeq(N)
-  for i in 0 ..< N:
+  var i = 0
+  while i < N:
     atPath($i):
       s.writeElement(i)
       serialize(s, x[i])
-  s.endSeq()
-
-proc deserialize*[D: Deserializer; N: static[int]; T: Deserializable[D] and HasDefault](d: var D;
-    t: typedesc[array[N, T]]): array[N, T] {.untyped, raises: SerdeFailure.} =
-  result = default(array[N, T])
-  let count = d.openSeq()
-  for i in 0 ..< N:
-    atPath($i):
-      d.requireItem(i, count)
-      result[i] = deserialize(d, T)
-  d.finishFixed(N, count)
-
-proc serialize*[S: Serializer; T: tuple](s: var S; x: T) {.untyped, raises: SerdeFailure.} =
-  var n = 0
-  for field in fields(x): inc n
-  s.beginSeq(n)
-  var i = 0
-  for field in fields(x):
-    atPath($i):
-      s.writeElement(i)
-      serialize(s, field)
     inc i
   s.endSeq()
 
+proc deserialize*[D: Deserializer; N: static[int]; T: Deserializable[D] and HasDefault](d: var D;
+    t: typedesc[array[N, T]]): array[N, T] {.raises: SerdeFailure.} =
+  result = default(array[N, T])
+  let count = d.openSeq()
+  var i = 0
+  while i < N:
+    atPath($i):
+      d.requireItem(i, count)
+      result[i] = deserialize(d, T)
+    inc i
+  d.finishFixed(N, count)
+
+# Nimony expands fields() in the instantiating module, even in a checked
+# generic. Only the element codec needs that scope.
+proc countItem(index: var int) {.inline.} = inc index
+func indexName(index: int): string = $index
+
+proc serialize*[S: Serializer; T: tuple](s: var S; x: T) {.raises: SerdeFailure.} =
+  var n = 0
+  for field in fields(x): countItem(n)
+  s.beginSeq(n)
+  var i = 0
+  for field in fields(x):
+    atPath(indexName(i)):
+      s.writeElement(i)
+      serialize(s, field)
+    countItem(i)
+  s.endSeq()
+
 proc deserialize*[D: Deserializer; T: tuple and HasDefault](d: var D; t: typedesc[T]): T
-    {.untyped, raises: SerdeFailure.} =
+    {.raises: SerdeFailure.} =
   result = default(T)
   let count = d.openSeq()
   var i = 0
   for field in fields(result):
-    atPath($i):
-      d.requireItem(i, count)
+    atPath(indexName(i)):
+      requireItem(d, i, count)
       field = deserialize(d, typeof(field))
-    inc i
+    countItem(i)
   d.finishFixed(i, count)

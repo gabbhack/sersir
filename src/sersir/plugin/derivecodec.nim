@@ -140,8 +140,8 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   if anchor.kind != StrLit: bad(input, "expected registration site")
   let schema = analyze(model, defs, hierarchy, origin, direction, anchor.stringValue)
   result = createTree()
-  # The symbol for an import (including system) belongs to the module
-  # doing the importing, even inside an instantiated untyped procedure.
+  # A local type in the specialized body belongs to the instantiating
+  # module, independently of any names imported there.
   skip anchor
   if anchor.kind != Symbol: bad(input, "expected instantiation module")
   result.generate(schema, writing, moduleId(anchor.symText))

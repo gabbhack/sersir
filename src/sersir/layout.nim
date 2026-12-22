@@ -4,8 +4,8 @@ import sersir/[protocol, codecs]
 
 template requireNamed*(adapter: untyped) {.untyped.} =
   ## Generated codecs use this guard before a shape-changing operation.
-  when not compiles(adapter.namedFields()):
-    reject(unsupportedValue, "this schema needs a named record format")
+  when compiles(adapter.namedFields()): discard
+  else: reject(unsupportedValue, "this schema needs a named record format")
 
 template ignoreValue*(reader: untyped) {.untyped.} =
   when compiles(reader.skipValue()): reader.skipValue()
@@ -15,7 +15,7 @@ template ignoreValue*(reader: untyped) {.untyped.} =
 # default(T). Unlike std/opt.some and pattern extraction, both boundaries
 # consume their arguments, so sequences pass through without a deep copy.
 type FieldSlot[T] = object
-  # Grouped slots use array defaults. Never ask the client for default(bool).
+  # The inactive branch never asks for default(bool) or default(T).
   case ready: bool = false
   of false: discard
   of true: value: T
@@ -26,7 +26,13 @@ func present*[T](slot: FieldSlot[T]): bool = slot.ready
 
 # Wide readers check before moving. No default(T), implicit copy, or
 # unchecked branch access, even if assertions are disabled.
-func emptySlots*[N: static[int]; T](): array[N, FieldSlot[T]] = default(array[N, FieldSlot[T]])
+func emptySlots*[N: static[int]; T](): array[N, FieldSlot[T]] {.inline, noinit, nodestroy.} =
+  # The same initialization contract as system.default(array), but the
+  # initializer here is closed. Assign every element before returning.
+  var i = 0
+  while i < N:
+    result[i] = emptySlot(T)
+    inc i
 func supplied*[T](slot: FieldSlot[T]): bool = slot.ready
 func supplied*[T](slot: FieldSlot[Opt[T]]): bool = true
 
@@ -46,8 +52,10 @@ proc requireFields*(ready: openArray[bool]; keys: openArray[string]) {.raises: S
     if not ready[i]: missing(keys[i])
 
 proc requireFields*[T](slots: openArray[FieldSlot[T]]; keys: openArray[string]) {.raises: SerdeFailure.} =
-  for i in 0 ..< slots.len:
+  var i = 0
+  while i < slots.len:
     if not slots[i].ready: missing(keys[i])
+    inc i
 
 proc takeField*[T](slot: sink FieldSlot[T]; key: string): T {.raises: SerdeFailure.} =
   if slot.ready: result = slot.value
@@ -69,26 +77,33 @@ proc openVariant*[S: Serializer](s: var S; name: string; index: int) {.untyped, 
 proc closeVariant*[S: Serializer](s: var S) {.untyped, raises: SerdeFailure.} =
   when compiles(s.namedFields()): s.endRecord()
 
+# Only protocol calls require deferred lookup. Match and validate the tag
+# here, not in the instantiating module's overload sets.
+proc namedTag(key: string; names: openArray[string]): int {.raises: SerdeFailure.} =
+  for i in 0 ..< names.len:
+    if names[i] == key: return i
+  atPath(key): reject(invalidValue, "unknown constructor")
+
+proc ordinalTag(tag: int64; names: openArray[string]): int {.raises: SerdeFailure, inline.} =
+  if tag < 0 or tag >= int64(names.len): reject(invalidValue, "unknown constructor index")
+  result = int(tag)
+
+proc extraTag(name, key: string) {.raises: SerdeFailure, noreturn.} =
+  atPath(key):
+    if name == key: reject(duplicateField, "duplicate constructor")
+    reject(invalidValue, "multiple constructors")
+
 proc readVariant*[D: Deserializer](d: var D; names: openArray[string]): int {.untyped, raises: SerdeFailure.} =
   when compiles(d.namedFields()):
     d.openRecord()
     case d.nextField(0, 1)
-    of ByName(key):
-      for i in 0 ..< names.len:
-        if names[i] == key: return i
-      atPath(key): reject(invalidValue, "unknown constructor")
+    of ByName(key): result = namedTag(key, names)
     else: reject(missingField, "expected constructor name")
-  else:
-    let tag = d.readInt()
-    if tag < 0 or tag >= int64(names.len): reject(invalidValue, "unknown constructor index")
-    result = int(tag)
+  else: result = ordinalTag(d.readInt(), names)
 
 proc finishVariant*[D: Deserializer](d: var D; name: string) {.untyped, raises: SerdeFailure.} =
   when compiles(d.namedFields()):
     case d.nextField(1, 1)
     of NoField(): d.closeRecord()
-    of ByName(key):
-      atPath(key):
-        if name == key: reject(duplicateField, "duplicate constructor")
-        reject(invalidValue, "multiple constructors")
+    of ByName(key): extraTag(name, key)
     else: reject(invalidValue, "unexpected constructor index")

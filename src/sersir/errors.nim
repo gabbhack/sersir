@@ -30,10 +30,14 @@ func segment(name: string): string =
     of '/': result.add "~1"
     else: result.add c
 
+proc prepend(e: SerdeFailure; name: string) =
+  # Keep concatenation out of the untyped caller's overload set.
+  e.path = segment(name) & e.path
+
 template atPath*(name, body: untyped) {.untyped.} =
   # Build the path only on failure, never on a successful traversal.
   try:
     body
   except SerdeFailure as e:
-    e.path = segment(name) & e.path
+    prepend(e, name)
     raise e
