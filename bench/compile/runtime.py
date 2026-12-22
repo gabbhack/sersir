@@ -7,12 +7,13 @@ import json
 import os
 import platform
 import re
+import shutil
 import subprocess as sp
 import tempfile
 from pathlib import Path
 
 from cases import scale
-from run import PINS, NIMONY, add_roots, core_commit, export_sources, pinned_compiler
+from run import NIMONY, add_revisions, export_sources, pinned_compiler, revisions
 
 BENCHES = [  # project, fixture, source, defines
     ('sersir', 'core', 'codecs', []),
@@ -20,6 +21,7 @@ BENCHES = [  # project, fixture, source, defines
     ('sersir_json', 'slice-keys', 'strings', []),
     ('sersir_msgpack', 'mp', 'records', []),
     ('sersir', 'json', 'readers', []),
+    ('sersir', 'traversal', 'traversal', []),
 ]
 FLAGS = ['-d:release', '-d:nimTypeNames', '--mm:./bench/counted.nim']
 ROW = re.compile(r'([^\t]+)\t(\d+) ns/op\t(\d+) allocations / (\d+) ops\tchecksum=(\d+)')
@@ -57,16 +59,23 @@ def fixtures():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('out', type=Path)
-    parser.add_argument('--core-ref', default='HEAD')
     parser.add_argument('--reps', type=int, default=5)
-    add_roots(parser)
+    labels = [label for _, label, _, _ in BENCHES]
+    parser.add_argument('--fixtures', nargs='+', choices=labels,
+                        default=[label for label in labels if label != 'traversal'],
+                        help='fixtures to run (default: all except traversal)')
+    add_revisions(parser, 'HEAD')
     args = parser.parse_args()
     if args.reps <= 0:
         parser.error('Choose a positive repetition count')
+    if len(set(args.fixtures)) != len(args.fixtures):
+        parser.error('Choose each fixture only once')
+    benches = [b for b in BENCHES if b[1] in args.fixtures]
     compiler = pinned_compiler()
-    revisions = dict(before=PINS['sersir'], after=core_commit(args.sersir, args.core_ref))
+    versions = revisions(args, paired=True)
     args.out.mkdir(parents=True)
-    meta = dict(revisions=revisions, pins=PINS, nimony=NIMONY, flags=FLAGS, fixtures=BENCHES, reps=args.reps,
+    meta = dict(revisions={k: pins['sersir'] for k, pins in versions.items()},
+                pins=versions['before'], nimony=NIMONY, flags=FLAGS, fixtures=benches, reps=args.reps,
                 system=platform.platform(), affinity=sorted(os.sched_getaffinity(0)),
                 cc=sp.check_output(['cc', '--version'], text=True).splitlines()[0])
     (args.out / 'meta.json').write_text(json.dumps(meta, indent=2) + '\n')
@@ -75,13 +84,17 @@ def main():
         writer.writerow(['rep', 'version', 'backend', 'fixture', 'case', 'ns', 'allocs', 'ops', 'checksum'])
         bins = {}
         env = dict(os.environ, XDG_CACHE_HOME=tmp + '/xdg')
-        for version, revision in revisions.items():
+        for version, pins in versions.items():
             root = Path(tmp) / version
-            export_sources(root, vars(args), ('src', 'tests', 'bench'), dict(PINS, sersir=revision))
-            (root / 'sersir/bench/readers.nim').write_text(fixtures())
-            paths = ['--path:' + str(root / key / 'src') for key in PINS] + ['--path:tests']
+            export_sources(root, vars(args), ('src', 'tests', 'bench'), pins)
+            # Supply identical fixtures even when the measured checkout predates them.
+            if 'json' in args.fixtures:
+                (root / 'sersir/bench/readers.nim').write_text(fixtures())
+            if 'traversal' in args.fixtures:
+                shutil.copyfile(Path(__file__).with_name('traversal.nim'), root / 'sersir/bench/traversal.nim')
+            paths = ['--path:' + str(root / key / 'src') for key in pins] + ['--path:tests']
             for backend in ('c', 'n'):
-                for repo, fixture, source, defines in BENCHES:
+                for repo, fixture, source, defines in benches:
                     exe = root / (backend + '-' + fixture)
                     bins[version, backend, fixture] = exe
                     print('Build', version, backend, fixture, flush=True)
@@ -90,8 +103,8 @@ def main():
         checks = {}
         for rep in range(1, args.reps + 1):
             for backend in ('c', 'n'):
-                for _, fixture, _, _ in BENCHES:
-                    for version in (revisions if rep % 2 else reversed(revisions)):
+                for _, fixture, _, _ in benches:
+                    for version in (versions if rep % 2 else reversed(versions)):
                         output = sp.check_output([bins[version, backend, fixture]], text=True)
                         if not output:
                             raise ValueError(f'No samples: {fixture}')

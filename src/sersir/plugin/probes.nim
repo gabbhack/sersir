@@ -35,13 +35,18 @@ template converts(probe: untyped): bool {.untyped.} =
   else: false
 
 template ssPrefer*(own, library, control, ownProbe, libraryProbe, useOwn, useLibrary, both: untyped) {.untyped.} =
-  when not compiles(own): both
-  elif not compiles(library): useOwn
-  elif not compiles(control):
-    useOwn
-    {.error: "sersir: unsupported mixed overload; use a model-local factory".}
-  elif not converts(ownProbe): useOwn
-  elif not converts(libraryProbe): useLibrary
-  else:
-    useOwn
-    {.error: "sersir: competing conversions; use a model-local factory".}
+  # Positive tests only: an untyped template's `not` is overloadable.
+  when compiles(own):
+    when compiles(library):
+      when compiles(control):
+        when converts(ownProbe):
+          when converts(libraryProbe):
+            useOwn
+            {.error: "sersir: competing conversions; use a model-local factory".}
+          else: useLibrary
+        else: useOwn
+      else:
+        useOwn
+        {.error: "sersir: unsupported mixed overload; use a model-local factory".}
+    else: useOwn
+  else: both

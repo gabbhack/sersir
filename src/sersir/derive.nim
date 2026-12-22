@@ -2,7 +2,7 @@
 import sersir/[core, borrow, layout]
 import sersir/plugin/[markers, probes]
 from std/result import Result, Ok, Err
-export markers except ssWriteBody, ssReadBody, ssCheckBinding, ssBindExpr
+export markers except CodecSite, ssWriteBody, ssReadBody, ssCheckBinding, ssBindExpr
 export core, borrow, Result, Ok, Err
 
 # Structural concept lookup also considers client procedures. A matching
@@ -16,14 +16,16 @@ template readFlag[T, R](model: typedesc[T]; token: typedesc[R]): typedesc
 
 # Concepts inspect signatures, not bodies. The plugin returns Registration only when
 # the model opts into that direction. Never install a catch-all object codec.
-proc ssWriteFlag*[T: object](x: T): writeFlag(T, Registration) {.untyped.} =
-  default(writeFlag(T, Registration))
-proc ssReadFlag*[T: object](x: T): readFlag(T, Registration) {.untyped.} =
-  default(readFlag(T, Registration))
-proc ssWriteFlag*[T: object](x: ref T): writeFlag(ref T, Registration) {.untyped.} =
-  default(writeFlag(ref T, Registration))
-proc ssReadFlag*[T: object](x: ref T): readFlag(ref T, Registration) {.untyped.} =
-  default(readFlag(ref T, Registration))
+# Pass (T,) rather than T: a tuple typedesc has no module of attached
+# model operations. The plugin unwraps it without instantiating a value.
+proc ssWriteFlag*[T: object](x: T): writeFlag((T, ), Registration) {.untyped.} =
+  default(writeFlag((T, ), Registration))
+proc ssReadFlag*[T: object](x: T): readFlag((T, ), Registration) {.untyped.} =
+  default(readFlag((T, ), Registration))
+proc ssWriteFlag*[T: object](x: ref T): writeFlag((ref T, ), Registration) {.untyped.} =
+  default(writeFlag((ref T, ), Registration))
+proc ssReadFlag*[T: object](x: ref T): readFlag((ref T, ), Registration) {.untyped.} =
+  default(readFlag((ref T, ), Registration))
 
 type
   WriteMarked = concept
@@ -33,11 +35,11 @@ type
 
 proc serialize*[ssAdapter: Serializer; T: WriteMarked](ssWriter: var ssAdapter; ssObj: T)
     {.untyped, raises: SerdeFailure.} =
-  ssWriteBody(T, "", system)
+  ssWriteBody((T, ), "", CodecSite[T])
 
 proc deserialize*[ssAdapter: Deserializer; T: ReadMarked](ssReader: var ssAdapter; ssType: typedesc[T]): T
     {.untyped, raises: SerdeFailure.} =
-  ssReadBody(T, "", system)
+  ssReadBody((T, ), "", CodecSite[T])
 
 # Register named types, generic families or individual specializations.
 # Emit only the requested overloads; instantiate bodies on demand.

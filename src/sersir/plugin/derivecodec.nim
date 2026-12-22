@@ -92,8 +92,11 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   if op == "ssBindExpr": return resolveExpr(input, defs)
   if op in ["deriveSerde", "deriveSerialize", "deriveDeserialize"]:
     return registerModels(input, defs, op)
-  let model = callArgs(input)
-  var anchor = model
+  # A structural tuple has no nominal owner to contribute attached
+  # overloads. Direct requests can also pass the model type itself.
+  let request = callArgs(input)
+  let model = if request.typeKind == TupleT: request.firstChild else: request
+  var anchor = request
   skip anchor
   let origin = markerModule()
   let writing = op in ["writeFlag", "ssWriteBody"]
@@ -140,8 +143,8 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   if anchor.kind != StrLit: bad(input, "expected registration site")
   let schema = analyze(model, defs, hierarchy, origin, direction, anchor.stringValue)
   result = createTree()
-  # The symbol for an import (including system) belongs to the module
-  # doing the importing, even inside an instantiated untyped procedure.
+  # The compiler owns the CodecSite[T] instance in the specializing
+  # module. Reuse its module suffix; no import-name lookup is needed.
   skip anchor
   if anchor.kind != Symbol: bad(input, "expected instantiation module")
   result.generate(schema, writing, moduleId(anchor.symText))

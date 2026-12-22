@@ -30,6 +30,26 @@ proc line(c: var Code; indent: int; text: string) =
   c.text.add text
   c.text.add '\n'
 
+# These operations have fixed operand types. Emit Nimony primitives, not
+# calls (including implicit [] / []= calls) or a copy of every overload of
+# e.g. `==` at every use. Only the skeleton reaches this point; brackets on
+# routines are generic applications, brackets on local arrays are indexing.
+proc primitive(n: NifCursor; c: Code): NimonyExpr =
+  if n.exprKind in {AtX, InfixX, PrefixX} and n.firstChild.kind == Ident:
+    let op = n.firstChild.identText
+    if n.exprKind == AtX:
+      if c.inBody and c.locals.hasKey(op): return ArratX
+    else:
+      case op
+      of "==": return EqX
+      of "<": return LtX
+      of "<=": return LeX
+      of "not": return NotX
+      of "and": return AndX
+      of "or": return OrX
+      else: discard
+  result = NoExpr
+
 proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false) =
   if n.kind == Ident and n.identText.startsWith("ssNif"):
     var i = 0
@@ -42,23 +62,38 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
   elif n.kind == Ident:
     # Bind only the skeleton. Preserve open lookup for adapter operations and
     # value codecs; never walk substituted user expressions as generated code.
+    # A bound symbol alone still admits operations attached to a model
+    # or adapter. Slot consumers take only library types (FieldSlot, etc.).
+    template libraryCall(op: untyped) {.untyped.} =
+      dest.withTree CchoiceX, n.info:
+        c.bindings.protect(dest, n.info)
+        dest.bindSym op
     case n.identText
+    of "true":
+      dest.withTree TrueX, n.info: discard
+    of "false":
+      dest.withTree FalseX, n.info: discard
+    of "compiles": dest.bindSym "compiles"
+    of "declared": dest.bindSym "declared"
+    of "typeof": dest.bindSym "typeof"
+    of "typedesc": dest.bindSym "typedesc"
+    of "CodecSite": dest.bindSym "CodecSite"
     of "ssWriteBody": dest.bindSym "ssWriteBody"
     of "ssReadBody": dest.bindSym "ssReadBody"
     of "emptySlots": dest.bindSym "emptySlots"
     of "supplied": dest.bindSym "supplied"
     of "requireFields": dest.bindSym "requireFields"
     of "takeReady": dest.bindSym "takeReady"
-    of "emptySlot": dest.bindSym "emptySlot"
-    of "filled": dest.bindSym "filled"
+    of "emptySlot": libraryCall("emptySlot")
+    of "filled": libraryCall("filled")
     of "present": dest.bindSym "present"
     of "takeField": dest.bindSym "takeField"
-    of "requireNamed": dest.bindSym "requireNamed"
-    of "ignoreValue": dest.bindSym "ignoreValue"
-    of "openVariant": dest.bindSym "openVariant"
-    of "closeVariant": dest.bindSym "closeVariant"
-    of "readVariant": dest.bindSym "readVariant"
-    of "finishVariant": dest.bindSym "finishVariant"
+    of "requireNamed": libraryCall("requireNamed")
+    of "ignoreValue": libraryCall("ignoreValue")
+    of "openVariant": libraryCall("openVariant")
+    of "closeVariant": libraryCall("closeVariant")
+    of "readVariant": libraryCall("readVariant")
+    of "finishVariant": libraryCall("finishVariant")
     of "atPath": dest.bindSym "atPath"
     of "reject": dest.bindSym "reject"
     of "SerdeFailure": dest.bindSym "SerdeFailure"
@@ -69,6 +104,12 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
     of "unknownField": dest.bindSym "unknownField"
     of "invalidValue": dest.bindSym "invalidValue"
     else: dest.addSubtree n
+  elif n.exprKind == CmdX and n.firstChild.kind == Ident and n.firstChild.identText == "inc":
+    var arg = n.firstChild
+    skip arg
+    dest.withTree IncS, n.info:
+      dest.bindSym "int"
+      dest.splice(arg, c)
   elif c.inBody and n.stmtKind in {LetS, VarS, ConstS}:
     # Only the skeleton declares locals. Each layout (and each repeated
     # constructor branch) gets fresh symbols, never identifiers in scope
@@ -86,6 +127,16 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
     c.scope.add (name, c.locals.getOrDefault(name))
     c.locals[name] = symbol
   elif n.kind == TagLit:
+    let op = primitive(n, c)
+    if op != NoExpr:
+      dest.withTree op, n.info:
+        if op in {EqX, LtX, LeX}: dest.bindSym "int"
+        var arg = n.firstChild
+        if op != ArratX: skip arg
+        while arg.hasMore:
+          dest.splice(arg, c)
+          skip arg
+      return
     let mark = c.scope.len
     dest.openTree(n.tagId, n.info)
     for child in n.children: dest.splice(child, c, n.stmtKind == WhenS)
@@ -240,13 +291,13 @@ proc emitWriter(c: var Code; schema: Schema) =
 type Spelling = tuple[name: string, slot: int]
 func compareNames(a, b: Spelling): int = cmp(a.name, b.name)
 
-proc emitKeyTable(c: var Code; m: Layout): bool =
+proc emitKeyTable(c: var Code; m: Layout): int =
   # Sort spellings, not slots. Keep aliases distinct for precise error paths.
   var entries: seq[Spelling] = @[]
   for i, f in m.fields:
     for key in f.inputs:
       entries.add (name: key, slot: i)
-  if entries.len == 0: return false
+  if entries.len == 0: return 0
   entries.sort(compareNames)
   var literals: seq[string] = @[]
   var slots: seq[string] = @[]
@@ -255,19 +306,19 @@ proc emitKeyTable(c: var Code; m: Layout): bool =
     slots.add $entry.slot
   c.line(2, "const ssNames = [" & literals.join(", ") & "]")
   c.line(2, "const ssSlots = [" & slots.join(", ") & "]")
-  result = true
+  result = entries.len
 
-proc emitKey(c: var Code; m: Layout; count: int; hasTable: bool) =
+proc emitKey(c: var Code; m: Layout; count, spellings: int) =
   let n = if m.tagPrefix: "ssCount" else: $count
   c.line(4, "var ssSlot = -1")
   c.line(4, "var ssPath = \"\"")
-  if hasTable:
+  if spellings != 0:
     c.line(4, "when compiles(ssReader.nextKnownField(ssIndex, ssNames)):")
     c.line(6, "case ssReader.nextKnownField(ssIndex, ssNames)")
     c.line(6, "of NoField(): break")
     c.line(6, "of ByName(ssUnknown): ssPath = ssUnknown")
     c.line(6, "of ByIndex(ssNumber):")
-    c.line(8, "if ssNumber < 0 or ssNumber >= ssNames.len: reject(invalidValue, \"invalid schema key index\")")
+    c.line(8, "if ssNumber < 0 or " & $spellings & " <= ssNumber: reject(invalidValue, \"invalid schema key index\")")
     c.line(8, "ssSlot = ssSlots[ssNumber]")
     c.line(8, "ssPath = ssNames[ssNumber]")
     c.line(4, "else:")
@@ -290,7 +341,7 @@ proc emitKey(c: var Code; m: Layout; count: int; hasTable: bool) =
     if m.tagPrefix:
       c.line(6, "var ssOrdinal = ssNumber")
       c.line(6, "when not compiles(ssReader.namedFields()):")
-      c.line(8, "if ssNumber < 0 or ssNumber >= ssCount: reject(unknownField, \"unknown field index\")")
+      c.line(8, "if ssNumber < 0 or ssCount <= ssNumber: reject(unknownField, \"unknown field index\")")
       c.line(8, "ssOrdinal = ssPositions[ssNumber]")
       c.line(6, "case ssOrdinal")
     else: c.line(6, "case ssNumber")
@@ -302,7 +353,7 @@ proc emitKey(c: var Code; m: Layout; count: int; hasTable: bool) =
       c.line(8, "ssPath = " & c.literal(f.inputs[0]))
       inc index
     c.line(6, "else: reject(unknownField, \"unknown field index\")")
-  if hasTable: c.base -= 2
+  if spellings != 0: c.base -= 2
 
 func value(i: int): string = "ssValue" & $i
 func seen(i: int): string = "present(" & value(i) & ")"
@@ -401,7 +452,8 @@ proc readPrefix(c: var Code; m: Layout; count: int) =
     c.line(6, "atPath(" & key & "):")
     c.readValue(f, value(choice.tag), 8)
     c.select(choice, "takeField(" & value(choice.tag) & ", " & key & ")", 6)
-  c.line(4, "var ssPositions = default(array[" & $count & ", int])")
+  # Even a closed default(array) can call client default(int) for each element.
+  c.line(4, "var ssPositions = [" & repeat("0, ", count) & "]")
   c.line(4, "ssCount = 0")
   var ordinal = 0
   for f in m.fields:
@@ -482,7 +534,7 @@ proc infer(c: var Code; m: Layout; choice: Choice; indent: int): string =
     for i, f in m.fields:
       if f.gate == arm.id and not f.opts.noRead: keys.add seen(i)
     c.line(indent, "if " & keys.join(" or ") & ":")
-    c.line(indent+2, "if " & result & " >= 0: reject(invalidValue, \"ambiguous untagged record\")")
+    c.line(indent+2, "if 0 <= " & result & ": reject(invalidValue, \"ambiguous untagged record\")")
     c.line(indent+2, result & " = " & $arm.id)
   if fallback != -1: c.line(indent, "if " & result & " == -1: " & result & " = " & $fallback)
 
@@ -629,9 +681,9 @@ proc readRecord(c: var Code; schema: Schema; m: Layout; model: string) =
   if m.tagPrefix: c.readPrefix(m, count)
   c.line(2, "ssReader.openRecord()")
   c.line(2, "var ssIndex = 0")
-  let hasTable = c.emitKeyTable(m)
+  let spellings = c.emitKeyTable(m)
   c.line(2, "while true:")
-  c.emitKey(m, count, hasTable)
+  c.emitKey(m, count, spellings)
   c.emitRead(schema, m, p)
   c.line(2, "ssReader.closeRecord()")
   if p.batch: c.constructBatch(m, model, p)
@@ -714,14 +766,14 @@ proc register*(dest: var NifBuilder; arg: NifCursor; siteInfo: LineInfo; decl, t
     c.base = 2
     c.line(0, "proc serialize*[ssAdapter: Serializer" & params &
         "](ssWriter: var ssAdapter; ssObj: " & typ & ")" & body)
-    c.line(2, "ssWriteBody(" & typ & ", " & site & ", system)")
+    c.line(2, "ssWriteBody((" & typ & ",), " & site & ", CodecSite[" & typ & "])")
     c.base = 0
   if reading:
     c.guard(model, target, source, refs, "deserialize")
     c.base = 2
     c.line(0, "proc deserialize*[ssAdapter: Deserializer" & params &
         "](ssReader: var ssAdapter; ssType: typedesc[" & typ & "]): " & typ & body)
-    c.line(2, "ssReadBody(" & typ & ", " & site & ", system)")
+    c.line(2, "ssReadBody((" & typ & ",), " & site & ", CodecSite[" & typ & "])")
     c.base = 0
   let code = parseStmt(c.text, model.info)
   if code.stmtKind == StmtsS:

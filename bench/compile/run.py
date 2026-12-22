@@ -61,15 +61,14 @@ def export_sources(work, roots, paths=('src', 'tests'), pins=PINS):
             files.extractall(work / key, filter='data')
 
 
-def setup(args, work):
+def setup(args, work, pins):
     compiler = pinned_compiler()
-    pins = dict(PINS, sersir=core_commit(args.sersir, args.core_ref))
     export_sources(work, vars(args), pins=pins)
     # The JSON repository fixture imports this sibling.
     shutil.copyfile(work / 'sersir_json/tests/sumtypes.nim', work / 'sumtypes.nim')
     cmd = [str(compiler), '--silentMake', '--profile', '--report',
            '--parallelBuild:' + str(args.jobs), '--nimcache:' + str(work / 'build'),
-           '--stdcache:' + str(work / 'std'), *['--path:' + k + '/src' for k in PINS]]
+           '--stdcache:' + str(work / 'std'), *['--path:' + k + '/src' for k in pins]]
     if args.cc_o0:
         cmd.append('--opt:none')
     cpu = Path('/proc/cpuinfo').read_text().split('model name')[1].splitlines()[0]
@@ -300,23 +299,39 @@ def add_roots(parser):
         parser.add_argument('--' + key.replace('_', '-'), default=root, type=Path)
 
 
-def core_commit(root, ref):
+def add_revisions(parser, core_default):
+    add_roots(parser)
+    parser.add_argument('--base-ref', help='paired core baseline (default: merged 0.2)')
+    parser.add_argument('--core-ref', default=core_default, help='core revision (default: %(default)s)')
+    parser.add_argument('--json-ref', default=PINS['sersir_json'], help='JSON revision for both sides')
+    parser.add_argument('--msgpack-ref', default=PINS['sersir_msgpack'], help='MessagePack revision for both sides')
+
+
+def commit(root, ref):
     return git(root, 'rev-parse', '--verify', '--end-of-options', ref + '^{commit}').decode().strip()
+
+
+def revisions(args, paired):
+    # Resolve moving refs once. Both sides use exactly the same adapter commits.
+    pins = dict(sersir=commit(args.sersir, args.core_ref),
+                sersir_json=commit(args.sersir_json, args.json_ref),
+                sersir_msgpack=commit(args.sersir_msgpack, args.msgpack_ref))
+    if not paired:
+        return {'': pins}
+    base = commit(args.sersir, args.base_ref or PINS['sersir'])
+    return {'before': dict(pins, sersir=base), 'after': pins}
 
 
 def run(args):
     # Each revision owns its working tree and both caches. The same seed
     # gives the same order within a repetition. Alternate whole repetitions.
-    configs = [args]
-    if args.paired:
-        configs = [argparse.Namespace(**dict(vars(args), out=args.out / name, core_ref=ref))
-                   for name, ref in [('before', PINS['sersir']), ('after', args.core_ref)]]
     with ExitStack() as stack:
         runners = []
-        for config in configs:
+        for name, pins in revisions(args, args.paired).items():
+            config = argparse.Namespace(**dict(vars(args), out=args.out / name))
             config.out.mkdir(parents=True)
             tmp = stack.enter_context(tempfile.TemporaryDirectory(prefix='sersir-'))
-            cmd = setup(config, Path(tmp))
+            cmd = setup(config, Path(tmp), pins)
             runners.append((tmp, stack.enter_context(closing(trials(config, cmd)))))
         for rep in range(args.reps + 1):  # zero primes both runs
             for tmp, runner in (runners if rep % 2 else reversed(runners)):
@@ -335,10 +350,11 @@ def main():
     parser.add_argument('--jobs', type=int, default=4)
     parser.add_argument('--reps', type=int, default=5)
     parser.add_argument('--seed', type=int, default=303)
-    add_roots(parser)
-    parser.add_argument('--core-ref', default=PINS['sersir'], help='core Git revision (default: merged 0.2)')
-    parser.add_argument('--paired', action='store_true', help='alternate merged 0.2 and --core-ref repetitions')
+    add_revisions(parser, PINS['sersir'])
+    parser.add_argument('--paired', action='store_true', help='alternate --base-ref and --core-ref repetitions')
     args = parser.parse_args()
+    if args.base_ref is not None and not args.paired:
+        parser.error('--base-ref requires --paired')
     cases = {'project': PROJECTS, 'probe': PROBES, 'cold': ['plain', 'both'], 'scale': SCALE}[args.suite]
     args.cases = args.cases or cases
     if args.cc_o0 and args.backends != ['c']:
