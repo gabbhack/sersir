@@ -71,6 +71,7 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
     of "declared": dest.bindSym "declared"
     of "typeof": dest.bindSym "typeof"
     of "typedesc": dest.bindSym "typedesc"
+    of "CodecSite": dest.bindSym "CodecSite"
     of "ssWriteBody": dest.bindSym "ssWriteBody"
     of "ssReadBody": dest.bindSym "ssReadBody"
     of "emptySlots": dest.bindSym "emptySlots"
@@ -759,16 +760,14 @@ proc register*(dest: var NifBuilder; arg: NifCursor; siteInfo: LineInfo; decl, t
     c.base = 2
     c.line(0, "proc serialize*[ssAdapter: Serializer" & params &
         "](ssWriter: var ssAdapter; ssObj: " & typ & ")" & body)
-    c.line(2, "type Site = object")
-    c.line(2, "ssWriteBody(" & typ & ", " & site & ", Site)")
+    c.line(2, "ssWriteBody(" & typ & ", " & site & ", CodecSite[" & typ & "])")
     c.base = 0
   if reading:
     c.guard(model, target, source, refs, "deserialize")
     c.base = 2
     c.line(0, "proc deserialize*[ssAdapter: Deserializer" & params &
         "](ssReader: var ssAdapter; ssType: typedesc[" & typ & "]): " & typ & body)
-    c.line(2, "type Site = object")
-    c.line(2, "ssReadBody(" & typ & ", " & site & ", Site)")
+    c.line(2, "ssReadBody(" & typ & ", " & site & ", CodecSite[" & typ & "])")
     c.base = 0
   let code = parseStmt(c.text, model.info)
   if code.stmtKind == StmtsS:

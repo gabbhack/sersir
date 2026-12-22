@@ -30,7 +30,7 @@ func segment(name: string): string =
     of '/': result.add "~1"
     else: result.add c
 
-proc prepend(e: SerdeFailure; name: string) =
+proc prepend(e: SerdeFailure; name: string) {.inline.} =
   # Keep concatenation out of the untyped caller's overload set.
   e.path = segment(name) & e.path
 

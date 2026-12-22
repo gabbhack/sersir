@@ -2,7 +2,7 @@
 import sersir/[core, borrow, layout]
 import sersir/plugin/[markers, probes]
 from std/result import Result, Ok, Err
-export markers except ssWriteBody, ssReadBody, ssCheckBinding, ssBindExpr
+export markers except CodecSite, ssWriteBody, ssReadBody, ssCheckBinding, ssBindExpr
 export core, borrow, Result, Ok, Err
 
 # Structural concept lookup also considers client procedures. A matching
@@ -33,13 +33,11 @@ type
 
 proc serialize*[ssAdapter: Serializer; T: WriteMarked](ssWriter: var ssAdapter; ssObj: T)
     {.untyped, raises: SerdeFailure.} =
-  type Site = object
-  ssWriteBody(T, "", Site)
+  ssWriteBody(T, "", CodecSite[T])
 
 proc deserialize*[ssAdapter: Deserializer; T: ReadMarked](ssReader: var ssAdapter; ssType: typedesc[T]): T
     {.untyped, raises: SerdeFailure.} =
-  type Site = object
-  ssReadBody(T, "", Site)
+  ssReadBody(T, "", CodecSite[T])
 
 # Register named types, generic families or individual specializations.
 # Emit only the requested overloads; instantiate bodies on demand.
