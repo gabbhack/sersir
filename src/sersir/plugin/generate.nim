@@ -83,8 +83,8 @@ proc name(c: var Code; field: Field): string =
 proc hook(c: var Code; n: NifCursor; opts: Options; role: string): string =
   c.slot(c.bindings.hook(n, opts, role))
 
-func gate(id: int): string =
-  if id == 0: "true" else: "ssGate" & $id
+func gate(id: int; prefix = "ssGate"): string =
+  if id == 0: "true" else: prefix & $id
 
 proc access(c: var Code; f: Field): string =
   if f.opts.owner == "" and not (f.payload and f.decl.exported.kind != DotToken):
@@ -101,12 +101,12 @@ proc access(c: var Code; f: Field): string =
 
 func tagPrefix(m: Layout): bool = m.choices.len != 0 and not m.namedOnly
 
-proc select(c: var Code; choice: Choice; selector: string; indent: int) =
+proc select(c: var Code; choice: Choice; selector: string; indent: int; prefix = "ssGate") =
   c.line(indent, "case " & selector)
   for arm in choice.arms:
     var labels: seq[string] = @[]
     for label in arm.labels: labels.add c.slot(label)
-    c.line(indent, "of " & labels.join(", ") & ": " & gate(arm.id) & " = true")
+    c.line(indent, "of " & labels.join(", ") & ": " & gate(arm.id, prefix) & " = true")
 
 proc checkedAt(c: var Code; n: NifCursor; test, message, label: string; indent: int) =
   # Probe only the selected overload at instantiation. Keep the actual call
@@ -458,14 +458,15 @@ proc infer(c: var Code; m: Layout; choice: Choice; indent: int): string =
   if fallback != -1: c.line(indent, "if " & result & " == -1: " & result & " = " & $fallback)
 
 proc construct(c: var Code; m: Layout; model: string; indent, start: int;
-               active: seq[int]; tags: seq[string]) =
+               active: seq[int]; tags: seq[string]; prepared: seq[string]) =
   # Select before constructing. A constant label is required when the
   # constructor also supplies branch members; never switch a live object.
   for i in start ..< m.choices.len:
     let choice = m.choices[i]
     let f = m.fields[choice.tag]
     if f.gate notin active: continue
-    let selector = if f.opts.untagged: c.infer(m, choice, indent)
+    let selector = if prepared.len != 0: prepared[choice.tag]
+                   elif f.opts.untagged: c.infer(m, choice, indent)
                    else: c.fieldValue(f, choice.tag, indent)
     c.line(indent, "case " & selector)
     for arm in choice.arms:
@@ -474,12 +475,14 @@ proc construct(c: var Code; m: Layout; model: string; indent, start: int;
         let test = if f.opts.untagged: $arm.id else: selected
         c.line(indent, "of " & test & ":")
         let tag = c.name(f) & ": " & selected
-        c.construct(m, model, indent+2, i+1, active & @[arm.id], tags & @[tag])
+        c.construct(m, model, indent+2, i+1, active & @[arm.id], tags & @[tag], prepared)
     if f.opts.untagged: c.line(indent, "else: reject(invalidValue, \"missing branch evidence\")")
     return
   var fields = tags
   for i, f in m.fields:
-    if f.gate notin active:
+    if prepared.len != 0:
+      if f.gate in active and not f.discriminator: fields.add c.name(f) & ": " & prepared[i]
+    elif f.gate notin active:
       if not f.opts.noRead:
         c.line(indent, "if " & seen(i) & ":")
         c.line(indent+2, "atPath(" & c.literal(f.inputs[0]) & "): reject(invalidValue, \"inactive field\")")
@@ -487,6 +490,81 @@ proc construct(c: var Code; m: Layout; model: string; indent, start: int;
       let item = c.fieldValue(f, i, indent)
       fields.add c.name(f) & ": " & item
   c.line(indent, "result = " & model & "(" & fields.join(", ") & ")")
+
+func shareChecks(m: Layout): bool =
+  # The direct tree is small for single selectors. Nested selectors may not
+  # even exist at run time, so don't try to read them unconditionally.
+  if m.choices.len < 2: return false
+  var combinations = 1
+  for choice in m.choices:
+    if m.fields[choice.tag].gate != 0: return false
+    if combinations < 8:
+      var labels = 0
+      for arm in choice.arms: labels += arm.labels.len
+      combinations *= labels
+  if combinations < 8: return false
+  # As in plan(), ignored payloads and multiple ancestor levels require
+  # the original order of evaluation inside a total constructor.
+  for f in m.fields:
+    if f.opts.depth > 1 or (not f.discriminator and f.opts.noRead): return false
+  result = true
+
+proc requireBatch(c: var Code; keys: seq[string]; checks: string) =
+  if keys.len == 0: return
+  c.line(2, "const ssRequired = [" & keys.join(", ") & "]")
+  c.line(2, "requireFields(" & checks & ", ssRequired)")
+
+proc constructIndependent(c: var Code; m: Layout; model: string) =
+  # Share selection, inactive checks and defaults across all leaves. Select
+  # every tag first; defaults and inactive checks follow declaration order.
+  var ready, keys, items: seq[string] = @[]
+  for f in m.fields: items.add ""
+  for choice in m.choices:
+    let i = choice.tag
+    let f = m.fields[i]
+    let tag = "ssTag" & $i
+    items[i] = tag
+    for arm in choice.arms: c.line(2, "var " & gate(arm.id, "ssActive") & " = false")
+    if f.opts.untagged:
+      let inferred = c.infer(m, choice, 2)
+      c.line(2, "let " & tag & " = " & inferred)
+      c.line(2, "case " & tag)
+      for arm in choice.arms:
+        c.line(2, "of " & $arm.id & ": " & gate(arm.id, "ssActive") & " = true")
+      c.line(2, "else: reject(invalidValue, \"missing branch evidence\")")
+    else:
+      let selector = c.fieldValue(f, i, 2)
+      c.line(2, "let " & tag & " = " & selector)
+      c.select(choice, tag, 2, "ssActive")
+  for i, f in m.fields:
+    if f.discriminator: continue
+    let active = gate(f.gate, "ssActive")
+    let key = c.literal(f.inputs[0])
+    if f.gate != 0:
+      c.line(2, "if not " & active & " and " & seen(i) & ":")
+      c.line(4, "atPath(" & key & "): reject(invalidValue, \"inactive field\")")
+    let conditional = f.gate != 0 and f.opts.hasDefault
+    if conditional: c.line(2, "if " & active & ":")
+    items[i] = c.fieldValue(f, i, (if conditional: 4 else: 2), value(i))
+    let skip = if f.gate == 0: "" else: "not " & active & " or "
+    ready.add skip & "supplied(" & value(i) & ")"
+    keys.add key
+  c.requireBatch(keys, "[" & ready.join(", ") & "]")
+  # Bind cheap scalars once, not once per leaf. An inactive slot supplies
+  # only a typed zero to the local, never a field of the result. Do not
+  # materialize placeholders for types that may own resources.
+  for i, f in m.fields:
+    if f.discriminator or scalarKey(f.decl.typ) == "": continue
+    let local = "ssScalar" & $i
+    var expr = items[i]
+    if f.gate != 0:
+      let zero = if f.decl.typ.typeKind == BoolT: "false" else: c.slot(f.decl.typ) & "(0)"
+      expr = "(if " & gate(f.gate, "ssActive") & ": " & expr & " else: " & zero & ")"
+    c.line(2, "let " & local & " = " & expr)
+    items[i] = local
+  # Keep total constructors: a runtime discriminator would invoke default(T)
+  # even on a supplied value and still expand to a product of branches.
+  c.construct(m, model, 2, 0, @[0], @[], items)
 
 proc constructBatch(c: var Code; m: Layout; model: string; p: ReadPlan) =
   # Finish defaults first, then report the first missing key in declaration
@@ -499,9 +577,8 @@ proc constructBatch(c: var Code; m: Layout; model: string; p: ReadPlan) =
     names.add c.literal(f.inputs[0])
     if not uniform: present.add "supplied(" & v & ")"
     fields.add c.name(f) & ": " & item
-  c.line(2, "const ssRequired = [" & names.join(", ") & "]")
   let checks = if uniform: "ssGroup0" else: "[" & present.join(", ") & "]"
-  c.line(2, "requireFields(" & checks & ", ssRequired)")
+  c.requireBatch(names, checks)
   c.line(2, "result = " & model & "(" & fields.join(", ") & ")")
 
 proc readRecord(c: var Code; schema: Schema; m: Layout; model: string) =
@@ -529,7 +606,8 @@ proc readRecord(c: var Code; schema: Schema; m: Layout; model: string) =
   c.emitRead(schema, m, p)
   c.line(2, "ssReader.closeRecord()")
   if p.batch: c.constructBatch(m, model, p)
-  else: c.construct(m, model, 2, 0, @[0], @[])
+  elif m.shareChecks: c.constructIndependent(m, model)
+  else: c.construct(m, model, 2, 0, @[0], @[], @[])
 
 proc emitReader(c: var Code; schema: Schema) =
   let model = c.slot(schema.model)
