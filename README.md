@@ -1,5 +1,9 @@
 # Sersir
 
+> [!WARNING]
+> This is an experimental library for testing ideas in Nimony.
+> It is under active development and **not production-ready**.
+
 Define a Nimony model once. Read and write it as [JSON](https://github.com/gabbhack/sersir_json)
 or [MessagePack](https://github.com/gabbhack/sersir_msgpack) without building an
 intermediate tree. The format is a separate package, not part of your model.
