@@ -86,13 +86,13 @@ def setup(args, work, pins):
     return cmd
 
 
-def profile(log):
+def profile(log, tools=TOOLS):
     if '--- nifmake profile ---' not in log or 'nifmake-report' not in log:
         raise ValueError('Missing nifmake profile/report')
     # Multiple DAGs (e.g. stdlib, project, final). Durations may overlap.
     stats = Counter()
     for name, sec, count in PROFILE.findall(log):
-        if name not in TOOLS:
+        if name not in tools:
             raise ValueError('Unexpected command: ' + name)
         stats[name] += round(float(sec) * 1000)
         stats[name + '_n'] += int(count)
@@ -104,7 +104,7 @@ def profile(log):
     total = reported.pop('total', 0)
     if sum(reported.values()) != total or any(stats[t + '_n'] < n for t, n in reported.items()):
         raise ValueError('Profile disagrees with command counts')
-    return {col: stats[col] for tool in TOOLS for col in (tool, tool + '_n')}
+    return {col: stats[col] for tool in tools for col in (tool, tool + '_n')}
 
 
 def memos():
