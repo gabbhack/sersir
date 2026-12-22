@@ -28,9 +28,9 @@ type
 
 proc localTemplate*() =
   var empty = script(@[], @[])
-  case decode(empty, Options)
-  of Ok(m):
+  try:
+    let m = decode(empty, Options)
     assert m.implicit and m.explicit and not m.builtin and m.factory and m.bare == 6
     assert m.add == 3 and m.multiply == 2 and m.subtract == 77 and m.divide == 12
     assert m.picked.get(0) == 1 and m.positional.get(0) == 1
-  of Err(e): assert false, e.message
+  except SerdeFailure as failure: panic diagnostic(failure).message

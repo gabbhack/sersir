@@ -28,10 +28,8 @@ proc same*(actual, expected: int) = assert actual == expected
 proc same*(actual, expected: string) = assert actual == expected
 proc same*(actual, expected: seq[byte]) = assert actual == expected
 proc same*(actual, expected: seq[string]) = assert actual == expected
-proc failure*[T](r: Result[T, SerdeError]; kind: ErrorKind; path: string) =
-  case r
-  of Ok(x): assert false, "expected rejection"
-  of Err(e): assert e.kind == kind and e.path == path, e.message
+proc failure*(e: SerdeError; kind: ErrorKind; path: string) =
+  assert e.kind == kind and e.path == path, e.message
 
 proc lookup*(d: var Named; index: int; names: openArray[string]): FieldKey =
   case d.nextField(index, names.len)

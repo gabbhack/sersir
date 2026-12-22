@@ -1,4 +1,5 @@
-import std/[assertions, result]
+import checkcalls
+import std/assertions
 import sersir
 
 # A named adapter need not support skipping. Only fail if asked to skip.
@@ -21,7 +22,7 @@ deriveSerde(Registered)
 template expect(model, expected: untyped) {.untyped.} =
   block:
     var d = reader([7'u8, 1])
-    let e = decode(d, model).error(default(SerdeError))
+    let e = rejected(decode(d, model))
     assert e.kind == expected and e.path == "/extra"
 expect(Marked, unsupportedValue)
 expect(Registered, unsupportedValue)

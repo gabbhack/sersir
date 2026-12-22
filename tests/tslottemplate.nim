@@ -1,4 +1,5 @@
-import std/[assertions, result]
+import checkcalls
+import std/assertions
 import sersir
 from named import script
 from slotmodels import Wide, WithDefaults
@@ -23,7 +24,7 @@ deriveSerde(Eight)
 template expectMissing(model: untyped) {.untyped.} =
   block:
     var empty = script(@[], @[])
-    let err = decode(empty, model).error(default(SerdeError))
+    let err = rejected(decode(empty, model))
     assert err.kind == missingField and err.path == "/a"
 
 expectMissing(Narrow)
@@ -32,11 +33,13 @@ expectMissing(Eight)
 expectMissing(Wide)
 
 var empty = script(@[], @[])
-case decode(empty, WithDefaults)
-of Ok(row): assert row.a == 77 and row.o == 77 and row.p == 91
-of Err(e): assert false, e.message
+try:
+  let row = decode(empty, WithDefaults)
+  assert row.a == 77 and row.o == 77 and row.p == 91
+except SerdeFailure as failure: panic diagnostic(failure).message
 
 var supplied = script(@["p", "a"], @[0, 1])
-case decode(supplied, WithDefaults)
-of Ok(row): assert row.a == 1 and row.b == 77 and row.p == 0
-of Err(e): assert false, e.message
+try:
+  let row = decode(supplied, WithDefaults)
+  assert row.a == 1 and row.b == 77 and row.p == 0
+except SerdeFailure as failure: panic diagnostic(failure).message
