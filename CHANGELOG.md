@@ -1,5 +1,8 @@
 # 0.2 (unreleased)
 
+- Isolate generated field dispatch, storage, counters, bounds and variant
+  checks from client overloads. A client routine named `system` no longer
+  breaks registration. Ordinary codecs and adapter operations remain open.
 - **Migration:** `deriveSerde` and `deriveDeserialize` now skip unknown keys
   like `{.serde.}`. To keep strict decoding, add `{.denyUnknownFields.}` to
   the explicitly registered type, or use `{.serde(denyUnknownFields).}`.

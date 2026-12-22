@@ -198,6 +198,10 @@ the plugin emits overloads for the listed types. Both paths instantiate the
 same [schema](src/sersir/plugin/schema.nim) and [generator](src/sersir/plugin/generate.nim)
 for a concrete model, adapter and direction. There is no runtime registry.
 
+Both paths identify the specializing module by the compiler's `CodecSite[T]`
+instance, not an import name. Internal requests carry the model as a tuple
+typedesc `(T,)` so model routines cannot intercept registration.
+
 The plugin requests semantic type declarations, including specialized
 ancestors and enum selectors. Recover coalesced annotations from the generic
 declaration. Substitute concrete arguments in expressions, never in labels.
@@ -247,11 +251,25 @@ Branches restore shadowed symbols; `when` preserves declarations. Splice
 user nodes without rewriting their identifiers. The same rules apply in
 `compiles` checks and the executable body. See [capture tests](tests/tcapture.nim).
 
+Internal operations stay in library scope. The generated skeleton uses NIF
+primitives for comparisons, short-circuit logic, increments and local array
+access. Validate spelling indices against the name count (including aliases)
+and positional indices against the field count.
+
+Private names and bound symbols still admit overloads attached to an argument's
+module. Pass only library values to validation, such as the boolean returned by
+`nextElement`. When a call needs a model or adapter, select the specialized
+[callee](src/sersir/dispatch.nim) before supplying arguments, or emit an
+anchored closed choice in generated code. Keep ordinary codecs, including
+whole-collection codecs, and adapter operations open. See the [model](tests/tmodeldispatch.nim)
+and [adapter](tests/tdispatch.nim) controls.
+
 Fixed layouts have constant widths and indices. Conditional
 writers evaluate predicates once. Readers stage fields in `FieldSlot[T]`:
 missing is distinct from present `none`, and neither staging nor extraction
-needs `default(T)`. Constructors select variants without switching a live
-discriminator. See [models](docs/models.md) and [annotations](docs/annotations.md).
+needs `default(T)`. Initialize grouped slots directly to the inactive branch,
+not through an open array-element default. Constructors select variants
+without switching a live discriminator. See [models](docs/models.md) and [annotations](docs/annotations.md).
 
 `reject(kind, message)` raises `SerdeFailure` inside a traversal. `atPath`
 prepends an RFC 6901 segment only on failure (`~` → `~0`, `/` → `~1`). The
