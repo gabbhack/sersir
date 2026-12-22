@@ -44,3 +44,33 @@ proc ssWriteFlag(d: Data): bool = false
 proc ssReadFlag(d: Data): bool = false
 when Data is Serializable[PackedWriter]: {.error: "spurious serialize registration".}
 when Data is Deserializable[PackedReader]: {.error: "spurious deserialize registration".}
+
+# The generated locals must not be in scope for model expressions. Cover
+# bare values, nested expressions, specializations and both layout paths.
+const
+  ssNames = 11
+  ssCount = 12
+  ssValue0 = 13
+  ssText = 14
+  ssKey = 15
+  ssSlots = 16
+  ssHit = 17
+  ssNum = 18
+  ssKeep0 = 19
+func omit[N: static int](v: int): bool = v == N
+
+type Shadows {.serde.} = object
+  a {.defaultValue: ssIndex, skipSerializeIf(omit[ssKeep0]).}: int
+  b {.defaultValue: ssNames + ssSlots.}: int
+  c {.defaultValue: ssValue0 + ssCount.}: int
+  d {.defaultValue: ssText + ssKey.}: int
+  e {.defaultValue: ssHit + ssNum.}: int
+
+var partial = script(@["b"], @[50])
+let restored = decode(partial, Shadows).get(Shadows())
+assert restored.a == 42 and restored.b == 50 and restored.c == 25
+assert restored.d == 29 and restored.e == 35
+var empty = script(@[], @[])
+assert decode(empty, Shadows).get(Shadows()).b == 27
+var keys: KeyWriter
+assert encode(keys, Shadows(a: 19)).get(@[]) == @["b", "c", "d", "e"]
