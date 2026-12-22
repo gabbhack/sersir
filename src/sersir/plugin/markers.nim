@@ -37,5 +37,18 @@ template ssReadBody*[T](model: typedesc[T]; site: static[string]; context: typed
     {.plugin: "derivecodec".}
 template ssCheckBinding*(owner, label: static[string]; candidate: typed; head: varargs[typed])
     {.plugin: "derivecodec".}
-template ssBindExpr*(module, owner, label, role: static[string]; value: untyped; scopes: varargs[typed]): untyped
-    {.plugin: "derivecodec".}
+template ssBindExpr*(client: static[string]; body: untyped; names: typed; receivers: varargs[typed]): untyped {.plugin: "derivecodec".}
+
+# An unconstrained formal competes with the model's overloads without
+# converting its arguments. It never occurs in the selected expression.
+type NoExact = object
+template ssExact*[A](a: A): NoExact = NoExact()
+template ssExact*[A, B](a: A; b: B): NoExact = NoExact()
+template ssExact*[A, B, C](a: A; b: B; c: C): NoExact = NoExact()
+
+template ssPrefer*(own, probe, both: untyped): untyped {.untyped.} =
+  when not compiles(own): both
+  elif compiles(probe):
+    when probe is NoExact and compiles(both): both
+    else: own
+  else: own
