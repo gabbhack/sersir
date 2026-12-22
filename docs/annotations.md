@@ -93,8 +93,9 @@ Names resolve in the declaring module, then `system`, then `std/opt`.
 Grouping a callee does not change lookup. A value named after the file
 cannot supply an extra argument. `Point()`, `Key(7)` and `Id[int](12)`
 construct or convert; `pick[int](12)` calls a specialized routine. A
-proc-valued `let` or `var` in the model shadows imported routines. Normal
-synchronization rules for globals still apply. See [lookup tests](../tests/tlookup.nim).
+proc-valued `let` or `var` in the model shadows imported routines. This
+also applies to prefix and infix operators. Normal synchronization rules
+for globals still apply. See [lookup tests](../tests/tlookup.nim).
 
 A model overload wins a tie; an exact library match beats a model
 conversion. When both groups match, Sersir can compare up to three

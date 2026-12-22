@@ -240,14 +240,16 @@ proc walk(c: var Bindings; node: NifCursor; s: Scope; callable = false): NifCurs
     return unsupported(n, s)
   elif n.tagText in ["at", "call", "infix", "prefix", "par", "oconstr", "kv", "vv", "bracket", "tup", "suf",
                      "true", "false", "nil"]:
-    if n.tagText in ["infix", "prefix"]: tree.openTree("call", n.info)
-    else: tree.openTree(n.tagId, n.info)
+    # Walk the normalized call so operator values get the same addr probe
+    # as a callee written with backticks.
+    let tag = if n.tagText in ["infix", "prefix"]: "call" else: n.tagText
+    tree.openTree(tag, n.info)
     var first = true
     for child in n.children:
-      if (first and n.tagText in ["kv", "vv"]) or (not first and s.role == "default(T)"):
+      if (first and tag in ["kv", "vv"]) or (not first and s.role == "default(T)"):
         tree.addSubtree child
       else:
-        tree.addSubtree c.walk(child, s, first and n.tagText in ["at", "call", "oconstr"])
+        tree.addSubtree c.walk(child, s, first and tag in ["at", "call", "oconstr"])
       first = false
     tree.closeTree()
     result = snapshot(tree)
