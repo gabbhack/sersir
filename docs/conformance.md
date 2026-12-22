@@ -92,30 +92,16 @@ See the [named and positional tests](../tests/tconformance.nim) and
 limits, malformed inputs, ownership tests and cross-implementation fixtures.
 Passing a profile does not certify every encoding or prove memory safety.
 
-
 ## Verification
 
-Linux x86-64, from the core root. `NIMONY` names an executable, not a directory.
-Use an existing compiler and Nim 2.4.4 `nimpretty`, or build the CI tools:
-
-```sh
-source tools/nimony.sh pinned   # or latest
-tools/format.sh --check
-tests/check.sh --check-only
-tools/ci.sh test              # format, check, C/native debug + release, negatives, examples
-tools/ci.sh bench             # C/native release; allocation checks on fixed inputs only
-```
-
-No adapter checkout is required. With both adapter checkouts,
-run `tools/ci.sh integration ../sersir_json ../sersir_msgpack`. This adds the
-README JSON example, both independent suites and MessagePack interoperability.
-Use `tools/ci.sh test ../sersir_json` to test just one adapter.
+See [Contributing](../CONTRIBUTING.md#verification) for the core and adapter
+commands, including executable examples and MessagePack interoperability.
 
 CI checks pinned revisions on pull requests and pushes to `main`. Daily and
 manual workflows report development-compiler failures separately and run
-pinned benchmark smoke tests. Only the exact compiler build is cached. Private
-cross-checkouts need an owner-provisioned `SERSIR_READ_TOKEN` with read-only
-Contents on the two adapters (core CI) or just the core (adapter CI). Checkout
+pinned benchmark smoke tests. Only the exact compiler build is cached. The
+[integration job](../.github/workflows/ci.yml) expects `SERSIR_READ_TOKEN`
+with read-only Contents access to the adapter repositories. Checkout
 does not persist credentials. Never use `pull_request_target` for these tests.
 
 Refresh private checkout pins with each coordinated change. First commit
