@@ -26,7 +26,7 @@ Use a fresh directory under ignored `bench/compile/out/` for each run. Fetch
 b=bench/compile
 mkdir -p "$b/out"
 out=$(mktemp -d "$b/out/run.XXXXXXXX")
-refs=(--base-ref 0ebd5c2fc0f9e8f9c73e92cc9a928e0da95ff3a3 --core-ref HEAD)
+refs=(--base-ref 04bd9c8718e2cd415cfd23434e9f70331131fe33 --core-ref HEAD)
 reps=3
 python3 "$b/run.py" project "$out/build" --paired "${refs[@]}" --cases plain both --reps "$reps"
 python3 "$b/summary.py" "$out/build/after" --cols ms mad low high
@@ -42,10 +42,10 @@ than moving refs. Defaults:
 
 | Revision | `run.py` | `runtime.py` |
 |---|---|---|
-| `--base-ref` (paired only) | `0ebd5c2` | `0ebd5c2` |
-| `--core-ref` | `0ebd5c2` | `HEAD` |
-| `--json-ref` | `2a1791d` | `2a1791d` |
-| `--msgpack-ref` | `2455c10` | `2455c10` |
+| `--base-ref` (paired only) | `04bd9c8` | `04bd9c8` |
+| `--core-ref` | `04bd9c8` | `HEAD` |
+| `--json-ref` | `dee690a` | `dee690a` |
+| `--msgpack-ref` | `10e800b` | `10e800b` |
 
 `runtime.py` builds once per revision, backend and fixture, then alternates
 execution order. The defaults are `core`, `owned-keys`, `slice-keys`, `mp`
