@@ -1,4 +1,4 @@
-# Sersir protocol 1
+# Sersir Protocol 2
 
 A model overload reads or writes **one value**. An adapter owns syntax, cursor,
 framing, limits and storage. Generic calls resolve statically in Nimony. No
@@ -6,14 +6,14 @@ visitor hierarchy, format switch, global registry or compulsory allocation.
 
 ## Compatibility boundary
 
-`SersirProtocolVersion` is the integer **1**. It versions the source contract,
+`SersirProtocolVersion` is the integer **2**. It versions the source contract,
 not the compiler, binary ABI, a package release or an encoded payload. Nothing
 inserts this number into messages. Pin an adapter to the protocol it tests:
 
 ```nim
 import sersir/protocol
-when SersirProtocolVersion != 1:
-  {.error: "This adapter requires Sersir protocol 1".}
+when SersirProtocolVersion != 2:
+  {.error: "This adapter requires Sersir Protocol 2".}
 ```
 
 Within this version:
@@ -39,13 +39,13 @@ at its own boundary.
 | [errors](src/sersir/errors.nim) | Failure channel, owned diagnostics, paths | Wire layout |
 | [protocol](src/sersir/protocol.nim) | Structural concepts, field events | Model declarations |
 | [numbers](src/sersir/numbers.nim), [codecs](src/sersir/codecs.nim) | Scalars, options, collections, scoped reads | Framing and I/O |
-| [core](src/sersir/core.nim) | One message → `Result` | Nested codecs |
+| [core](src/sersir/core.nim) | One message → value or `SerdeFailure` | Nested codecs |
 | [borrow](src/sersir/borrow.nim) | One input borrow plus checked spans | Owned decoding |
 | [derive](src/sersir/derive.nim) | Type markers, explicit registration | Schema and code generation |
 | [layout](src/sersir/layout.nim) | Generated slots, variant and capability helpers | Schema analysis |
 | [keys](src/sersir/keys.nim), [series](src/sersir/series.nim), [maps](src/sersir/maps.nim) | Optional extensions | Baseline adapter contract |
 
-`protocol` imports only `errors`. `core` adds codecs and `std/result`.
+`protocol` imports only `errors`. `core` adds codecs and message boundaries.
 `sersir` exposes the model API, `core` and `borrow`. The NIF plugin runs
 at compile time. Neither the core nor generated code imports an adapter.
 A format package imports Sersir, not another format. Keep file handles,
@@ -55,7 +55,7 @@ stream buffers, text policies and concrete entry points in that package.
 
 | Import | Audience and exports |
 |---|---|
-| `sersir` | Models: [annotations](docs/annotations.md), `deriveSerde`, `deriveSerialize`, `deriveDeserialize`, `encode`, `decode`, `decodeBorrowed`, `Result`, `Ok`, `Err`. |
+| `sersir` | Models: [annotations](docs/annotations.md), `deriveSerde`, `deriveSerialize`, `deriveDeserialize`, `encode`, `decode`, `decodeBorrowed`, `SerdeFailure`, `diagnostic`. |
 | Same import | Codecs: `serialize`, `deserialize`, `readChars`, `readByteSlice`, the protocol and [span/document operations](docs/ownership.md). No blanket `std` exports. |
 | `sersir/protocol` | Adapters: version, `UnknownCount`, `FieldKey`, `Serializer`, `Deserializer`, `Encoder`, `Decoder`, `Serializable`, `Deserializable`, `MapSerializer`, `MapDeserializer`, `ErrorKind`, `SerdeError`, `SerdeFailure`, `reject`, `diagnostic`, `atPath`. No model generator. |
 | `sersir/keys` | Named adapters: `matchField`. |
@@ -116,7 +116,7 @@ untrusted input is a safe allocation size.
 
 Only complete messages require `Encoder[Output]` (`finishWrite(): Output`)
 or `Decoder` (`finishRead()` validates the tail). `encode` / `decode` return
-`Result[Output, SerdeError]` / `Result[T, SerdeError]`. For a streaming
+`Output` / `T` and declare `{.raises: SerdeFailure.}`. For a streaming
 writer `Output` may be a byte count. Discard an adapter after failure: bytes
 and consumer side effects cannot be rolled back.
 

@@ -3,7 +3,7 @@
 Sersir is experimental. Keep changes focused. Document public behavior with
 an executable `nim` example and cover regressions in `tests/t*.nim` or the
 diagnostic checks in [tests/check.sh](tests/check.sh). Respect the
-[Protocol 1 boundary](DESIGN.md#compatibility-boundary).
+[Protocol 2 boundary](DESIGN.md#compatibility-boundary).
 
 ## Verification
 

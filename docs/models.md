@@ -22,12 +22,12 @@ type
 from packed import reader
 let wire = [7'u8, 1, 5, 104, 101, 108, 108, 111]
 var d = reader(wire)
-case decode(d, Reply[string])
-of Ok(r):
+try:
+  let r = decode(d, Reply[string])
   case r.outcome
   of Ready(data): assert data == "hello"
   else: assert false
-of Err(e): assert false, e.message
+except SerdeFailure as e: panic diagnostic(e).message
 ```
 
 ## Native sums: `case` without a selector

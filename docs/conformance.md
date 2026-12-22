@@ -1,15 +1,15 @@
-# Adapter conformance · protocol 1
+# Adapter conformance · Protocol 2
 
 Import `sersir/conformance` **in a test, not the adapter**. This opt-in module
 uses ordinary model registration and public calls. No wire format or test
 framework is required.
 It re-exports core and table codecs. No checkout of `sersir/tests` is needed.
 
-Supply generic functions or thin templates:
+Supply generic functions or thin templates that propagate `SerdeFailure`:
 
-- `write(x)` → `Result[Wire, SerdeError]`. Use an equality-comparable `Wire`.
+- `write(x)` → `Wire`. Use an equality-comparable `Wire`.
   For a streaming writer, return the collected output, not a byte count.
-- `read(wire, T)` → `Result[T, SerdeError]`. Use a fresh cursor each time.
+- `read(wire, T)` → `T`. Use a fresh cursor each time.
   Include `finishRead`: a second value must not disappear.
 
 Keep independent fixtures in the adapter repository. Never produce the
@@ -27,11 +27,11 @@ import sersir
 import sersir/conformance
 from packed import PackedWriter, PackedReader, reader
 
-proc pack[T: Serializable[PackedWriter]](x: T): Result[seq[byte], SerdeError] {.untyped.} =
+proc pack[T: Serializable[PackedWriter]](x: T): seq[byte] {.untyped, raises: SerdeFailure.} =
   var s = default(PackedWriter)
   result = encode(s, x)
 
-proc unpack[T: Deserializable[PackedReader]](input: openArray[byte]; t: typedesc[T]): Result[T, SerdeError] {.untyped.} =
+proc unpack[T: Deserializable[PackedReader]](input: openArray[byte]; t: typedesc[T]): T {.untyped, raises: SerdeFailure.} =
   var d = reader(input)
   result = decode(d, T)
 
