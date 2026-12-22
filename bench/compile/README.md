@@ -6,6 +6,10 @@ Run from the core root on Linux x86-64. Use the [pinned Nimony build](../../tool
 release mode. It checks outputs and allocations, prints results to stdout and
 discards the build cache. No adapters required.
 
+For the **0.4a.3 Result baseline**, use the [memory manager matrix](memory.md).
+It has its own pins, per-strategy stock timing and separate allocation builds.
+The historical entry points and defaults below have not switched to that protocol.
+
 ## Compare revisions
 
 Use Bash, Python 3.12+ (standard library), Git, GCC, Nimony's `validator` and
