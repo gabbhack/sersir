@@ -1,6 +1,6 @@
-# Compile benchmarks · Sersir 0.3a
+# Compile benchmarks · Sersir 0.3a / 0.3b
 
-[Findings](../../docs/compile-time.md) · [Raw samples](results) · [Compiler reproducers](nimony)
+[Baseline](../../docs/compile-time.md) · [Decoder results](../../docs/decoders.md) · [Compiler reproducers](nimony)
 
 Linux x86-64, Python 3.12+ (standard library), Git, GCC and a full Nimony
 build including `validator`. Use the merged 0.2 Git objects, not a moving
@@ -14,7 +14,57 @@ directory. It never writes to the input trees or their caches.
 | `gabbhack/sersir_msgpack` | `a135e87` |
 | `nim-lang/nimony` | `e5cbbd77` (0.6.5) |
 
-## Run
+## Compare decoders (0.3b)
+
+Recompute from [checked-in samples](decoder-results), without Nimony:
+
+```bash
+b=bench/compile
+r=$b/decoder-results
+for suite in scale mixed project control; do
+  python3 "$b/compare.py" "$r/$suite-before" "$r/$suite-after"
+done
+python3 "$b/compare.py" "$r/scale-before" "$r/scale-after" --phase first --column sem_bytes
+python3 "$b/compare.py" "$r/runtime"
+```
+
+`compare.py` checks compile settings, tool hashes, adapter revisions and
+sample counts. For runtime pairs it checks repetitions, checksums and
+allocation counts. Change = after / before − 1. Negative means less.
+
+To rerun from the core root with sibling checkouts and the pinned compiler:
+
+```bash
+b=bench/compile
+out=$(mktemp -d)
+ref=11b7eca  # use HEAD to evaluate another committed change
+for v in before after; do
+  rev=8a346ae
+  if [ "$v" = after ]; then rev=$ref; fi
+  python3 "$b/run.py" scale "$out/scale-$v" --core-ref "$rev" --reps 3 \
+    --cases flat1 flat16 wide16 wide64 wideread128 wide128 choices2 choices4 choices6 choices8
+  python3 "$b/run.py" scale "$out/mixed-$v" --core-ref "$rev" --reps 3 --cases mixed64
+  python3 "$b/run.py" project "$out/project-$v" --core-ref "$rev" --reps 3 --cases both
+done
+python3 "$b/run.py" scale "$out/control" --paired --core-ref "$ref" --reps 6 \
+  --cases flat1 flat16 wide16 choices2
+python3 "$b/compare.py" "$out/control/before" "$out/control/after"
+python3 "$b/runtime.py" "$out/runtime" --core-ref "$ref" --reps 7
+python3 "$b/compare.py" "$out/runtime"
+```
+
+`--core-ref` changes **only** the exported core commit. The compile default
+remains merged 0.2. `--paired` primes two independent trees, then alternates
+which revision goes first in each repetition. `mixed64` reads a JSON record
+with 16 repetitions of `int`, `uint8`, `bool`, `string`.
+
+`runtime.py` builds the existing core, JSON (both key modes) and MessagePack
+benchmarks and three populated JSON readers. It uses the stock release flags
+and counting allocator, builds once per revision/backend and alternates
+execution order. Each CSV time is the fixture's median of seven inner samples;
+allocation and operation counts cover all seven. Checks run in release too.
+
+## Run the 0.3a baseline
 
 From the core root with sibling adapter checkouts. Override roots with
 `--sersir`, `--sersir-json`, `--sersir-msgpack` (not their `src` directories).

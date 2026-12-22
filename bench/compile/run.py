@@ -3,6 +3,7 @@
 
 import argparse
 import csv
+from contextlib import ExitStack, chdir, closing
 import datetime
 import hashlib
 import io
@@ -52,17 +53,18 @@ def pinned_compiler():
     return compiler
 
 
-def export_sources(work, roots):
-    for key, pin in PINS.items():
+def export_sources(work, roots, paths=('src', 'tests'), pins=PINS):
+    for key, pin in pins.items():
         checkout = Path(roots[key]).resolve()
-        archive = git(checkout, 'archive', pin, 'src', 'tests')
+        archive = git(checkout, 'archive', pin, *paths)
         with tarfile.open(fileobj=io.BytesIO(archive)) as files:
             files.extractall(work / key, filter='data')
 
 
 def setup(args, work):
     compiler = pinned_compiler()
-    export_sources(work, vars(args))
+    pins = dict(PINS, sersir=core_commit(args.sersir, args.core_ref))
+    export_sources(work, vars(args), pins=pins)
     # The JSON repository fixture imports this sibling.
     shutil.copyfile(work / 'sersir_json/tests/sumtypes.nim', work / 'sumtypes.nim')
     cmd = [str(compiler), '--silentMake', '--profile', '--report',
@@ -73,7 +75,7 @@ def setup(args, work):
     cpu = Path('/proc/cpuinfo').read_text().split('model name')[1].splitlines()[0]
     meta = dict(date=datetime.datetime.now().astimezone().isoformat(), system=platform.platform(),
                 cpu=cpu.partition(':')[2].strip(), cpus=len(os.sched_getaffinity(0)),
-                python=platform.python_version(), pins=PINS, nimony=NIMONY,
+                python=platform.python_version(), pins=pins, nimony=NIMONY,
                 compiler=sp.check_output([compiler, '--version'], stderr=sp.STDOUT, text=True).strip(),
                 binaries={f.name: hashlib.sha256(f.read_bytes()).hexdigest()
                           for f in sorted(compiler.parent.iterdir()) if f.is_file()},
@@ -238,7 +240,7 @@ def scaling(case, seed, measure, rng, frontend):
             raise RuntimeError(f'{case}-{phase}: expected {len(evict)} new plugin outputs')
 
 
-def run(args, cmd):
+def trials(args, cmd):
     logs = args.out / 'logs'
     logs.mkdir()
     seeds = {}
@@ -258,6 +260,7 @@ def run(args, cmd):
                         Path('build').rename(name)
                         seeds[backend, header] = name
 
+    yield  # Finish all untimed setup before measuring either revision.
     rng = random.Random(args.seed)
     with (args.out / 'raw.csv').open('w', newline='') as raw:
         writer = None
@@ -288,12 +291,38 @@ def run(args, cmd):
                     scaling(case, seeds[backend, scale(case)[0]], measure, rng, backend == 'check')
                 else:
                     cycle(case, args.suite == 'cold', measure)
+            yield
 
 
 def add_roots(parser):
     for key in PINS:
         root = HERE.parents[1] if key == 'sersir' else HERE.parents[2] / key
         parser.add_argument('--' + key.replace('_', '-'), default=root, type=Path)
+
+
+def core_commit(root, ref):
+    return git(root, 'rev-parse', '--verify', '--end-of-options', ref + '^{commit}').decode().strip()
+
+
+def run(args):
+    # Each revision owns its working tree and both caches. The same seed
+    # gives the same order within a repetition. Alternate whole repetitions.
+    configs = [args]
+    if args.paired:
+        configs = [argparse.Namespace(**dict(vars(args), out=args.out / name, core_ref=ref))
+                   for name, ref in [('before', PINS['sersir']), ('after', args.core_ref)]]
+    with ExitStack() as stack:
+        runners = []
+        for config in configs:
+            config.out.mkdir(parents=True)
+            tmp = stack.enter_context(tempfile.TemporaryDirectory(prefix='sersir-'))
+            cmd = setup(config, Path(tmp))
+            runners.append((tmp, stack.enter_context(closing(trials(config, cmd)))))
+        for rep in range(args.reps + 1):  # zero primes both runs
+            for tmp, runner in (runners if rep % 2 else reversed(runners)):
+                with chdir(tmp):
+                    os.environ.update(LC_ALL='C', XDG_CACHE_HOME=tmp + '/xdg')
+                    next(runner)
 
 
 def main():
@@ -307,6 +336,8 @@ def main():
     parser.add_argument('--reps', type=int, default=5)
     parser.add_argument('--seed', type=int, default=303)
     add_roots(parser)
+    parser.add_argument('--core-ref', default=PINS['sersir'], help='core Git revision (default: merged 0.2)')
+    parser.add_argument('--paired', action='store_true', help='alternate merged 0.2 and --core-ref repetitions')
     args = parser.parse_args()
     cases = {'project': PROJECTS, 'probe': PROBES, 'cold': ['plain', 'both'], 'scale': SCALE}[args.suite]
     args.cases = args.cases or cases
@@ -319,12 +350,7 @@ def main():
     if set(args.cases) - set(cases) or args.reps <= 0 or args.jobs <= 0:
         parser.error('Choose positive counts and cases from ' + ', '.join(cases))
     args.out = args.out.resolve()
-    args.out.mkdir(parents=True)
-    with tempfile.TemporaryDirectory(prefix='sersir-') as tmp:
-        cmd = setup(args, Path(tmp))
-        os.chdir(tmp)
-        os.environ.update(LC_ALL='C', XDG_CACHE_HOME=tmp + '/xdg')
-        run(args, cmd)
+    run(args)
 
 
 if __name__ == '__main__':
