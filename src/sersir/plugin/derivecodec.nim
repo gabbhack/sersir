@@ -92,8 +92,11 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   if op == "ssBindExpr": return resolveExpr(input, defs)
   if op in ["deriveSerde", "deriveSerialize", "deriveDeserialize"]:
     return registerModels(input, defs, op)
-  let model = callArgs(input)
-  var anchor = model
+  # A structural tuple has no nominal owner to contribute attached
+  # overloads. Direct requests can also pass the model type itself.
+  let request = callArgs(input)
+  let model = if request.typeKind == TupleT: request.firstChild else: request
+  var anchor = request
   skip anchor
   let origin = markerModule()
   let writing = op in ["writeFlag", "ssWriteBody"]

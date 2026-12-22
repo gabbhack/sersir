@@ -29,10 +29,10 @@ func present*[T](slot: FieldSlot[T]): bool = slot.ready
 func emptySlots*[N: static[int]; T](): array[N, FieldSlot[T]] {.inline, noinit, nodestroy.} =
   # Match system.default(array)'s first-write contract, but do not call
   # an open default(element). Initialize each slot exactly once without
-  # reading or destroying uninitialized memory; emptySlot cannot raise.
+  # reading or destroying uninitialized memory or calling model code.
   var i = 0
   while i < N:
-    result[i] = emptySlot(T)
+    result[i] = FieldSlot[T](ready: false)
     inc i
 func supplied*[T](slot: FieldSlot[T]): bool = slot.ready
 func supplied*[T](slot: FieldSlot[Opt[T]]): bool = true

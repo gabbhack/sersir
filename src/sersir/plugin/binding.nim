@@ -8,6 +8,7 @@ from std/opt import Opt
 type
   Bindings* = object
     client*: string
+    anchor: string
     imports: seq[string]
     prelude, queries, addresses, receivers, checks: seq[NifCursor]
   Scope = object
@@ -66,10 +67,34 @@ proc qualified(module: string; n: NifCursor): NifCursor =
     q.addSubtree n
   snapshot(q)
 
-proc verify(checks: var seq[NifCursor]; candidate: NifCursor; owner, label: string; codecModule = "") =
+# On this compiler even a closed choice is extended with operations
+# attached to the arguments under its first symbol's basename. Lead it
+# with a non-callable symbol in the compiler-only namespace. Share one
+# such constant across all closed calls in this scope.
+proc ensureAnchor(anchor: var string) =
+  if anchor == "": anchor = "`" & genSym().symText
+
+proc addAnchor(tree: var NifBuilder; anchor: var string; info: LineInfo) =
+  ensureAnchor(anchor)
+  tree.addSymUse anchor, info
+
+proc declareAnchor(tree: var NifBuilder; anchor: string; info: LineInfo) =
+  if anchor != "":
+    tree.withTree ConstS, info:
+      tree.addSymDef anchor, info
+      tree.addEmptyNode3()
+      tree.addIntLit 0
+
+proc protect*(c: var Bindings; tree: var NifBuilder; info: LineInfo) =
+  tree.addAnchor(c.anchor, info)
+
+proc verify(checks: var seq[NifCursor]; anchor: var string; candidate: NifCursor; owner, label: string;
+    codecModule = "") =
   var check = createTree()
   check.withTree CallS, candidate.info:
-    check.bindSym "ssCheckBinding"
+    check.withTree CchoiceX, candidate.info:
+      check.addAnchor(anchor, candidate.info)
+      check.bindSym "ssCheckBinding"
     check.addStrLit owner
     check.addStrLit label
     check.addSubtree candidate
@@ -234,7 +259,7 @@ proc walk(c: var Bindings; node: NifCursor; s: Scope; callable = false): NifCurs
       tree.addSubtree c.walk(dot.obj, s)
       tree.addSubtree dot.field
     result = snapshot(tree)
-    c.checks.verify(result, ".", s.role & " on " & s.label)
+    c.checks.verify(c.anchor, result, ".", s.role & " on " & s.label)
   elif (n.exprKind == AtX and not n.firstChild.ungroup.isName and qualifier(n.firstChild.ungroup, s, true) == "") or
       (n.tagText in ["kv", "vv"] and not n.firstChild.isName):
     return unsupported(n, s)
@@ -253,7 +278,7 @@ proc walk(c: var Bindings; node: NifCursor; s: Scope; callable = false): NifCurs
       first = false
     tree.closeTree()
     result = snapshot(tree)
-    if n.exprKind == AtX: c.checks.verify(result, "[]", s.role & " on " & s.label)
+    if n.exprKind == AtX: c.checks.verify(c.anchor, result, "[]", s.role & " on " & s.label)
   else: result = unsupported(n, s)
 
 proc expression(c: var Bindings; n: NifCursor; s: Scope): NifCursor =
@@ -262,14 +287,19 @@ proc expression(c: var Bindings; n: NifCursor; s: Scope): NifCursor =
   c.walk(n, s)
 
 proc bindBody*(dest: var NifBuilder; c: Bindings; body: NifCursor) =
+  var anchor = c.anchor
+  if c.queries.len > 0: ensureAnchor(anchor)
   dest.withTree StmtsS, body.info:
+    dest.declareAnchor(anchor, body.info)
     for node in c.prelude: dest.addSubtree node
     if c.queries.len == 0:
       for check in c.checks: dest.addSubtree check
       dest.addSubtree body
     else:
       dest.withTree CallS, body.info:
-        dest.bindSym "ssBindExpr"
+        dest.withTree CchoiceX, body.info:
+          dest.addSymUse anchor, body.info
+          dest.bindSym "ssBindExpr"
         dest.addStrLit c.client
         # Nimony also probes untyped arguments during overload resolution.
         # Keep the incomplete body dormant until all references are bound.
@@ -364,12 +394,7 @@ proc choice(a: var Answers; n: NifCursor; syms: seq[NifCursor]; closed: bool): N
   if syms.len == 1 and not closed: return syms[0]
   var tree = createTree()
   tree.withTree CchoiceX, n.info:
-    if closed:
-      # Even cchoice gets attached operations from the first symbol's
-      # basename under `at`. Supply a non-callable symbol with a compiler-
-      # only basename (like Nimony's `kind field), not an ambient name.
-      if a.anchor == "": a.anchor = "`" & genSym().symText
-      tree.addSymUse a.anchor, n.info
+    if closed: tree.addAnchor(a.anchor, n.info)
     for sym in syms: tree.addSubtree sym
   snapshot(tree)
 
@@ -395,7 +420,7 @@ proc dot(a: var Answers; n: NifCursor): NifCursor =
   result = snapshot(field)
   if not a.checked[index]:
     a.checked[index] = true
-    a.checks.verify(result, ".", label)
+    a.checks.verify(a.anchor, result, ".", label)
 
 proc replace(dest: var NifBuilder; a: var Answers; n: NifCursor; call = false)
 
@@ -605,11 +630,7 @@ proc resolveExpr*(input, defs: NifCursor): NifBuilder =
     return needTypes(a.requested)
   result = createTree()
   result.withTree StmtsS, input.info:
-    if a.anchor != "":
-      result.withTree ConstS, input.info:
-        result.addSymDef a.anchor, input.info
-        result.addEmptyNode3()
-        result.addIntLit 0
+    result.declareAnchor(a.anchor, input.info)
     for decl in a.deferred: result.addSubtree decl
     for check in a.checks: result.addSubtree check
     result.addSubtree snapshot(resolved)
@@ -617,7 +638,7 @@ proc resolveExpr*(input, defs: NifCursor): NifBuilder =
 proc hook*(c: var Bindings; node: NifCursor; opts: Options; role: string): NifCursor =
   let n = node.ungroup
   if role == "deserWith" and n.kind == Symbol:
-    c.checks.verify(n, "deserWith", opts.label, opts.source)
+    c.checks.verify(c.anchor, n, "deserWith", opts.label, opts.source)
     return n
   let s = c.scope(n, opts, role)
   let head = if n.exprKind == AtX: n.firstChild.ungroup else: n
@@ -639,7 +660,7 @@ proc hook*(c: var Bindings; node: NifCursor; opts: Options; role: string): NifCu
       skip arg
     app.closeTree()
     result = snapshot(app)
-    c.checks.verify(result, "[]", role & " on " & s.label)
+    c.checks.verify(c.anchor, result, "[]", role & " on " & s.label)
 
 proc defaultExpr*(c: var Bindings; n: NifCursor; opts: Options): NifCursor =
   if n.isProvider: return c.hook(n, opts, "defaultValue")

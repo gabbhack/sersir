@@ -62,6 +62,12 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
   elif n.kind == Ident:
     # Bind only the skeleton. Preserve open lookup for adapter operations and
     # value codecs; never walk substituted user expressions as generated code.
+    # A bound symbol alone still admits operations attached to a model
+    # or adapter. Slot consumers take only library types (FieldSlot, etc.).
+    template libraryCall(op: untyped) {.untyped.} =
+      dest.withTree CchoiceX, n.info:
+        c.bindings.protect(dest, n.info)
+        dest.bindSym op
     case n.identText
     of "true":
       dest.withTree TrueX, n.info: discard
@@ -78,16 +84,16 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
     of "supplied": dest.bindSym "supplied"
     of "requireFields": dest.bindSym "requireFields"
     of "takeReady": dest.bindSym "takeReady"
-    of "emptySlot": dest.bindSym "emptySlot"
-    of "filled": dest.bindSym "filled"
+    of "emptySlot": libraryCall("emptySlot")
+    of "filled": libraryCall("filled")
     of "present": dest.bindSym "present"
     of "takeField": dest.bindSym "takeField"
-    of "requireNamed": dest.bindSym "requireNamed"
-    of "ignoreValue": dest.bindSym "ignoreValue"
-    of "openVariant": dest.bindSym "openVariant"
-    of "closeVariant": dest.bindSym "closeVariant"
-    of "readVariant": dest.bindSym "readVariant"
-    of "finishVariant": dest.bindSym "finishVariant"
+    of "requireNamed": libraryCall("requireNamed")
+    of "ignoreValue": libraryCall("ignoreValue")
+    of "openVariant": libraryCall("openVariant")
+    of "closeVariant": libraryCall("closeVariant")
+    of "readVariant": libraryCall("readVariant")
+    of "finishVariant": libraryCall("finishVariant")
     of "atPath": dest.bindSym "atPath"
     of "reject": dest.bindSym "reject"
     of "SerdeFailure": dest.bindSym "SerdeFailure"
@@ -760,14 +766,14 @@ proc register*(dest: var NifBuilder; arg: NifCursor; siteInfo: LineInfo; decl, t
     c.base = 2
     c.line(0, "proc serialize*[ssAdapter: Serializer" & params &
         "](ssWriter: var ssAdapter; ssObj: " & typ & ")" & body)
-    c.line(2, "ssWriteBody(" & typ & ", " & site & ", CodecSite[" & typ & "])")
+    c.line(2, "ssWriteBody((" & typ & ",), " & site & ", CodecSite[" & typ & "])")
     c.base = 0
   if reading:
     c.guard(model, target, source, refs, "deserialize")
     c.base = 2
     c.line(0, "proc deserialize*[ssAdapter: Deserializer" & params &
         "](ssReader: var ssAdapter; ssType: typedesc[" & typ & "]): " & typ & body)
-    c.line(2, "ssReadBody(" & typ & ", " & site & ", CodecSite[" & typ & "])")
+    c.line(2, "ssReadBody((" & typ & ",), " & site & ", CodecSite[" & typ & "])")
     c.base = 0
   let code = parseStmt(c.text, model.info)
   if code.stmtKind == StmtsS:
