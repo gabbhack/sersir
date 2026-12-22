@@ -1,4 +1,5 @@
-import std/[assertions, result]
+import checkcalls
+import std/assertions
 import sersir, packed, named
 
 proc filled() = discard
@@ -27,15 +28,15 @@ type
 deriveSerde(Explicit, Branch)
 let ssIndex = 42
 var ssReader = reader([1'u8, 2, 3, 1, 120])
-let row = decode(ssReader, Example[int]).get(default(Example[int]))
+let row = must(decode(ssReader, Example[int]))
 assert row.ssReader == 1 and row.ssWriter == 2 and row.ssIndex == 3 and row.result == "x"
 var ssWriter: PackedWriter
-assert encode(ssWriter, row).get(@[]) == @[1'u8, 2, 3, 1, 120]
+assert must(encode(ssWriter, row)) == @[1'u8, 2, 3, 1, 120]
 var d = script(@["ssNif0", "other", "ssValue0"], @[4, 5, 6])
-let item = decode(d, Explicit[int, int]).get(default(Explicit[int, int]))
+let item = must(decode(d, Explicit[int, int]))
 assert item.ssNif0 == 4 and item.ssValue0 == 6 and d.skipped == 1
 var w: PackedWriter
-assert encode(w, Hit(ssObj: ssIndex)).get(@[]) == @[0'u8, 42]
+assert must(encode(w, Hit(ssObj: ssIndex))) == @[0'u8, 42]
 
 # Structural concept candidates in the client cannot opt a model in.
 type Data = object
@@ -67,10 +68,10 @@ type Shadows {.serde.} = object
   e {.defaultValue: ssHit + ssNum.}: int
 
 var partial = script(@["b"], @[50])
-let restored = decode(partial, Shadows).get(Shadows())
+let restored = must(decode(partial, Shadows))
 assert restored.a == 42 and restored.b == 50 and restored.c == 25
 assert restored.d == 29 and restored.e == 35
 var empty = script(@[], @[])
-assert decode(empty, Shadows).get(Shadows()).b == 27
+assert must(decode(empty, Shadows)).b == 27
 var keys: KeyWriter
-assert encode(keys, Shadows(a: 19)).get(@[]) == @["b", "c", "d", "e"]
+assert must(encode(keys, Shadows(a: 19))) == @["b", "c", "d", "e"]

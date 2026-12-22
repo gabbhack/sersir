@@ -1,4 +1,5 @@
-import std/[assertions, result, opt]
+import checkcalls
+import std/[assertions, opt]
 import sersir
 from packed import PackedWriter, reader
 
@@ -42,18 +43,18 @@ type
 let u = Profile(firstName: "Ada", id: 2, memo: "hidden", secret: "private")
 let e = Event(stamp: 1, delta: 3, `type`: "ok")
 var w = default(PackedWriter)
-let encoded = encode(w, e)
-assert encoded.get(@[]) == @[2'u8, 4, 2, 111, 107]
-var d = reader(encoded.get(@[]))
-assert decode(d, Event).get(default(Event)) == e
+let encoded = must(encode(w, e))
+assert encoded == @[2'u8, 4, 2, 111, 107]
+var d = reader(encoded)
+assert must(decode(d, Event)) == e
 var unsupported = default(PackedWriter)
-assert encode(unsupported, u).error(default(SerdeError)).kind == unsupportedValue
+assert rejected(encode(unsupported, u)).kind == unsupportedValue
 from nested import One
 var emptyWriter = default(PackedWriter)
-assert encode(emptyWriter, default(One)).get(@[1'u8]).len == 0
+assert must(encode(emptyWriter, default(One))).len == 0
 let empty: seq[byte] = @[]
 var emptyReader = reader(empty)
-assert decode(emptyReader, One).isOk
+discard must(decode(emptyReader, One))
 proc writeNote[S: Serializer](v: Opt[string]; s: var S) {.raises: SerdeFailure.} = serialize(s, v)
 proc readNote[D: Deserializer](d: var D): Opt[string] {.raises: SerdeFailure.} = deserialize(d, Opt[string])
 
@@ -84,33 +85,33 @@ type
     literal {.renamed("a\"b/c").}: int
 from named import KeyWriter, script
 var keyWriter = default(KeyWriter)
-assert encode(keyWriter, u).get(@[]) == @["first_name", "user-id"]
+assert must(encode(keyWriter, u)) == @["first_name", "user-id"]
 assert calls == 1
 var styleWriter = default(KeyWriter)
 let styles = @["testCamel", "FIRST-NAME", "test-kebab", "TestPascal", "test/path",
                "test plain", "test_snake", "Test-Train", "TEST_UPPER", "a\"b/c"]
-assert encode(styleWriter, default(Names)).get(@[]) == styles
+assert must(encode(styleWriter, default(Names))) == styles
 var styleReader = script(styles, newSeq[int](styles.len))
-assert decode(styleReader, Names).isOk
+discard must(decode(styleReader, Names))
 var flags = script(@["old", "unknown", "readOnly", "writeOnly"], @[4, 6, 7, 8])
-let f = decode(flags, Flags).get(default(Flags))
+let f = must(decode(flags, Flags))
 assert f.oldName == 4 and f.note == 0 and f.readOnly == 7 and f.writeOnly == 42
 var namesWriter = default(KeyWriter)
-assert encode(namesWriter, f).get(@[]) == @["writeOnly", "new", "note"]
+assert must(encode(namesWriter, f)) == @["writeOnly", "new", "note"]
 var answer = script(@["value"], @[9])
-let found = decode(answer, Answer).get(default(Answer))
+let found = must(decode(answer, Answer))
 assert found.success and found.value == 9
 var noKeys = script(@[], @[])
-assert not decode(noKeys, Flag).get(default(Flag)).hasValue
+assert not must(decode(noKeys, Flag)).hasValue
 var priv = default(KeyWriter)
-assert encode(priv, default(Redacted)).get(@[]) == @["title"]
+assert must(encode(priv, default(Redacted))) == @["title"]
 var pub = default(KeyWriter)
-assert encode(pub, default(PublicInput)).get(@[]) == @["title", "private"]
+assert must(encode(pub, default(PublicInput))) == @["title", "private"]
 let notes = Notes(note: some("memo"), more: @[some("text"), none[string]()])
 var notesWriter = default(PackedWriter)
-let data = encode(notesWriter, notes).get(@[])
+let data = must(encode(notesWriter, notes))
 var input = reader(data)
-let after = decode(input, Notes).get(default(Notes))
+let after = must(decode(input, Notes))
 assert after.note.get("") == "memo" and after.more.len == 2 and after.more[1].isNone
 
 # A successful field decode already owns a sequence. Staging and extracting a
@@ -125,10 +126,10 @@ type WithPayload {.serde.} = object
   count: int
 let frame = [3'u8, 1, 2, 3, 10]
 var full = reader(frame)
-case decode(full, WithPayload)
-of Ok(item):
+try:
+  let item = decode(full, WithPayload)
   assert item.count == 10 and item.payload == @[1'u8, 2, 3]
   assert cast[uint](addr item.payload[0]) == payloadAddress
-of Err(problem): assert false, problem.message
+except SerdeFailure as failure: panic diagnostic(failure).message
 var truncated = reader(frame.toOpenArray(0, 3))
-assert decode(truncated, WithPayload).error(default(SerdeError)).path == "/count"
+assert rejected(decode(truncated, WithPayload)).path == "/count"

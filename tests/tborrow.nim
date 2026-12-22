@@ -1,6 +1,7 @@
 ## The read-only slices point at the caller's storage, including inline strings.
+import checkcalls
 import sersir
-import std/[assertions, result, opt]
+import std/[assertions, opt]
 from packed import reader, PackedWriter, fromPackedBorrowed
 
 type
@@ -9,30 +10,31 @@ type
     id: int
 proc checkBytes() =
   let data = @[3'u8, 0, 128, 255, 7]
-  case fromPackedBorrowed(data, Packet[ByteSpan])
-  of Ok(doc):
+  try:
+    let doc = fromPackedBorrowed(data, Packet[ByteSpan])
     let x = doc[doc.value.payload]
     assert cast[uint](addr x[0]) == cast[uint](addr data[1])
     assert x == [0'u8, 128, 255] and doc.value.id == 7
     var s = default(PackedWriter)
     let row = Packet[openArray[byte]](payload: x, id: doc.value.id)
-    assert encode(s, row).get(@[]) == data
-  of Err(e): assert false, e.message
+    assert must(encode(s, row)) == data
+  except SerdeFailure as failure: panic diagnostic(failure).message
   var d = reader(data)
-  case decode(d, Packet[seq[byte]])
-  of Ok(v):
+  try:
+    let v = decode(d, Packet[seq[byte]])
     assert v.payload == @[0'u8, 128, 255] and v.id == 7
     assert cast[uint](addr v.payload[0]) != cast[uint](addr data[1])
     var s = default(PackedWriter)
-    assert encode(s, v).get(@[]) == data
-  of Err(e): assert false, e.message
+    assert must(encode(s, v)) == data
+  except SerdeFailure as failure: panic diagnostic(failure).message
   let short = @[2'u8, 1]
-  let bad = fromPackedBorrowed(short, Packet[ByteSpan]).error(default(SerdeError))
+  let bad = rejected(fromPackedBorrowed(short, Packet[ByteSpan]))
   assert bad.kind == invalidSyntax and bad.path == "/payload"
   let empty = [0'u8]
-  case fromPackedBorrowed(empty, ByteSpan)
-  of Ok(doc): assert doc[doc.value].len == 0
-  of Err(e): assert false, e.message
+  try:
+    let doc = fromPackedBorrowed(empty, ByteSpan)
+    assert doc[doc.value].len == 0
+  except SerdeFailure as failure: panic diagnostic(failure).message
 
 proc byteStart(bytes: openArray[byte]): uint {.raises: SerdeFailure.} =
   if bytes.len == 0: reject(invalidValue, "empty bytes")
@@ -47,7 +49,7 @@ type
 proc checkHooks() =
   let data = @[3'u8, 0, 128, 255, 7]
   var d = reader(data)
-  let v = decode(d, ByteProbe).get(default(ByteProbe))
+  let v = must(decode(d, ByteProbe))
   assert v.start == cast[uint](addr data[1]) and v.id == 7
 
 checkBytes()

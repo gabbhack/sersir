@@ -12,3 +12,6 @@ when declared(closed) or declared(emptySlot) or declared(filled) or declared(pre
 when declared(some) or declared(isSome) or declared(Table) or declared(encodePairs) or
     declared(checkWriter) or declared(matchField):
   {.error: "unrelated module in the public import".}
+
+when declared(Result) or declared(Ok) or declared(Err):
+  {.error: "unexpected result export".}
