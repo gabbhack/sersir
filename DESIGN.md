@@ -198,9 +198,33 @@ the plugin emits overloads for the listed types. Both paths instantiate the
 same [schema](src/sersir/plugin/schema.nim) and [generator](src/sersir/plugin/generate.nim)
 for a concrete model, adapter and direction. There is no runtime registry.
 
-The plugin requests semantic type declarations from the compiler, including
-specialized ancestors and enum selectors. User expressions remain NIF nodes. Recover field annotations from the generic
-declaration if specialization coalesces them; use concrete types and visibility.
+The plugin requests semantic type declarations, including specialized
+ancestors and enum selectors. Recover coalesced annotations from the generic
+declaration. Substitute concrete arguments in expressions, never in labels.
+
+[Binding](src/sersir/plugin/binding.nim) keeps syntax as NIF. Per body, a
+single uninstantiated template asks Nimony for qualified names, including
+lone templates and overloads. Filter by module identity, not filename.
+Qualify single calls when possible. For closed choices, a non-callable
+first symbol prevents lookup in the argument type's module.
+
+Nimony ranks overloads in the module compiling the call. For a foreign
+model competing with the library, `ssPrefer` probes the model call and
+compares it with a generic, no-conversion alternative. Use the full set
+if the model call fails or needs a conversion. Nimony checks each call;
+Sersir neither reads routine signatures nor evaluates arguments. Each
+nested probe gets one local template to bound code growth. This approximates
+the missing declaration-scope API, not a general overload resolver. Use a
+model-local factory for other imports or intricate conversion rules.
+See [compiler controls](bench/compile/nimony/binding/README.md).
+
+Only generated syntax goes through the local symbol table. Each `let`,
+`var` and `const` gets a fresh symbol. Bind the initializer before making
+the symbol visible.
+Branches restore shadowed symbols; `when` preserves declarations. Splice
+user nodes without rewriting their identifiers. The same rules apply in
+`compiles` checks and the executable body. See [capture tests](tests/tcapture.nim).
+
 Fixed layouts have constant widths and indices. Conditional
 writers evaluate predicates once. Readers stage fields in `FieldSlot[T]`:
 missing is distinct from present `none`, and neither staging nor extraction
