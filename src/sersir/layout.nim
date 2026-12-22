@@ -23,6 +23,31 @@ func emptySlot*[T](t: typedesc[T]): FieldSlot[T] = FieldSlot[T](ready: false)
 func filled*[T](v: sink T): FieldSlot[T] = FieldSlot[T](ready: true, value: v)
 func present*[T](slot: FieldSlot[T]): bool = slot.ready
 
+# Wide readers check before moving. No default(T), implicit copy, or
+# unchecked branch access, even if assertions are disabled.
+func emptySlots*[N: static[int]; T](): array[N, FieldSlot[T]] = default(array[N, FieldSlot[T]])
+func supplied*[T](slot: FieldSlot[T]): bool = slot.ready
+func supplied*[T](slot: FieldSlot[Opt[T]]): bool = true
+
+proc takeReady*[T](slot: sink FieldSlot[T]): T =
+  if slot.ready: result = slot.value
+  else: panic "missing validated field"
+
+proc takeReady*[T](slot: sink FieldSlot[Opt[T]]): Opt[T] =
+  if slot.ready: result = slot.value
+  else: result = none[T]()
+
+proc missing(key: string) {.raises: SerdeFailure, noreturn.} =
+  atPath(key): reject(missingField, "missing required field")
+
+proc requireFields*(ready: openArray[bool]; keys: openArray[string]) {.raises: SerdeFailure.} =
+  for i in 0 ..< ready.len:
+    if not ready[i]: missing(keys[i])
+
+proc requireFields*[T](slots: openArray[FieldSlot[T]]; keys: openArray[string]) {.raises: SerdeFailure.} =
+  for i in 0 ..< slots.len:
+    if not slots[i].ready: missing(keys[i])
+
 proc takeField*[T](slot: sink FieldSlot[T]; key: string): T {.raises: SerdeFailure.} =
   if slot.ready: result = slot.value
   else:
