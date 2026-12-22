@@ -50,16 +50,9 @@ unpatched compiler. Check correctness before timing.
 
 ## Memory management benchmarks
 
-Use the [paired harness](../bench/compile/memory.md) to compare stock `atomicArc`, `arc`, `orc` and `yrc` on
-both backends with single-threaded, acyclic inputs. Cover flat and nested
-reference models, long strings, sequences, partial failures and owned,
-retained and borrowed paths where supported.
-
-- Verify wire bytes, values, error paths, checksums, operation counts and
-  zero-copy first. Check cleanup at each strategy's reclamation boundary.
-- Measure compile time, sustained release ns/op and peak RSS with stock
-  builds. Keep forced collections outside the timed loop. Measure allocations
-  separately with the matching strategy counter.
-- Hold inputs, allocator and unrelated flags constant. Include backend,
-  strategy and instrumentation in cache keys and results. Compare strategies
-  at one revision and revisions within a strategy.
+The [paired study](../bench/compile/propagation.md) compares complete
+Protocol 1 and 2 calls on C and native for atomicArc, arc, orc and yrc.
+The [harness](../bench/compile/memory.md) keeps stock timings separate
+from matching-strategy counters and checks cleanup, wire bytes, borrowing
+and diagnostics on both revisions. Cycles, shared references across threads
+and application-specific workloads remain out of scope.
