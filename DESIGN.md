@@ -189,10 +189,10 @@ fallback uses a generated string `case`. See [named fixtures](tests/named.nim).
 
 ## Derivation and errors
 
-The [typed plugin](src/sersir/plugin/derivecodec.nim) handles two requests
-before generating a body. For a marker, a concept checks the requested
-direction against the **resolved pragma symbol**. Its predicate returns a
-private nominal type. The automatic body verifies the marker independently;
+The [typed plugin](src/sersir/plugin/derivecodec.nim) supports two registration
+paths. For a marker, a concept checks the requested direction against the
+**resolved pragma symbol**. Its predicate returns a private nominal type.
+The automatic body verifies the marker independently;
 a client procedure of the same name is not a registration. For explicit registration,
 the plugin emits overloads for the listed types. Both paths instantiate the
 same [schema](src/sersir/plugin/schema.nim) and [generator](src/sersir/plugin/generate.nim)
@@ -203,8 +203,25 @@ instance, not an import name. Internal requests carry the model as a tuple
 typedesc `(T,)` so model routines cannot intercept registration.
 
 The plugin requests semantic type declarations, including specialized
-ancestors and enum selectors. Recover coalesced annotations from the generic
-declaration. Substitute concrete arguments in expressions, never in labels.
+ancestors and enum selectors. Nimony 0.6.5 can drop a field pragma during
+specialization. Recover annotations from the generic declaration, but keep
+the concrete field symbol, type and visibility. Substitute concrete arguments
+in expressions, never in labels.
+
+To inspect the compiler input before changing this workaround, run the
+[pragma probe](tests/compiler/custom.nim) from the root with a fresh cache:
+
+```sh
+(
+  cache=$(mktemp -d) || exit 1
+  trap 'rm -rf "$cache"' EXIT
+  "${NIMONY:-nimony}" --silentMake --nimcache:"$cache" check tests/compiler/custom.nim
+)
+```
+
+On `e5cbbd77` the [inspection plugin](tests/compiler/nifcheck.nim) prints
+both field pragmas on `Box[T]` but only `first` on `Box[int]`. Both types
+retain just the first type pragma. Group type options in one marker.
 
 [Binding](src/sersir/plugin/binding.nim) keeps syntax as NIF. Per body, a
 single uninstantiated template asks Nimony for qualified names, including
@@ -242,7 +259,7 @@ never runs its default.
 This approximates the module tie-break, not arbitrary declaration scopes.
 In particular, Nimony resolves defaults for omitted object fields at the
 construction site. Use a model-local function to fix that site. See the
-[compiler controls](bench/compile/nimony/binding/README.md).
+[model factory](tests/callowner.nim) and [client overloads](tests/tcallscope.nim).
 
 Only generated syntax goes through the local symbol table. Each `let`,
 `var` and `const` gets a fresh symbol. Bind the initializer before making
