@@ -9,7 +9,7 @@ not evidence of fewer copies.
 | `var T` | Mutate adapters, accumulators and producer state. Do not hold a slice into a reader while advancing it. |
 | `out T` | Initialize a fresh destination on every successful path. Never expose a half-decoded object to recover from an error. |
 | `sink T` | Transfer slot values and streamed items. Last use may move; later reuse may force a copy. Move a finished buffer out of its writer. |
-| `lent T` | Borrowed result only. Prefer `pairs` for lent map entries. A `lent T` accessor for `Borrowed.model` was rejected even with `byref`; keep `doc.value` as a field. |
+| `lent T` | Borrowed result only. Prefer `pairs` for lent map entries. Access the model through `doc.value`. |
 | `openArray[E]` | Call-scoped input or direct `readonlyView` result tied to a stable first argument. Never a general owned result. |
 
 ## Text and bytes
@@ -65,21 +65,24 @@ is relative, not branded: never mix documents. `slice` panics on a range
 outside its document. `fits` is available for adapter validation.
 
 Use `seq[TextSpan]`, **not** `seq[openArray[char]]`. Nimony does not track
-nested borrows behind `seq`, `ref` or `ptr`. Do not wrap a read-only accessor
-in a template. A borrow is not shared ownership, a mutable buffer lease or a
-promise that the surrounding model allocates nothing.
+nested borrows behind `seq`, `ref` or `ptr`. The pinned compiler can miss an
+[escaping field](https://github.com/nim-lang/nimony/issues/3575) or lose
+[read-only access through a field or template](https://github.com/nim-lang/nimony/issues/3576).
+Do not wrap read-only accessors in templates. A borrow is not shared
+ownership, a mutable buffer lease or a promise of zero allocations.
 
 ## Field staging
 
 The plugin stores each field in a private variant slot. `filled` consumes
-its argument; `takeField` consumes the slot. Neither operation goes through
-`std/opt.some(v: T)` or a pattern-bound copy. A [regression test](../tests/tderive.nim)
-checks the buffer address from a field hook through the final result. This
-changes staging only: an explicit `Opt[T]` is still a user-level option.
+its argument; `takeField` and `takeReady` consume slots without routing
+values through `std/opt.some(v: T)` or a pattern-bound copy. A
+[regression test](../tests/tderive.nim) checks the buffer address from a
+field hook through the final result. An explicit `Opt[T]` is still a
+user-level option.
 
 ## Measurements
 
-`NIMONY=../nimony/bin/nimony bench/run.sh` builds release C and native with
+[`tools/ci.sh bench`](../bench/compile/README.md) builds release C and native with
 `-d:nimTypeNames`. [counted.nim](../bench/counted.nim) includes the stock
 atomic ARC strategy and exposes the current thread's allocator counter in the
 benchmark **only**. Counts include blocks freed during the loop, unlike live
