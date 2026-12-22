@@ -83,7 +83,8 @@ inside one marker, as in the example above.
 
 ## Next steps
 
-Upgrading? See [0.2 migration](CHANGELOG.md).
+See the [migration notes](CHANGELOG.md) for upgrades and the
+[roadmap](docs/roadmap.md) for planned changes.
 
 | Goal | Start here |
 |---|---|
@@ -91,11 +92,11 @@ Upgrading? See [0.2 migration](CHANGELOG.md).
 | Model variants, generics and inheritance | [Model layouts](docs/models.md) |
 | Avoid copying text and bytes | [Ownership](docs/ownership.md) |
 | Serialize `Table[K,V]` or process arrays item by item | [Maps and series](DESIGN.md#collections-and-streaming) |
-| Measure build overhead | [Baseline](docs/compile-time.md) · [Decoder results](docs/decoders.md) · [Benchmarks](bench/compile/README.md) |
+| Measure build time, latency and allocations | [Benchmarks](bench/compile/README.md) · [Generated readers](DESIGN.md#generated-readers) |
 | Write a format adapter | [Protocol 1](DESIGN.md) · [Conformance tests](docs/conformance.md) |
 
 Built-in codecs cover booleans, integers, floats on capable adapters, strings,
 ordinal enums, `Opt`, sequences, arrays and tuples. Borrowed documents are
 experimental. Use owned fields unless the input outlives the result.
 
-For local tests and CI commands see [verification](docs/conformance.md#verification).
+For local tests, CI and research guidelines see [Contributing](CONTRIBUTING.md).

@@ -114,7 +114,7 @@ site. Even `system.default(Inner)` and `Inner()` can pick a client's
 on an `Inner` field. To fix construction in the model module, define
 `func makeInner*(): Inner = default(Inner)` there and use
 `defaultValue: makeInner()`. Use a non-generic function, not a template.
-See the [standalone example](../bench/compile/nimony/binding/README.md#nested-defaults).
+See the [model factory](../tests/callowner.nim) and [client test](../tests/tcallscope.nim).
 
 An inherited field keeps its declaring module. A parameter in `f(N = N)`
 replaces the value, not the label. See [local](../tests/tdefaultlocal.nim)

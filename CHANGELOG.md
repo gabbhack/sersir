@@ -1,9 +1,17 @@
-# 0.2 (unreleased)
+# Changelog
+
+## Unreleased
 
 - Isolate generated field dispatch, storage, counters, bounds and variant
   checks from client overloads. A client routine named `system` no longer
   breaks registration. Ordinary codecs and adapter operations remain open.
-- **Migration:** `deriveSerde` and `deriveDeserialize` now skip unknown keys
+- Bind annotation expressions in the model module, not at the decode site.
+  For omitted fields of nested objects, use a [model-local factory](docs/annotations.md#presence-and-visibility).
+- Reduce generated reader work for [wide records and independent cases](DESIGN.md#generated-readers).
+
+## 0.2 migration
+
+- `deriveSerde` and `deriveDeserialize` now skip unknown keys
   like `{.serde.}`. To keep strict decoding, add `{.denyUnknownFields.}` to
   the explicitly registered type, or use `{.serde(denyUnknownFields).}`.
   Group multiple options in `serdeOptions(...)` or `serde(...)`. Choose either
