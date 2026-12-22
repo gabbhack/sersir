@@ -33,11 +33,13 @@ type
 
 proc serialize*[ssAdapter: Serializer; T: WriteMarked](ssWriter: var ssAdapter; ssObj: T)
     {.untyped, raises: SerdeFailure.} =
-  ssWriteBody(T, "", system)
+  type Site = object
+  ssWriteBody(T, "", Site)
 
 proc deserialize*[ssAdapter: Deserializer; T: ReadMarked](ssReader: var ssAdapter; ssType: typedesc[T]): T
     {.untyped, raises: SerdeFailure.} =
-  ssReadBody(T, "", system)
+  type Site = object
+  ssReadBody(T, "", Site)
 
 # Register named types, generic families or individual specializations.
 # Emit only the requested overloads; instantiate bodies on demand.
