@@ -264,12 +264,39 @@ anchored closed choice in generated code. Keep ordinary codecs, including
 whole-collection codecs, and adapter operations open. See the [model](tests/tmodeldispatch.nim)
 and [adapter](tests/tdispatch.nim) controls.
 
-Fixed layouts have constant widths and indices. Conditional
-writers evaluate predicates once. Readers stage fields in `FieldSlot[T]`:
-missing is distinct from present `none`, and neither staging nor extraction
-needs `default(T)`. Initialize grouped slots directly to the inactive branch,
-not through an open array-element default. Constructors select variants
-without switching a live discriminator. See [models](docs/models.md) and [annotations](docs/annotations.md).
+Fixed layouts have constant widths and indices. Conditional writers evaluate
+predicates once.
+
+### Generated readers
+
+Readers stage fields in `FieldSlot[T]`. Missing is distinct from present
+`none`; neither staging nor extraction needs `default(T)`. Initialize grouped
+slots directly to the inactive branch, not through an open array-element
+default. Constructors select variants without switching a live discriminator.
+See [models](docs/models.md) and [annotations](docs/annotations.md).
+
+The [generator](src/sersir/plugin/generate.nim) reduces the work **after**
+expansion at the cost of a larger host plugin. These thresholds are heuristics,
+not model limits:
+
+- [Wide records](tests/twide.nim) without selectors (16+ fields): finish
+  defaults, check presence in declaration order, then move values through
+  [non-raising slot operations](src/sersir/layout.nim). Groups of eight or
+  more identical built-in numeric or boolean fields share a read and duplicate
+  check. Managed values and custom readers keep individual slots.
+- [Independent cases](tests/tchoices.nim) (at least two selectors and eight
+  combinations): select tags once and share inactive-field checks, defaults
+  and presence checks across constructors. Move managed values only in the
+  selected branch. The constructor count is still a product. Passing runtime
+  tags alone would reproduce that product in Nimony and invoke defaults even
+  for supplied payloads.
+
+Nested cases use recursive selection. Ignored payloads and fields inherited
+through multiple levels keep the direct path to preserve default and error
+order. Compare [first use and cached edits](bench/compile/README.md#cache-protocol)
+separately from clean builds.
+
+### Errors
 
 `reject(kind, message)` raises `SerdeFailure` inside a traversal. `atPath`
 prepends an RFC 6901 segment only on failure (`~` → `~0`, `/` → `~1`). The
