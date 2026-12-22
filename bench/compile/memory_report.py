@@ -5,11 +5,14 @@ import argparse
 import csv
 import itertools
 import json
+import re
 from collections import defaultdict
 from pathlib import Path
 from statistics import median
 
-from memory import CHECKS, COLUMNS, MODES, PHASES, validate_check
+from memory import (BASE, CHECKS, COLUMNS, MANAGERS, MODES, PHASES, iterations,
+                    parse_sample, validate_build, validate_check)
+from run import NIMONY, TOOLS, profile
 
 
 def observations(row, meta):
@@ -24,6 +27,7 @@ def observations(row, meta):
     ops = int(row['ops'])
     if ops <= 0 or ops != meta['ops'][case] or int(row['checksum']) != ops * CHECKS[case] or int(row['residual_bytes']):
         raise ValueError(row)
+    pending = int(row['pending_bytes'])
     if row['mode'] == 'counted':
         if row['elapsed_ns'] or row['peak_kib'] or int(row['allocs']) < 0:
             raise ValueError(row)
@@ -31,24 +35,95 @@ def observations(row, meta):
     if row['mode'] != 'release' or row['allocs'] or int(row['elapsed_ns']) <= 0 or int(row['peak_kib']) <= 0:
         raise ValueError(row)
     return {'ns/op': int(row['elapsed_ns']) / ops, 'peak KiB': int(row['peak_kib']),
-            'pending B': int(row['pending_bytes'])}
+            'pending B': pending}
+
+
+def validate_meta(meta):
+    if meta['checks'] != CHECKS or meta['phases'] != PHASES or meta['nimony'] != NIMONY:
+        raise ValueError('Different fixture or compiler; use the matching harness')
+    versions = meta['versions']
+    if not isinstance(versions, dict) or list(versions) not in (['single'], ['before', 'after']):
+        raise ValueError('Unexpected versions')
+    for pins in versions.values():
+        if not isinstance(pins, dict) or pins.keys() != BASE.keys() or not all(
+                re.fullmatch('[0-9a-f]{40}', str(pin)) for pin in pins.values()):
+            raise ValueError('Expected full revision triplet')
+    for field, choices in [('backends', ('c', 'n')), ('managers', MANAGERS)]:
+        xs = meta[field]
+        if not isinstance(xs, list) or not xs or any(x not in choices for x in xs) or len(set(xs)) != len(xs):
+            raise ValueError('Invalid ' + field)
+    ops = meta['ops']
+    if not isinstance(ops, dict) or ops.keys() != CHECKS.keys():
+        raise ValueError('Missing or unexpected fixture')
+    for count in (meta['reps'], meta['build_reps'], meta['jobs'], *ops.values()):
+        if type(count) is not int or count < 1:
+            raise ValueError('Expected positive integer counts')
+    if any(n != iterations(case, ops['core/tree']) for case, n in ops.items()):
+        raise ValueError('Inconsistent operation counts')
+    for field in ('date', 'command', 'system', 'cpu', 'python', 'compiler', 'cc'):
+        if not isinstance(meta[field], str) or not meta[field].strip():
+            raise ValueError('Missing ' + field)
+    for field in ('binaries', 'harness', 'collectors'):
+        hashes = meta[field]
+        if not isinstance(hashes, dict) or not hashes or not all(
+                re.fullmatch('[0-9a-f]{64}', str(h)) for h in hashes.values()):
+            raise ValueError('Invalid ' + field)
+
+
+def transcript(folder, name, key):
+    lines = iter((folder / name).read_text().splitlines())
+    if next(lines, '') != 'build ' + ' '.join(key[1:]):
+        raise ValueError(f'Wrong build: {folder / name}')
+    return lines
+
+
+def build_evidence(folder, name, key):
+    manager, mode = key[-2:]
+    deps = (folder / (name + '.deps')).read_text()
+    for path, expected in [('std/system', {manager.lower()}), ('counter', {manager.lower()} if mode == 'counted' else set())]:
+        files = set(re.findall(r'/' + path + r'/([a-z]+)\.nim"', deps))
+        if files.intersection(mm.lower() for mm in MANAGERS) != expected:
+            raise ValueError(f'Wrong dependencies: {folder / name}')
+    return profile((folder / (name + '.build')).read_text(), TOOLS + ['optimize'])
 
 
 def load(root):
+    try:
+        return read_run(root)
+    except (OSError, KeyError, TypeError) as exc:
+        raise ValueError(f'Incomplete evidence: {exc}') from exc
+
+
+def read_run(root):
     meta = json.loads((root / 'meta.json').read_text())
-    if meta['checks'] != CHECKS or meta['phases'] != PHASES:
-        raise ValueError('Different fixture contract; use the matching harness')
-    versions = list(meta['versions'])
-    if versions not in (['single'], ['before', 'after']):
-        raise ValueError('Unexpected versions')
+    validate_meta(meta)
     expected = set()
-    for key in itertools.product(versions, meta['backends'], meta['managers']):
+    for key in itertools.product(meta['versions'], meta['backends'], meta['managers']):
         for mode in MODES:
-            gate = root / 'logs' / '-'.join((*key, mode)) / 'check'
-            lines = iter(gate.read_text().splitlines())
-            if next(lines) != 'build ' + ' '.join((*key[1:], mode)):
-                raise ValueError(f'Wrong build: {gate}')
-            validate_check(lines, key[2])
+            config = *key, mode
+            folder = root / 'logs' / '-'.join(config)
+            build_evidence(folder, 'check', config)
+            validate_check(transcript(folder, 'check', config), key[2])
+            commands = [line.split()[0] for line in (folder / 'commands').read_text().splitlines() if line.strip()]
+            names = ['check.build', 'check']
+            if mode == 'counted':
+                names.append('control-core-flat')
+                sample, peak = transcript(folder, 'control-core-flat', config)
+                parse_sample(sample, peak, mode, 'core/flat', 4096)
+            if mode == 'release':
+                names.extend(['seed.build', 'seed'])
+                build_evidence(folder, 'seed', config)
+                if list(transcript(folder, 'seed', config)) != ['1']:
+                    raise ValueError('Bad seed')
+                for rep in range(1, meta['build_reps'] + 1):
+                    for phase in PHASES:
+                        name = f'{rep}-{phase}'
+                        names.extend([name + '.build', name])
+                        validate_build(phase, build_evidence(folder, name, config), transcript(folder, name, config))
+            if mode != 'debug':
+                names.extend(f'{rep}-' + case.replace('/', '-') for rep in range(1, meta['reps'] + 1) for case in CHECKS)
+            if sorted(commands) != sorted(names):
+                raise ValueError(f'Incomplete command log: {folder}')
         for rep in range(1, meta['build_reps'] + 1):
             expected.update((*key, 'release', 'build/' + phase, rep) for phase in PHASES)
         for rep in range(1, meta['reps'] + 1):
@@ -62,8 +137,15 @@ def load(root):
             key = row['version'], row['backend'], row['manager']
             case, rep = row['case'], int(row['rep'])
             trial = *key, row['mode'], case, rep
-            if trial not in expected or None in row:
+            if trial not in expected or None in row or None in row.values():
                 raise ValueError(f'Duplicate or unexpected sample: {trial}')
+            if case in CHECKS:
+                config = *key, row['mode']
+                folder = root / 'logs' / '-'.join(config)
+                sample, peak = transcript(folder, f'{rep}-' + case.replace('/', '-'), config)
+                recorded = parse_sample(sample, peak, row['mode'], case, meta['ops'][case])
+                if any(row[k] != str(v) for k, v in recorded.items()):
+                    raise ValueError(f'Sample disagrees with log: {trial}')
             expected.remove(trial)
             for metric, value in observations(row, meta).items():
                 data[*key, case, metric][rep] = value

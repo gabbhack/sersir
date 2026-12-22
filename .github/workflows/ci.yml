@@ -27,6 +27,8 @@ jobs:
       - uses: ./sersir/.github/actions/nimony
         with:
           track: ${{ matrix.mode == 'latest' && 'latest' || 'pinned' }}
+      - if: matrix.mode == 'pinned'
+        run: python3 sersir/bench/compile/test_memory.py
       - if: matrix.mode != 'bench'
         run: sersir/tools/ci.sh test sersir
       - if: matrix.mode == 'bench'
