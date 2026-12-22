@@ -54,6 +54,44 @@ just like the values. Substituting `7` everywhere would produce `origin.7`,
 `f(7 = 7)` and `Point(7: 7)`. Sersir keeps the spelling in label positions
 and specializes only expressions.
 
+## An exact match can lose to a generic fallback
+
+```bash
+run c -r ranking.nim
+run n -r ranking.nim
+```
+
+[Both functions](ranking.nim) accept two independent types. Neither converts
+`1` or `2`. Yet `pick` selects the fallback with one type variable and a
+`varargs[typed]` tail. `pair` ties with a fallback of the same shape. Both
+backends print **`true:false`**. This follows `sigmatch.nim:cmpMatches`:
+specificity and the number of inferred types also affect rank. A winning
+variadic probe alone is not evidence of a conversion.
+
+## Nested defaults
+
+```bash
+for b in c n; do
+  run "$b" -r construction.nim
+  run "$b" -r -d:inOwner construction.nim
+done
+```
+
+Move `default(bool) = true` between [client](construction.nim) and
+[owner](record.nim). Import only `Inner` and `factory`.
+
+| Overload in | `factory()` | `default(Inner)` | `system.default(Inner)` | `Inner()` |
+|---|---|---|---|---|
+| Client | false | true | true | true |
+| Owner | true | false | false | false |
+
+Both backends agree. `sem.nim:buildObjConstrField` calls `callDefault` for
+an omitted field without an initializer. That call starts a new `FindAll`
+lookup in the current scope. Qualifying the outer call cannot bind this
+inner one. A non-generic function in the owner fixes the construction site;
+a template expands in its caller. This is a scope boundary, not a confirmed
+compiler bug.
+
 ## What these controls do not establish
 
 [Issue #3](https://github.com/gabbhack/sersir/issues/3) was a Sersir bug.

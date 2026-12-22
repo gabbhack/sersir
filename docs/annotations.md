@@ -89,13 +89,26 @@ and selectors such as `settings.n`, `Mode.hard` and `State.Start(n: 4)`.
 An enum or sum type alias can select a member of its underlying type.
 A selector cannot stand for a call to a client function.
 
-Values resolve in the declaring module, then `system`, then `std/opt`.
-Calls and operators use those overloads, not the client's. A model overload
-wins a tie; an exact library match still beats a model conversion. This
-also applies to implicit `default(T)` for `defaultValue`, `skipped` and
-`skipDeserializing`. Export custom overloads, including templates, for
-cross-module use. Write `system.default(bool)` to request the built-in
-`false` even if the model defines `default(bool)`.
+Names resolve in the declaring module, then `system`, then `std/opt`.
+Grouping a callee does not change lookup. `Id[int](12)` converts to a
+specialized type; `pick[int](12)` calls a specialized routine. Neither
+considers client overloads. A model overload wins a tie; an exact library
+match beats a model conversion. If both groups need conversions or the
+compiler cannot compare their call shape, use a model-local function.
+See [call tests](../tests/tcallscope.nim).
+
+The same lookup applies to implicit `default(T)` for `defaultValue`,
+`skipped` and `skipDeserializing`. Export custom overloads, including
+templates, for cross-module use. `system.default(bool)` always requests
+the built-in `false`.
+
+**Nested defaults:** Nimony fills omitted object fields at the construction
+site. Even `system.default(Inner)` and `Inner()` can pick a client's
+`default(bool)` for `Inner.flag`. This also affects bare `defaultValue`
+on an `Inner` field. To fix construction in the model module, define
+`func makeInner*(): Inner = default(Inner)` there and use
+`defaultValue: makeInner()`. Use a non-generic function, not a template.
+See the [standalone example](../bench/compile/nimony/binding/README.md#nested-defaults).
 
 An inherited field keeps its declaring module. A parameter in `f(N = N)`
 replaces the value, not the label. See [local](../tests/tdefaultlocal.nim)

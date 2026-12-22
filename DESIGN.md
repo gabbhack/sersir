@@ -205,18 +205,27 @@ declaration. Substitute concrete arguments in expressions, never in labels.
 [Binding](src/sersir/plugin/binding.nim) keeps syntax as NIF. Per body, a
 single uninstantiated template asks Nimony for qualified names, including
 lone templates and overloads. Filter by module identity, not filename.
-Qualify single calls when possible. For closed choices, a non-callable
-first symbol prevents lookup in the argument type's module.
+Strip grouping parentheses only from callees. Qualify single calls when
+possible. A non-callable first symbol keeps closed choices from reopening
+lookup in the argument type's module. `Id[T](x)` and `pick[T](x)` parse
+alike. Batch applied heads in one `needTypes` round per body: type
+conversions take the type itself, never the routine guard.
 
-Nimony ranks overloads in the module compiling the call. For a foreign
-model competing with the library, `ssPrefer` probes the model call and
-compares it with a generic, no-conversion alternative. Use the full set
-if the model call fails or needs a conversion. Nimony checks each call;
-Sersir neither reads routine signatures nor evaluates arguments. Each
-nested probe gets one local template to bound code growth. This approximates
-the missing declaration-scope API, not a general overload resolver. Use a
-model-local factory for other imports or intricate conversion rules.
-See [compiler controls](bench/compile/nimony/binding/README.md).
+Nimony ranks calls in the compiling module. For a foreign model competing
+with `system` or `opt`, [ssPrefer](src/sersir/plugin/probes.nim) checks each
+group separately. A sole match needs no comparison, regardless of arity.
+If both match, compare each with a no-conversion control. The controls
+cover zero to three arguments and common library labels. Keep the labels
+and infer one type per argument; explicit specializations use a separate
+control. Prefer an exact model match, then an exact library match. Reject
+unsupported shapes or two converting groups. Nimony checks the calls;
+Sersir neither reads signatures nor runs the arguments. Each nested probe
+gets one local template to bound code growth.
+
+This approximates the module tie-break, not arbitrary declaration scopes.
+In particular, Nimony resolves defaults for omitted object fields at the
+construction site. Use a model-local function to fix that site. See the
+[compiler controls](bench/compile/nimony/binding/README.md).
 
 Only generated syntax goes through the local symbol table. Each `let`,
 `var` and `const` gets a fresh symbol. Bind the initializer before making
