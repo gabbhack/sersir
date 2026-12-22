@@ -100,11 +100,11 @@ commands, including executable examples and MessagePack interoperability.
 CI checks pinned revisions on pull requests and pushes to `main`. Daily and
 manual workflows report development-compiler failures separately and run
 pinned benchmark smoke tests. Only the exact compiler build is cached. The
-[integration job](../.github/workflows/ci.yml) expects `SERSIR_READ_TOKEN`
-with read-only Contents access to the adapter repositories. Checkout
-does not persist credentials. Never use `pull_request_target` for these tests.
+[integration job](../.github/workflows/ci.yml) checks out public adapters
+with read-only permissions. It needs no repository secret and does not
+persist credentials. Never use `pull_request_target` for these tests.
 
-Refresh private checkout pins with each coordinated change. First commit
+Refresh pins with each coordinated change. First commit
 adapter code and tests. Pin those full commit SHAs in the core integration
 job, then pin the tested core commit in each adapter workflow. Only CI
 files may differ from a pinned test tree. After a squash merge, refresh
