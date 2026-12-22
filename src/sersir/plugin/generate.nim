@@ -1,7 +1,7 @@
 ## Only the code skeleton goes through `parseStmt`. User identifiers, wire
 ## names, types and expressions are spliced as nodes, never as source text.
 import plugins, nimparser
-import std/[strutils, parseutils, algorithm]
+import std/[strutils, parseutils, algorithm, tables]
 import binding
 import schema
 import markers
@@ -11,11 +11,14 @@ type Code = object
   base: int
   text: string
   bindings: Bindings
-  slots: seq[tuple[node: NifCursor, depth: int]]
+  slots: seq[tuple[node: NifCursor, depth: int, skeleton: bool]]
+  locals: Table[string, SymId]
+  scope: seq[tuple[name: string, previous: SymId]]
+  inBody: bool
 
-proc slot(c: var Code; n: NifCursor; depth = 0): string =
+proc slot(c: var Code; n: NifCursor; depth = 0; skeleton = false): string =
   result = "ssNif" & $c.slots.len
-  c.slots.add (node: n, depth: depth)
+  c.slots.add (node: n, depth: depth, skeleton: skeleton)
 
 proc literal(c: var Code; value: string): string =
   var tree = createTree()
@@ -27,11 +30,15 @@ proc line(c: var Code; indent: int; text: string) =
   c.text.add text
   c.text.add '\n'
 
-proc splice(dest: var NifBuilder; n: NifCursor; c: Code) =
+proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false) =
   if n.kind == Ident and n.identText.startsWith("ssNif"):
     var i = 0
     discard parseInt(n.identText, i, 5)
-    dest.addSubtree c.slots[i].node
+    let item = c.slots[i].node
+    if c.slots[i].skeleton: dest.splice(item, c)
+    else: dest.addSubtree item
+  elif n.kind == Ident and c.inBody and c.locals.hasKey(n.identText):
+    dest.addSymUse c.locals.getOrQuit(n.identText), n.info
   elif n.kind == Ident:
     # Bind only the skeleton. Preserve open lookup for adapter operations and
     # value codecs; never walk substituted user expressions as generated code.
@@ -62,9 +69,33 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: Code) =
     of "unknownField": dest.bindSym "unknownField"
     of "invalidValue": dest.bindSym "invalidValue"
     else: dest.addSubtree n
-  elif n.kind == TagLit:
+  elif c.inBody and n.stmtKind in {LetS, VarS, ConstS}:
+    # Only the skeleton declares locals. Each layout (and each repeated
+    # constructor branch) gets fresh symbols, never identifiers in scope
+    # while the compiler checks an annotation or expands a user template.
+    let symbol = genSym()
+    var item = n.firstChild
+    let name = item.identText
     dest.openTree(n.tagId, n.info)
-    for child in n.children: dest.splice(child, c)
+    dest.addSymDef symbol, item.info
+    skip item
+    while item.hasMore:
+      dest.splice(item, c)
+      skip item
+    dest.closeTree()
+    c.scope.add (name, c.locals.getOrDefault(name))
+    c.locals[name] = symbol
+  elif n.kind == TagLit:
+    let mark = c.scope.len
+    dest.openTree(n.tagId, n.info)
+    for child in n.children: dest.splice(child, c, n.stmtKind == WhenS)
+    # Branches get separate frames. `when` is transparent in Nim: e.g.
+    # ssPositions, defined in a positional prefix, outlives that `when`.
+    if not transparent and (n.stmtKind in {WhileS, BlockS} or n.otherKind in {OfU, ElifU, ElseU}):
+      while c.scope.len > mark:
+        let entry = c.scope.pop()
+        if entry.previous == SymId(0): c.locals.del(entry.name)
+        else: c.locals[entry.name] = entry.previous
     # A resolved constructor key is (kv symbol value [baseDepth]). Nimony
     # computes the depth itself only for keys that are still identifiers.
     if n.tagText == "kv" and n.firstChild.kind == Ident and n.firstChild.identText.startsWith("ssNif"):
@@ -113,9 +144,7 @@ proc checkedAt(c: var Code; n: NifCursor; test, message, label: string; indent: 
   # for the compiler's detailed mismatch report. No runtime branch or copy.
   let msg = c.literal("sersir: " & message & " on " & label)
   let stmt = parseStmt("when not compiles(" & test & "): {.error: " & msg & ".}", n.info)
-  var t = createTree()
-  t.splice(stmt, c)
-  c.line(indent, c.slot(snapshot(t)))
+  c.line(indent, c.slot(stmt, skeleton = true))
 
 proc checked(c: var Code; f: Field; test, message: string; indent: int) =
   c.checkedAt(f.decl.name, test, message, f.opts.label, indent)
@@ -342,7 +371,7 @@ proc readValue(c: var Code; f: Field; dest: string; indent: int) =
   elif f.opts.reader.hasMore:
     let hook = c.hook(f.opts.reader, f.opts, "deserializeWith")
     var level = indent
-    if f.opts.reader.exprKind != AtX:
+    if f.opts.reader.ungroup.exprKind != AtX:
       let generic = slot & hook & "[" & c.slot(f.decl.typ) & ", typeof(ssReader)](ssReader))"
       c.line(indent, "when compiles(" & generic & "): " & store & generic)
       c.line(indent, "else:")
@@ -629,12 +658,12 @@ proc emitReader(c: var Code; schema: Schema) =
 
 proc generate*(dest: var NifBuilder; m: Schema; writing: bool; client: string) =
   # Both entry points instantiate exactly one direction for a concrete model.
-  var code = Code(base: -2, bindings: Bindings(client: client))
+  var code = Code(inBody: true, base: -2, bindings: Bindings(client: client), locals: initTable[string, SymId]())
   if writing: code.emitWriter(m)
   else: code.emitReader(m)
-  dest.withTree StmtsS, m.model.info:
-    for check in code.bindings.checks: dest.addSubtree check
-    dest.splice(parseStmt(code.text, m.location), code)
+  var body = createTree()
+  body.splice(parseStmt(code.text, m.location), code)
+  dest.bindBody(code.bindings, snapshot(body))
 
 proc guard(c: var Code; model: NifCursor; target, source: TypeDecl; refs: int;
     direction: string) {.raises: SchemaError.} =

@@ -1,6 +1,6 @@
 ## Model annotations and explicit registration share one typed NIF generator.
 import sersir/[core, borrow, layout]
-import sersir/plugin/markers
+import sersir/plugin/[markers, probes]
 from std/result import Result, Ok, Err
 export markers except ssWriteBody, ssReadBody, ssCheckBinding, ssBindExpr
 export core, borrow, Result, Ok, Err

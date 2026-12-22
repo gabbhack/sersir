@@ -1,8 +1,8 @@
 # Nimony 0.6.5 · compiler observations
 
-Linux amd64, `e5cbbd77`. These small controls use **no Sersir**. The first
-is a hard limit; the others explain measured work. None established a new
-compiler correctness defect. Run from `bench/compile/nimony`:
+Linux amd64, `e5cbbd77`. These controls use **no Sersir**. For qualified
+calls, typed arguments and generic labels, see [annotation binding](binding/README.md).
+Run the performance controls below from `bench/compile/nimony`:
 
 ```bash
 t=$(mktemp -d)

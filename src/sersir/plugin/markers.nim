@@ -37,5 +37,5 @@ template ssReadBody*[T](model: typedesc[T]; site: static[string]; context: typed
     {.plugin: "derivecodec".}
 template ssCheckBinding*(owner, label: static[string]; candidate: typed; head: varargs[typed])
     {.plugin: "derivecodec".}
-template ssBindExpr*(module, owner, label, role: static[string]; value: untyped; scopes: varargs[typed]): untyped
+template ssBindExpr*(client: static[string]; body: untyped; names: typed; receivers: varargs[typed]): untyped
     {.plugin: "derivecodec".}
