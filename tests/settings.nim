@@ -1,4 +1,4 @@
-import sersir
+import sersir, named, std/assertions
 
 type
   Preset* = object
@@ -32,3 +32,11 @@ type
   MissingCodec* = object
   Unimplemented* {.serde.} = object
     n* {.deserWith(MissingCodec).}: int
+
+proc localSettings*() =
+  var empty = script(@[], @[])
+  case decode(empty, Record)
+  of Ok(m):
+    assert m.member == 7 and m.amount == 3 and m.named == 4
+    assert m.own.cents == 7
+  of Err(e): assert false, e.message

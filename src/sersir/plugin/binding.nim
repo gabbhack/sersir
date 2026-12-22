@@ -1,7 +1,7 @@
 ## Pragma arguments are syntax, not typed expressions. Keep a closed grammar
 ## here. Only sem chooses overloads and types; never look up a free name in
 ## the client or pass an unrecognized subtree through unchanged.
-import plugins, schema, markers
+import plugins, schema, markers, probes
 import std/strutils
 from std/opt import Opt
 
@@ -9,7 +9,7 @@ type
   Bindings* = object
     client*: string
     imports: seq[string]
-    checks*: seq[NifCursor]
+    prelude, queries, addresses, receivers, checks: seq[NifCursor]
   Scope = object
     module, owner, label, role: string
 
@@ -43,13 +43,18 @@ proc localModule(c: var Bindings; n: NifCursor; owner, file: string): string =
         node.addStrLit file
         node.addIdent result
       node.withTree NilX, n.info: discard
-    c.checks.add snapshot(node)
+    c.prelude.add snapshot(node)
 
 proc scope(c: var Bindings; n: NifCursor; opts: Options; role: string): Scope =
   # The import is relative to the pragma's file, not to the client or plugin.
   Scope(module: c.localModule(n, opts.source, n.filename), owner: opts.source, label: opts.label, role: role)
 
 proc isName(n: NifCursor): bool = n.kind == Ident or n.exprKind == QuotedX
+
+proc ungroup*(n: NifCursor): NifCursor =
+  # Only in callee position. Keep tuples and argument syntax intact.
+  result = n
+  while result.exprKind == ParX: result = result.firstChild
 
 proc isProvider*(n: NifCursor): bool =
   n.isName and not (n.kind == Ident and n.identText in ["true", "false", "nil"])
@@ -61,7 +66,7 @@ proc qualified(module: string; n: NifCursor): NifCursor =
     q.addSubtree n
   snapshot(q)
 
-proc verify(c: var Bindings; candidate: NifCursor; owner, label: string; codecModule = "") =
+proc verify(checks: var seq[NifCursor]; candidate: NifCursor; owner, label: string; codecModule = "") =
   var check = createTree()
   check.withTree CallS, candidate.info:
     check.bindSym "ssCheckBinding"
@@ -75,7 +80,7 @@ proc verify(c: var Bindings; candidate: NifCursor; owner, label: string; codecMo
       check.withTree CallS, candidate.info:
         check.bindSym "typeof"
         check.addSubtree candidate.firstChild
-  c.checks.add snapshot(check)
+  checks.add snapshot(check)
 
 proc containsMember(body: NifCursor; member: SymId): bool =
   result = false
@@ -95,9 +100,6 @@ proc checkBinding*(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   skip arg
   let label = arg.stringValue
   skip arg
-  template check(sym: NifCursor) =
-    if sym.kind != Symbol or moduleId(sym.symText) != owner:
-      bad(input, "cannot resolve " & label & "; export the handler from the model module")
   case owner
   of "deserWith":
     # The instance can belong to the caller. Check the module of the
@@ -141,18 +143,9 @@ proc checkBinding*(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
     if app.kind == Symbol or app.typeKind != NoType: discard
     elif app.exprKind == ErrX and arg.exprKind in {OchoiceX, CchoiceX}: discard
     else: bad(app, "expected a generic specialization in " & label & "; use a model-local provider for indexing")
-  else:
-    if arg.exprKind in {OchoiceX, CchoiceX}:
-      for sym in arg.children: check(sym)
-    else: check(arg)
+  else: bad(input, "invalid binding check")
   result = createTree()
   result.withTree StmtsS, input.info: discard
-
-proc checkedName(c: var Bindings; s: Scope; n: NifCursor; owner: string): NifCursor =
-  let module = if owner == s.owner: s.module elif owner == systemModule(): "system" else: alias(owner)
-  result = qualified(module, n)
-  let name = if n.kind == Ident: n.identText else: renderNode(n.firstChild)
-  c.verify(result, owner, s.role & "(" & name & ") on " & s.label)
 
 proc qualifier(n: NifCursor; s: Scope; callable: bool): string =
   # Only these namespaces have an identity we can establish independently
@@ -171,45 +164,36 @@ proc unsupported(n: NifCursor; s: Scope): NifCursor =
       "; use a named model-local provider", n.info)
   snapshot(err)
 
-proc modelName(dest: var NifBuilder; s: Scope; n: NifCursor) =
-  # The self-module identifier can itself be shadowed. In the declaration
-  # module, query the bare name and retain only symbols owned by that module.
-  if s.module != alias(s.owner): dest.addSubtree n
-  else: dest.addSubtree qualified(s.module, n)
+# First pass: put a reference in the skeleton and a qualified lookup in a
+# template. Ordinary typed arguments cannot carry a lone template or magic
+# ("must be called"). An untyped argument defers the call but not lookup.
+proc request(c: var Bindings; module: string; n: NifCursor; checkValue = false): int =
+  result = c.queries.len
+  if module == "": c.queries.add n
+  else: c.queries.add qualified(module, n)
+  if checkValue: c.addresses.add c.queries[^1]
 
-proc lookup(dest: var NifBuilder; s: Scope; n: NifCursor; scopes: var NifCursor; probe, call: bool) =
-  # Request the qualified names as typed arguments. Absent names have no
-  # symbol. Keep the first visible value, but pass *all* callable candidates
-  # to sem in a closed choice: +(Money, Money) must not shadow system.+ on int.
-  if probe:
-    dest.modelName(s, n)
-    dest.addSubtree qualified("system", n)
-    dest.addSubtree qualified(alias(optModule()), n)
-    return
-  var symbols: seq[NifCursor] = @[]
-  for owner in [s.owner, systemModule(), optModule()]:
-    let candidate = scopes
-    skip scopes
-    if not call and symbols.len != 0: continue
-    template includeSymbol(sym: NifCursor) =
-      if sym.kind == Symbol and moduleId(sym.symText) == owner:
-        symbols.add sym
-      elif s.module == alias(s.owner) or owner != s.owner:
-        dest.addSubtree unsupported(n, s)
-        return
-    if candidate.exprKind in {OchoiceX, CchoiceX}:
-      for sym in candidate.children: includeSymbol(sym)
-    elif candidate.kind == Symbol: includeSymbol(candidate)
-  case symbols.len
-  of 0:
-    let name = if n.kind == Ident: n.identText else: renderNode(n.firstChild)
-    var err = errorTree("sersir: cannot resolve " & s.role & "(" & name & ") on " & s.label &
-        "; export the handler from the model module", n.info)
-    dest.addSubtree snapshot(err)
-  of 1: dest.addSubtree symbols[0]
-  else:
-    dest.withTree CchoiceX, n.info:
-      for sym in symbols: dest.addSubtree sym
+proc reference(c: var Bindings; s: Scope; n: NifCursor; owner = ""; callable = false): NifCursor =
+  var refNode = createTree()
+  refNode.openTree("ssRef", n.info)
+  let name = if n.kind == Ident: n.identText else: renderNode(n.firstChild)
+  refNode.addSubtree n
+  let message = if s.role == "deserWith" and name in ["serialize", "deserialize"]: s.role & " " & name else: s.role &
+      "(" & name & ")"
+  refNode.addStrLit message & " on " & s.label
+  # A reference carries the diagnostic and one or more lookup groups.
+  # Within a group, try the next spelling only if the previous one failed.
+  for id in [s.owner, systemModule(), optModule()]:
+    if owner != "" and id != owner: continue
+    let module = if id == s.owner: s.module elif id == systemModule(): "system" else: alias(id)
+    refNode.addStrLit id
+    refNode.addStrLit module
+    refNode.addIntLit c.request(module, n, callable and module == alias(s.owner))
+    # The self-module may be shadowed (e.g. const settings in settings.nim).
+    if id == s.owner and s.module != alias(s.owner):
+      refNode.addIntLit c.request("", n, true)
+  refNode.closeTree()
+  snapshot(refNode)
 
 proc resolvedStructure(n: NifCursor): bool =
   # A semantic tuple may still carry literal labels. Never treat a free
@@ -222,143 +206,440 @@ proc resolvedStructure(n: NifCursor): bool =
       label = false
   result = true
 
-proc walk(dest: var NifBuilder; c: var Bindings; n: NifCursor; s: Scope;
-          scopes: var NifCursor; probe: bool; callable = false) =
-  # Collect typed queries and consume their answers in the same order.
-  if n.isProvider:
-    dest.lookup(s, n, scopes, probe, false)
-  elif n.kind != TagLit or n.typeKind in {IT, UT, FT, CT, BoolT} or
+proc walk(c: var Bindings; node: NifCursor; s: Scope; callable = false): NifCursor =
+  let n = if callable: node.ungroup else: node
+  if n.isProvider: return c.reference(s, n, callable = callable)
+  if n.kind != TagLit or n.typeKind in {IT, UT, FT, CT, BoolT} or
       (n.typeKind in {TupleT, ArrayT} and resolvedStructure(n)):
-    if not probe: dest.addSubtree n
-  elif n.exprKind == DotX:
+    return n
+  var tree = createTree()
+  if n.exprKind == DotX:
     let dot = n.asDot
+    if not dot.field.isName: return unsupported(n, s)
     let owner = qualifier(n, s, callable)
-    if not dot.field.isName:
-      if not probe: dest.addSubtree unsupported(n, s)
-      return
-    var receiver = default(NifCursor)
     if owner != "":
       # An imported module symbol belongs to the importing module in NIF.
-      # Its semantic type, not its spelling or owner, distinguishes it from
-      # a model value with the same name. An absent qualifier can only name
-      # one of the explicit namespaces supported above.
-      if probe:
-        dest.withTree CallS, dot.obj.info:
-          dest.bindSym "typeof"
-          dest.modelName(s, dot.obj)
-        dest.modelName(s, dot.obj)
-        return
-      let typ = scopes
-      skip scopes
-      receiver = scopes
-      skip scopes
-      if receiver.exprKind == ErrX or (typ.kind == TagLit and typ.tagText == "module"):
-        dest.addSubtree c.checkedName(s, dot.field, owner)
-        return
-      if receiver.kind != Symbol or moduleId(receiver.symText) != s.owner:
-        dest.addSubtree unsupported(n, s)
-        return
-    elif probe:
-      dest.walk(c, dot.obj, s, scopes, true)
-      return
-    var field = createTree()
-    field.withTree DotX, n.info:
-      if receiver.hasMore: field.addSubtree receiver
-      else: field.walk(c, dot.obj, s, scopes, false)
-      field.addSubtree dot.field
-    let value = snapshot(field)
-    c.verify(value, ".", s.role & " on " & s.label)
-    dest.addSubtree value
-  elif (n.exprKind == AtX and not n.firstChild.isName and qualifier(n.firstChild, s, true) == "") or
+      # Only its semantic type distinguishes it from a same-named value.
+      let obj = if s.module == alias(s.owner): qualified(s.module, dot.obj) else: dot.obj
+      tree.openTree("ssDot", n.info)
+      tree.addIntLit c.receivers.len
+      c.receivers.add obj
+      tree.addStrLit s.owner
+      tree.addStrLit s.role & " on " & s.label
+      tree.addSubtree c.reference(s, dot.field, owner)
+      tree.addSubtree dot.field
+      tree.closeTree()
+      return snapshot(tree)
+    tree.withTree DotX, n.info:
+      tree.addSubtree c.walk(dot.obj, s)
+      tree.addSubtree dot.field
+    result = snapshot(tree)
+    c.checks.verify(result, ".", s.role & " on " & s.label)
+  elif (n.exprKind == AtX and not n.firstChild.ungroup.isName and qualifier(n.firstChild.ungroup, s, true) == "") or
       (n.tagText in ["kv", "vv"] and not n.firstChild.isName):
-    if not probe: dest.addSubtree unsupported(n, s)
+    return unsupported(n, s)
   elif n.tagText in ["at", "call", "infix", "prefix", "par", "oconstr", "kv", "vv", "bracket", "tup", "suf",
                      "true", "false", "nil"]:
-    var tree = createTree()
-    if not probe:
-      if n.tagText in ["infix", "prefix"]: tree.openTree("call", n.info)
-      else: tree.openTree(n.tagId, n.info)
+    # Walk the normalized call so operator values get the same addr probe
+    # as a callee written with backticks.
+    let tag = if n.tagText in ["infix", "prefix"]: "call" else: n.tagText
+    tree.openTree(tag, n.info)
     var first = true
     for child in n.children:
-      let head = first and n.tagText in ["at", "call", "oconstr"]
-      if first and child.isProvider and n.tagText in ["call", "infix", "prefix"]:
-        if probe: dest.lookup(s, child, scopes, true, true)
-        else: tree.lookup(s, child, scopes, false, true)
-      elif (first and n.tagText in ["kv", "vv"]) or (not first and s.role == "default(T)"):
-        # Labels and the semantic type in the synthesized default(T) call
-        # are not user expressions. Preserve them without another lookup.
-        if not probe: tree.addSubtree child
-      elif probe: dest.walk(c, child, s, scopes, true, head)
-      else: tree.walk(c, child, s, scopes, false, head)
+      if (first and tag in ["kv", "vv"]) or (not first and s.role == "default(T)"):
+        tree.addSubtree child
+      else:
+        tree.addSubtree c.walk(child, s, first and tag in ["at", "call", "oconstr"])
       first = false
-    if not probe:
-      tree.closeTree()
-      let value = snapshot(tree)
-      if n.exprKind == AtX: c.verify(value, "[]", s.role & " on " & s.label)
-      dest.addSubtree value
-  elif not probe: dest.addSubtree unsupported(n, s)
+    tree.closeTree()
+    result = snapshot(tree)
+    if n.exprKind == AtX: c.checks.verify(result, "[]", s.role & " on " & s.label)
+  else: result = unsupported(n, s)
 
 proc expression(c: var Bindings; n: NifCursor; s: Scope): NifCursor =
   if n.kind != TagLit and not n.isProvider: return n
   discard c.localModule(n, optModule(), "std/opt")
-  var call = createTree()
-  call.withTree CallS, n.info:
-    call.bindSym "ssBindExpr"
-    call.addStrLit s.module
-    call.addStrLit s.owner
-    call.addStrLit s.label
-    call.addStrLit s.role
-    call.addSubtree n
-    var scopes = default(NifCursor)
-    call.walk(c, n, s, scopes, true)
-  result = snapshot(call)
+  c.walk(n, s)
 
-proc resolveExpr*(input: NifCursor): NifBuilder =
+proc bindBody*(dest: var NifBuilder; c: Bindings; body: NifCursor) =
+  dest.withTree StmtsS, body.info:
+    for node in c.prelude: dest.addSubtree node
+    if c.queries.len == 0:
+      for check in c.checks: dest.addSubtree check
+      dest.addSubtree body
+    else:
+      dest.withTree CallS, body.info:
+        dest.bindSym "ssBindExpr"
+        dest.addStrLit c.client
+        # Nimony also probes untyped arguments during overload resolution.
+        # Keep the incomplete body dormant until all references are bound.
+        dest.withTree WhenS, body.info:
+          dest.withTree ElifU, body.info:
+            dest.withTree FalseX, body.info: discard
+            dest.withTree StmtsS, body.info:
+              for check in c.checks: dest.addSubtree check
+              dest.addSubtree body
+        dest.withTree StmtsS, body.info:
+          dest.withTree TemplateS, body.info:
+            dest.addSymDef genSym(), body.info
+            dest.addEmptyNode3()
+            let arg = genSym()
+            dest.withTree ParamsU, body.info:
+              dest.withTree ParamU, body.info:
+                dest.addSymDef arg, body.info
+                dest.addEmptyNode2()
+                dest.withTree UntypedT, body.info: discard
+                dest.addEmptyNode()
+            dest.addEmptyNode3()
+            dest.withTree StmtsS, body.info:
+              for q in c.queries:
+                dest.withTree CallS, q.info:
+                  dest.addSubtree q
+                  dest.addSymUse arg, q.info
+              # `needTypes` cannot distinguish a proc variable from a routine.
+              # Ask sem for addressable model values in the same dormant body.
+              for q in c.addresses:
+                dest.withTree DiscardS, q.info:
+                  dest.withTree CallS, q.info:
+                    dest.bindSym "addr"
+                    dest.addSubtree q
+        for r in c.receivers:
+          dest.withTree CallS, r.info:
+            dest.bindSym "typeof"
+            dest.addSubtree r
+          dest.addSubtree r
+
+type Answers = object
+  names, types, receivers: seq[NifCursor]
+  declarations: NifCursor
+  requested, values: seq[SymId]
+  shared: seq[NifCursor]
+  typeOfSym: SymId
+  checked: seq[bool]
+  anchor, client: string
+  checks, deferred: seq[NifCursor]
+
+type Candidates = object
+  syms: seq[NifCursor]
+  local, key: int
+  module: string
+
+proc candidates(a: Answers; n: NifCursor; call: bool): Candidates =
+  result = Candidates()
+  var arg = n.firstChild
+  skip arg
+  skip arg
+  var first = true
+  # Filter by semantic module ID, even on the self-lookup fallback.
+  # Values shadow imports; calls also need the imported overloads.
+  while arg.hasMore:
+    let owner = arg.stringValue
+    skip arg
+    var module = arg.stringValue
+    skip arg
+    # Each source reference has its own queries, even for identical names.
+    if first: result.key = int(arg.intValue)
+    let start = result.syms.len
+    while arg.hasMore and arg.kind == IntLit:
+      let head = a.names[int(arg.intValue)]
+      skip arg
+      if result.syms.len != start: continue
+      if head.exprKind in {OchoiceX, CchoiceX}:
+        for sym in head.children:
+          if sym.kind == Symbol and moduleId(sym.symText) == owner: result.syms.add sym
+      elif head.kind == Symbol and moduleId(head.symText) == owner: result.syms.add head
+      if result.syms.len > start and start == 0: result.module = module
+      module = ""
+    if first: result.local = result.syms.len
+    if not call and result.syms.len > 0: break
+    first = false
+
+proc choice(a: var Answers; n: NifCursor; syms: seq[NifCursor]; closed: bool): NifCursor =
+  if syms.len == 0:
+    var label = n.firstChild
+    skip label
+    var err = errorTree("sersir: cannot resolve " & label.stringValue &
+        "; export the handler from the model module", n.info)
+    return snapshot(err)
+  if syms.len == 1 and not closed: return syms[0]
+  var tree = createTree()
+  tree.withTree CchoiceX, n.info:
+    if closed:
+      # Even cchoice gets attached operations from the first symbol's
+      # basename under `at`. Supply a non-callable symbol with a compiler-
+      # only basename (like Nimony's `kind field), not an ambient name.
+      if a.anchor == "": a.anchor = "`" & genSym().symText
+      tree.addSymUse a.anchor, n.info
+    for sym in syms: tree.addSubtree sym
+  snapshot(tree)
+
+proc dot(a: var Answers; n: NifCursor): NifCursor =
+  var arg = n.firstChild
+  let index = int(arg.intValue)
+  let receiver = a.receivers[index]
+  let typ = a.types[index]
+  skip arg
+  let owner = arg.stringValue
+  skip arg
+  let label = arg.stringValue
+  skip arg
+  if receiver.exprKind == ErrX or (typ.kind == TagLit and typ.tagText == "module"): return arg
+  if receiver.kind != Symbol or moduleId(receiver.symText) != owner:
+    var err = errorTree("sersir: unsupported selector in " & label, n.info)
+    return snapshot(err)
+  skip arg
+  var field = createTree()
+  field.withTree DotX, n.info:
+    field.addSubtree receiver
+    field.addSubtree arg
+  result = snapshot(field)
+  if not a.checked[index]:
+    a.checked[index] = true
+    a.checks.verify(result, ".", label)
+
+proc replace(dest: var NifBuilder; a: var Answers; n: NifCursor; call = false)
+
+proc arguments(a: var Answers; node: NifCursor): NifCursor =
+  # Bind once, before copying any alternatives. Type arguments can contain
+  # arbitrary nested calls too, e.g. some[typeof(1 + 2)](1).
+  var arg = node.firstChild
+  skip arg
+  var tree = createTree()
+  tree.withTree StmtsS, node.info:
+    while arg.hasMore:
+      tree.replace(a, arg)
+      skip arg
+  snapshot(tree)
+
+type BoundCall = object
+  info: LineInfo
+  params, types: NifCursor
+
+proc emit(dest: var NifBuilder; call: BoundCall; head: NifCursor) =
+  dest.withTree CallS, call.info:
+    if call.types.hasMore:
+      dest.withTree AtX, call.types.info:
+        dest.addSubtree head
+        for typ in call.types.children: dest.addSubtree typ
+    else: dest.addSubtree head
+    for param in call.params.children: dest.addSubtree param
+
+proc controls(call: BoundCall): seq[NifCursor] =
+  var marker = createTree()
+  if call.types.hasMore: marker.bindSym "ssExplicit"
+  else: marker.bindSym "ssExact"
+  result = @[]
+  for sym in snapshot(marker).children: result.add sym
+  for param in call.params.children:
+    if param.otherKind == VvU:
+      var labels = createTree()
+      if call.types.hasMore: labels.bindSym "ssExplicitLabels"
+      else: labels.bindSym "ssLabels"
+      for sym in snapshot(labels).children: result.add sym
+      break
+
+proc prefer(a: var Answers; call: BoundCall; name: NifCursor; found: Candidates): NifCursor =
+  # Select a *declaration*, not a value. A checked template reopens even a
+  # closed choice. Only the winning untyped template reaches the caller,
+  # with no ranking probes left in its body.
+  let local = found.syms[0 ..< found.local]
+  let library = found.syms[found.local .. ^1]
+  let control = call.controls()
+  let id = genSym()
+  var select = createTree()
+  select.withTree CallS, call.info:
+    select.bindSym "ssPrefer"
+    for group in [local, library, control, local & control, library & control]:
+      select.emit(call, a.choice(name, group, true))
+    for group in [local, library, found.syms]:
+      select.withTree StmtsS, call.info:
+        select.withTree TemplateS, call.info:
+          select.addSymDef id, call.info
+          select.addEmptyNode3()
+          select.withTree ParamsU, call.info: discard
+          select.withTree UntypedT, call.info: discard
+          select.withTree PragmasU, call.info:
+            select.withTree UntypedP, call.info: discard
+          select.addEmptyNode()
+          select.withTree StmtsS, call.info:
+            select.emit(call, a.choice(name, group, true))
+  a.deferred.add snapshot(select)
+  var use = createTree()
+  use.withTree CallS, call.info: use.addSymUse id, call.info
+  snapshot(use)
+
+proc bindTypeOf(a: var Answers; call: BoundCall; head: NifCursor): NifCursor =
+  # Nimony can recheck an explicit type argument more than once per call.
+  # Name the *type*, never the value, so nested f[typeof(...)] stays cheap.
+  let id = genSym()
+  var decl = createTree()
+  decl.withTree TypeS, call.info:
+    decl.addSymDef id, call.info
+    decl.addEmptyNode3()
+    decl.emit(call, head)
+  a.deferred.add snapshot(decl)
+  var use = createTree()
+  use.addSymUse id, call.info
+  snapshot(use)
+
+proc valueHead(found: Candidates; name: NifCursor): NifCursor =
+  # A proc variable shadows imported routines. Keeping it inside a choice
+  # crashes derefs. On self fallback use a computed callee so the argument
+  # type cannot introduce a different routine.
+  if found.module != "": return qualified(found.module, name.firstChild)
+  var value = createTree()
+  value.withTree DerefX, name.info:
+    value.withTree AddrX, name.info: value.addSubtree found.syms[0]
+  snapshot(value)
+
+proc bindArgs(a: var Answers; n: NifCursor): BoundCall =
+  result = BoundCall(info: n.info, params: a.arguments(n))
+  if n.firstChild.exprKind == AtX: result.types = a.arguments(n.firstChild)
+
+proc bindCall(dest: var NifBuilder; a: var Answers; n, head: NifCursor) =
+  let name = if head.tagText == "ssDot": a.dot(head) else: head
+  if name.kind != TagLit or name.tagText != "ssRef":
+    dest.emit(a.bindArgs(n), name)
+    return
+  let found = a.candidates(name, true)
+  # The same source call can occur in a specialization check, a diagnostic
+  # probe and the default. Share its bound syntax, not its evaluation.
+  if a.shared[found.key].hasMore:
+    dest.addSubtree a.shared[found.key]
+    return
+  let call = a.bindArgs(n)
+  if found.syms.len > 0:
+    let id = found.syms[0].symId
+    if not call.types.hasMore:
+      if found.syms.len == 1 and id == a.typeOfSym:
+        a.shared[found.key] = a.bindTypeOf(call, found.syms[0])
+        dest.addSubtree a.shared[found.key]
+        return
+      if found.syms.len == 1 and found.module != "":
+        dest.emit(call, qualified(found.module, name.firstChild))
+        return
+      if id in a.values:
+        dest.emit(call, found.valueHead(name))
+        return
+    # T(x), T() and T[U](x) take a type, never a guarded set of routines.
+    if not a.declarations.firstChild.hasMore:
+      if id notin a.requested: a.requested.add id
+      return # This pass only collects requests; arguments have been visited.
+    if findTypeDecl(a.declarations, id).hasMore:
+      dest.emit(call, found.syms[0])
+      return
+  if found.local > 0 and found.local < found.syms.len and moduleId(found.syms[0].symText) != a.client:
+    a.shared[found.key] = a.prefer(call, name, found)
+    dest.addSubtree a.shared[found.key]
+  else:
+    dest.emit(call, a.choice(name, found.syms, true))
+
+proc replace(dest: var NifBuilder; a: var Answers; n: NifCursor; call = false) =
+  if n.kind != TagLit:
+    dest.addSubtree n
+    return
+  if n.tagText == "call":
+    var head = n.firstChild
+    if head.exprKind == AtX: head = head.firstChild
+    if head.kind == TagLit and head.tagText in ["ssRef", "ssDot"]:
+      dest.bindCall(a, n, head)
+      return
+  if n.tagText == "ssDot":
+    let value = a.dot(n)
+    dest.replace(a, value, call)
+  elif n.tagText == "ssRef":
+    let found = a.candidates(n, call)
+    dest.addSubtree a.choice(n, found.syms, call)
+  else:
+    dest.openTree(n.tagId, n.info)
+    var first = true
+    for child in n.children:
+      dest.replace(a, child, first and (n.tagText == "call" or (call and n.exprKind == AtX)))
+      first = false
+    dest.closeTree()
+
+proc resolveExpr*(input, defs: NifCursor): NifBuilder =
   var args = callArgs(input)
-  var s = default(Scope)
-  s.module = args.stringValue
+  var a = Answers(client: args.stringValue, declarations: defs)
   skip args
-  s.owner = args.stringValue
+  var body = args.firstChild.firstChild
+  skip body
   skip args
-  s.label = args.stringValue
+  let lookup = args.firstChild.asRoutine
+  let param = lookup.params.firstChild.asLocal.name.symId
+  for item in lookup.body.children:
+    if item.stmtKind == DiscardS:
+      let address = item.firstChild
+      if address.exprKind == AddrX and address.firstChild.kind == Symbol:
+        a.values.add address.firstChild.symId
+    else:
+      var head = item
+      if item.stmtKind == CallS:
+        # A shadowed module turns m.f(arg) into f(m, arg). Only accept
+        # the original query shape; otherwise try the self-lookup fallback.
+        var arg = item.firstChild
+        skip arg
+        if arg.hasMore and arg.kind == Symbol and arg.symId == param:
+          skip arg
+          if not arg.hasMore: head = item.firstChild
+      a.names.add head
+  a.shared = newSeq[NifCursor](a.names.len)
+  var intrinsic = createTree()
+  intrinsic.bindSym "typeof"
+  a.typeOfSym = snapshot(intrinsic).symId
   skip args
-  s.role = args.stringValue
-  skip args
-  let value = args
-  skip args
-  var c = default(Bindings)
-  var expr = createTree()
-  expr.walk(c, value, s, args, false)
+  while args.hasMore:
+    a.types.add args
+    skip args
+    a.receivers.add args
+    skip args
+  a.checked = newSeq[bool](a.receivers.len)
+  var resolved = createTree()
+  resolved.replace(a, body)
+  if a.requested.len > 0:
+    # needTypes omits routines. Include a known type so even an all-routine
+    # batch has a distinguishable second round.
+    var known = createTree()
+    known.bindSym "Opt"
+    a.requested.add snapshot(known).symId
+    return needTypes(a.requested)
   result = createTree()
-  result.withTree ExprX, value.info:
-    result.withTree StmtsS, value.info:
-      for check in c.checks: result.addSubtree check
-    result.addSubtree snapshot(expr)
+  result.withTree StmtsS, input.info:
+    if a.anchor != "":
+      result.withTree ConstS, input.info:
+        result.addSymDef a.anchor, input.info
+        result.addEmptyNode3()
+        result.addIntLit 0
+    for decl in a.deferred: result.addSubtree decl
+    for check in a.checks: result.addSubtree check
+    result.addSubtree snapshot(resolved)
 
-proc hook*(c: var Bindings; n: NifCursor; opts: Options; role: string): NifCursor =
+proc hook*(c: var Bindings; node: NifCursor; opts: Options; role: string): NifCursor =
+  let n = node.ungroup
   if role == "deserWith" and n.kind == Symbol:
-    c.verify(n, "deserWith", opts.label, opts.source)
+    c.checks.verify(n, "deserWith", opts.label, opts.source)
     return n
   let s = c.scope(n, opts, role)
-  var head = if n.exprKind == AtX: n.firstChild else: n
-  if head.isName: result = c.checkedName(s, head, s.owner)
+  let head = if n.exprKind == AtX: n.firstChild.ungroup else: n
+  if head.isName: result = c.reference(s, head, s.owner)
   elif qualifier(head, s, true) == s.owner:
     var name = head.firstChild
     skip name
     if not name.isName: return unsupported(n, s)
-    result = c.checkedName(s, name, s.owner)
+    result = c.reference(s, name, s.owner)
   else: return unsupported(n, s)
   if n.exprKind == AtX:
     var app = createTree()
     app.openTree(n.tagId, n.info)
     app.addSubtree result
-    skip head
-    while head.hasMore:
-      app.addSubtree c.expression(head, s)
-      skip head
+    var arg = n.firstChild
+    skip arg
+    while arg.hasMore:
+      app.addSubtree c.expression(arg, s)
+      skip arg
     app.closeTree()
     result = snapshot(app)
-    c.verify(result, "[]", role & " on " & s.label)
+    c.checks.verify(result, "[]", role & " on " & s.label)
 
 proc defaultExpr*(c: var Bindings; n: NifCursor; opts: Options): NifCursor =
   if n.isProvider: return c.hook(n, opts, "defaultValue")
@@ -377,8 +658,5 @@ proc codecOperation*(c: var Bindings; f: Field; operation: string): NifCursor =
   # A substituted type can carry the caller's location, unlike the field.
   let s = c.scope(f.decl.name, f.opts, "deserWith")
   var name = createTree()
-  name.withTree DotX, f.opts.codec.info:
-    name.addIdent s.module
-    name.addIdent operation
-  result = snapshot(name)
-  c.verify(result, s.owner, "deserWith " & operation & " on " & s.label)
+  name.addIdent operation
+  result = c.reference(s, snapshot(name), s.owner)

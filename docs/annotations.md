@@ -89,11 +89,37 @@ and selectors such as `settings.n`, `Mode.hard` and `State.Start(n: 4)`.
 An enum or sum type alias can select a member of its underlying type.
 A selector cannot stand for a call to a client function.
 
-Values resolve in the model module, then `system`, then `std/opt`. For calls
-and operators, Nimony chooses an applicable overload from those modules, not
-from the client. This includes implicit `default(T)` for `defaultValue`,
-`skipped` and `skipDeserializing`. Export a custom `default` alongside the
-model for cross-module use. Use `system` or `opt` for explicit qualification.
+Names resolve in the declaring module, then `system`, then `std/opt`.
+Grouping a callee does not change lookup. A value named after the file
+cannot supply an extra argument. `Point()`, `Key(7)` and `Id[int](12)`
+construct or convert; `pick[int](12)` calls a specialized routine. A
+proc-valued `let` or `var` in the model shadows imported routines. This
+also applies to prefix and infix operators. Normal synchronization rules
+for globals still apply. See [lookup tests](../tests/tlookup.nim).
+
+A model overload wins a tie; an exact library match beats a model
+conversion. When both groups match, Sersir can compare up to three
+arguments and common library labels. If it reports `unsupported mixed
+overload` or `competing conversions`, move the call into a model-local
+function. A sole match needs no such comparison. See [call tests](../tests/tcallscope.nim).
+
+The same lookup applies to implicit `default(T)` for `defaultValue`,
+`skipped` and `skipDeserializing`. Export custom overloads, including
+templates, for cross-module use. `system.default(bool)` always requests
+the built-in `false`.
+
+**Nested defaults:** Nimony fills omitted object fields at the construction
+site. Even `system.default(Inner)` and `Inner()` can pick a client's
+`default(bool)` for `Inner.flag`. This also affects bare `defaultValue`
+on an `Inner` field. To fix construction in the model module, define
+`func makeInner*(): Inner = default(Inner)` there and use
+`defaultValue: makeInner()`. Use a non-generic function, not a template.
+See the [standalone example](../bench/compile/nimony/binding/README.md#nested-defaults).
+
+An inherited field keeps its declaring module. A parameter in `f(N = N)`
+replaces the value, not the label. See [local](../tests/tdefaultlocal.nim)
+and [type-only](../tests/tdefaultscope.nim) calls.
+
 For indexing, control flow, method syntax or other imports, put the expression
 in a function beside the model and use `defaultValue: makeDefault()`.
 See [default tests](../tests/tdefaults.nim).
@@ -123,7 +149,8 @@ message. Use `var S` / `var D` and declare `{.raises: SerdeFailure.}` if needed.
 the key is a runtime string. The callback may return to skip or call
 `reject(unknownField, message)` to fail.
 
-Declare hooks and predicates beside the model. Use a plain or backtick-quoted
+Declare hooks and predicates beside the model. Functions, procedures and
+templates can serve as hooks. Use a plain or backtick-quoted
 name, optionally qualified by the declaring module. Explicit specializations
 such as `skipSerializeIf(omit[int])` and `deserWith(Offset[Tag])` bind both
 the head and its arguments. `deserializeWith(read[int])` calls `read[int](reader)`
@@ -135,8 +162,9 @@ overloads in the model module. Export them for cross-module use. With
 [`deserWith(C)`](../tests/tcodecparam.nim), the codec type must belong to
 the module declaring the field. For `C = Shift[int]`, the declaration of
 `Shift` determines ownership, not the instantiation site. Client overloads
-cannot replace or supply a missing operation. Ordinary field codecs without
-a hook still use open overload resolution.
+cannot replace or supply a missing operation. Ordinary field codecs and
+adapter operations still use open overload resolution. See
+[specialized hooks](../tests/thookscope.nim).
 
 Export hooks, default providers and referenced types for cross-module use.
 Importing the outer type is enough; nested models and inherited fields keep

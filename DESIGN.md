@@ -198,9 +198,55 @@ the plugin emits overloads for the listed types. Both paths instantiate the
 same [schema](src/sersir/plugin/schema.nim) and [generator](src/sersir/plugin/generate.nim)
 for a concrete model, adapter and direction. There is no runtime registry.
 
-The plugin requests semantic type declarations from the compiler, including
-specialized ancestors and enum selectors. User expressions remain NIF nodes. Recover field annotations from the generic
-declaration if specialization coalesces them; use concrete types and visibility.
+The plugin requests semantic type declarations, including specialized
+ancestors and enum selectors. Recover coalesced annotations from the generic
+declaration. Substitute concrete arguments in expressions, never in labels.
+
+[Binding](src/sersir/plugin/binding.nim) keeps syntax as NIF. Per body, a
+single uninstantiated template asks Nimony for qualified names, including
+lone templates and overloads. Accept `module.f(arg)` only if the answer
+still has the single probe argument. If a value shadows the self-module,
+Nimony can return `f(value, arg)` instead. Retry without the qualifier and
+filter by module identity. Never trust a filename alone.
+
+Strip grouping parentheses only from callees. Qualify unambiguous calls
+directly. For other heads, batch declaration requests in one `needTypes`
+round per body. `T()`, `T(x)` and `T[U](x)` take the type itself. An `addr`
+probe in the same dormant template identifies callable variables; call the
+value outside any overload set. Only routine choices get a non-callable
+first symbol to block lookup in the argument type's module.
+
+Nimony ranks calls in the compiling module. For a foreign model competing
+with `system` or `opt`, [ssPrefer](src/sersir/plugin/probes.nim) checks each
+group separately. A sole match needs no comparison, regardless of arity.
+If both match, compare each with a no-conversion control. The controls
+cover zero to three arguments and common library labels. Keep the labels
+and infer one type per argument; explicit specializations use a separate
+control. Prefer an exact model match, then an exact library match. Reject
+unsupported shapes or two converting groups. Nimony checks the calls;
+Sersir neither reads signatures nor runs the arguments.
+
+Choose a **declaration**, not a value. A compile-time `when` emits one
+`{.untyped.}` template per mixed call. A checked template can reopen lookup.
+Diagnose at the declaration, outside the enclosing expression's `compiles`
+probe. Keep the name defined on error to avoid secondary failures.
+Bind ordinary and explicit arguments once, in dependency order. Reuse each
+nested call by symbol and name intrinsic `typeof` results with local type
+aliases. Only the chosen call expands at the use site. A present field
+never runs its default.
+
+This approximates the module tie-break, not arbitrary declaration scopes.
+In particular, Nimony resolves defaults for omitted object fields at the
+construction site. Use a model-local function to fix that site. See the
+[compiler controls](bench/compile/nimony/binding/README.md).
+
+Only generated syntax goes through the local symbol table. Each `let`,
+`var` and `const` gets a fresh symbol. Bind the initializer before making
+the symbol visible.
+Branches restore shadowed symbols; `when` preserves declarations. Splice
+user nodes without rewriting their identifiers. The same rules apply in
+`compiles` checks and the executable body. See [capture tests](tests/tcapture.nim).
+
 Fixed layouts have constant widths and indices. Conditional
 writers evaluate predicates once. Readers stage fields in `FieldSlot[T]`:
 missing is distinct from present `none`, and neither staging nor extraction

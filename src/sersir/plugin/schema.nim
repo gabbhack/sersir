@@ -244,7 +244,10 @@ proc specialize(dest: var NifBuilder; n, parameters, arguments: NifCursor) =
     var first = true
     for child in n.children:
       if (first and n.tagText in ["kv", "vv"]) or (not first and n.exprKind == DotX):
-        dest.addSubtree child
+        # Nimony also binds a matching label to the generic parameter in
+        # the *original* pragma. A label denotes a spelling, not a value.
+        if child.kind == Symbol: dest.addIdent child.symId.symBasename
+        else: dest.addSubtree child
       else: dest.specialize(child, parameters, arguments)
       first = false
     dest.closeTree()
