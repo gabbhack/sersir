@@ -83,7 +83,8 @@ inside one marker, as in the example above.
 
 ## Next steps
 
-Upgrading? See [0.2 migration](CHANGELOG.md).
+See the [migration notes](CHANGELOG.md) for upgrades and the
+[roadmap](docs/roadmap.md) for planned changes.
 
 | Goal | Start here |
 |---|---|
@@ -98,4 +99,4 @@ Built-in codecs cover booleans, integers, floats on capable adapters, strings,
 ordinal enums, `Opt`, sequences, arrays and tuples. Borrowed documents are
 experimental. Use owned fields unless the input outlives the result.
 
-For local tests and CI commands see [verification](docs/conformance.md#verification).
+For local tests, CI and research guidelines see [Contributing](CONTRIBUTING.md).
