@@ -89,11 +89,18 @@ and selectors such as `settings.n`, `Mode.hard` and `State.Start(n: 4)`.
 An enum or sum type alias can select a member of its underlying type.
 A selector cannot stand for a call to a client function.
 
-Values resolve in the model module, then `system`, then `std/opt`. For calls
-and operators, Nimony chooses an applicable overload from those modules, not
-from the client. This includes implicit `default(T)` for `defaultValue`,
-`skipped` and `skipDeserializing`. Export a custom `default` alongside the
-model for cross-module use. Use `system` or `opt` for explicit qualification.
+Values resolve in the declaring module, then `system`, then `std/opt`.
+Calls and operators use those overloads, not the client's. A model overload
+wins a tie; an exact library match still beats a model conversion. This
+also applies to implicit `default(T)` for `defaultValue`, `skipped` and
+`skipDeserializing`. Export custom overloads, including templates, for
+cross-module use. Write `system.default(bool)` to request the built-in
+`false` even if the model defines `default(bool)`.
+
+An inherited field keeps its declaring module. A parameter in `f(N = N)`
+replaces the value, not the label. See [local](../tests/tdefaultlocal.nim)
+and [type-only](../tests/tdefaultscope.nim) calls.
+
 For indexing, control flow, method syntax or other imports, put the expression
 in a function beside the model and use `defaultValue: makeDefault()`.
 See [default tests](../tests/tdefaults.nim).
@@ -123,7 +130,8 @@ message. Use `var S` / `var D` and declare `{.raises: SerdeFailure.}` if needed.
 the key is a runtime string. The callback may return to skip or call
 `reject(unknownField, message)` to fail.
 
-Declare hooks and predicates beside the model. Use a plain or backtick-quoted
+Declare hooks and predicates beside the model. Functions, procedures and
+templates can serve as hooks. Use a plain or backtick-quoted
 name, optionally qualified by the declaring module. Explicit specializations
 such as `skipSerializeIf(omit[int])` and `deserWith(Offset[Tag])` bind both
 the head and its arguments. `deserializeWith(read[int])` calls `read[int](reader)`
@@ -135,8 +143,9 @@ overloads in the model module. Export them for cross-module use. With
 [`deserWith(C)`](../tests/tcodecparam.nim), the codec type must belong to
 the module declaring the field. For `C = Shift[int]`, the declaration of
 `Shift` determines ownership, not the instantiation site. Client overloads
-cannot replace or supply a missing operation. Ordinary field codecs without
-a hook still use open overload resolution.
+cannot replace or supply a missing operation. Ordinary field codecs and
+adapter operations still use open overload resolution. See
+[specialized hooks](../tests/thookscope.nim).
 
 Export hooks, default providers and referenced types for cross-module use.
 Importing the outer type is enough; nested models and inherited fields keep
