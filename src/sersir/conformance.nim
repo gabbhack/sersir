@@ -1,7 +1,7 @@
-## Opt-in adapter tests for protocol 1. No format or test runner required.
-## Pass a generic writer `write(x)` and/or reader `read(input, T)` returning
-## Result[..., SerdeError]. Keep independent wire fixtures in the adapter repo.
-import std/[assertions, opt, result, tables]
+## Opt-in adapter tests for Protocol 2. No format or test runner required.
+## Pass a generic writer `write(x)` and/or reader `read(input, T)` that
+## raise SerdeFailure. Keep independent wire fixtures in the adapter repo.
+import std/[assertions, opt, tables]
 import sersir, sersir/maps
 export sersir, maps
 include dispatch
@@ -10,21 +10,24 @@ include dispatch
 proc fail(test, message: string) {.noreturn.} =
   raiseAssert("sersir/" & test & ": " & message)
 
-proc success[T](test: string; outcome: Result[T, SerdeError]): T =
-  case outcome
-  of Ok(v): result = v
-  of Err(e): fail(test, $e.kind & " at '" & e.path & "': " & e.message)
+template success(test, call: untyped): untyped =
+  try:
+    call
+  except SerdeFailure as failure:
+    let e = diagnostic(failure)
+    fail(test, $e.kind & " at '" & e.path & "': " & e.message)
 
-proc same[T](test: string; outcome: Result[T, SerdeError]; expected: T) {.untyped.} =
-  if success(test, outcome) != expected: fail(test, "unexpected value")
+template same(test, call, expected: untyped) =
+  if success(test, call) != expected: fail(test, "unexpected value")
 
-proc failure[T](test: string; outcome: Result[T, SerdeError]; kind: ErrorKind;
-    path = ""; exactPath = true) =
-  case outcome
-  of Ok(_): fail(test, "expected " & $kind & ", got success")
-  of Err(e):
-    if e.kind != kind: fail(test, "expected " & $kind & ", got " & $e.kind & ": " & e.message)
-    if exactPath and e.path != path: fail(test, "expected path '" & path & "', got '" & e.path & "'")
+template failure(test, call, expected: untyped; location = ""; exactPath = true) =
+  try:
+    discard call
+    fail(test, "expected " & $expected & ", got success")
+  except SerdeFailure as failure:
+    let e = diagnostic(failure)
+    if e.kind != expected: fail(test, "expected " & $expected & ", got " & $e.kind & ": " & e.message)
+    if exactPath and e.path != location: fail(test, "expected path '" & location & "', got '" & e.path & "'")
     if e.message.len == 0: fail(test, "empty diagnostic")
 
 type
