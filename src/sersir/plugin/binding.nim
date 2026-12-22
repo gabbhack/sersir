@@ -61,7 +61,7 @@ proc qualified(module: string; n: NifCursor): NifCursor =
     q.addSubtree n
   snapshot(q)
 
-proc verify(c: var Bindings; candidate: NifCursor; owner, label: string; codecModule = "") =
+proc verify(checks: var seq[NifCursor]; candidate: NifCursor; owner, label: string; codecModule = "") =
   var check = createTree()
   check.withTree CallS, candidate.info:
     check.bindSym "ssCheckBinding"
@@ -75,7 +75,7 @@ proc verify(c: var Bindings; candidate: NifCursor; owner, label: string; codecMo
       check.withTree CallS, candidate.info:
         check.bindSym "typeof"
         check.addSubtree candidate.firstChild
-  c.checks.add snapshot(check)
+  checks.add snapshot(check)
 
 proc containsMember(body: NifCursor; member: SymId): bool =
   result = false
@@ -172,8 +172,11 @@ proc reference(c: var Bindings; s: Scope; n: NifCursor; owner = ""): NifCursor =
   refNode.openTree("ssRef", n.info)
   let name = if n.kind == Ident: n.identText else: renderNode(n.firstChild)
   refNode.addSubtree n
-  let message = if s.role == "deserWith" and name in ["serialize", "deserialize"]: s.role & " " & name else: s.role & "(" & name & ")"
+  let message = if s.role == "deserWith" and name in ["serialize", "deserialize"]: s.role & " " & name else: s.role &
+      "(" & name & ")"
   refNode.addStrLit message & " on " & s.label
+  # A reference carries the diagnostic and one or more lookup groups.
+  # Within a group, try the next spelling only if the previous one failed.
   for id in [s.owner, systemModule(), optModule()]:
     if owner != "" and id != owner: continue
     let module = if id == s.owner: s.module elif id == systemModule(): "system" else: alias(id)
@@ -184,6 +187,7 @@ proc reference(c: var Bindings; s: Scope; n: NifCursor; owner = ""): NifCursor =
     if id == s.owner and s.module != alias(s.owner): refNode.addIntLit c.request("", n)
   refNode.closeTree()
   snapshot(refNode)
+
 proc resolvedStructure(n: NifCursor): bool =
   # A semantic tuple may still carry literal labels. Never treat a free
   # identifier inside a raw type expression as a resolved argument.
@@ -222,7 +226,7 @@ proc walk(c: var Bindings; n: NifCursor; s: Scope; callable = false): NifCursor 
       tree.addSubtree c.walk(dot.obj, s)
       tree.addSubtree dot.field
     result = snapshot(tree)
-    c.verify(result, ".", s.role & " on " & s.label)
+    c.checks.verify(result, ".", s.role & " on " & s.label)
   elif (n.exprKind == AtX and not n.firstChild.isName and qualifier(n.firstChild, s, true) == "") or
       (n.tagText in ["kv", "vv"] and not n.firstChild.isName):
     return unsupported(n, s)
@@ -239,7 +243,7 @@ proc walk(c: var Bindings; n: NifCursor; s: Scope; callable = false): NifCursor 
       first = false
     tree.closeTree()
     result = snapshot(tree)
-    if n.exprKind == AtX: c.verify(result, "[]", s.role & " on " & s.label)
+    if n.exprKind == AtX: c.checks.verify(result, "[]", s.role & " on " & s.label)
   else: result = unsupported(n, s)
 
 proc expression(c: var Bindings; n: NifCursor; s: Scope): NifCursor =
@@ -253,52 +257,54 @@ proc bindBody*(dest: var NifBuilder; c: Bindings; body: NifCursor) =
     if c.queries.len == 0:
       for check in c.checks: dest.addSubtree check
       dest.addSubtree body
-    else: dest.withTree CallS, body.info:
-      dest.bindSym "ssBindExpr"
-      dest.addStrLit c.client
-      # Nimony also probes untyped arguments during overload resolution.
-      # Keep the incomplete body dormant until all references are bound.
-      dest.withTree WhenS, body.info:
-        dest.withTree ElifU, body.info:
-          dest.withTree FalseX, body.info: discard
-          dest.withTree StmtsS, body.info:
-            for check in c.checks: dest.addSubtree check
-            dest.addSubtree body
-      dest.withTree StmtsS, body.info:
-        dest.withTree TemplateS, body.info:
-          dest.addSymDef genSym(), body.info
-          dest.addEmptyNode3()
-          let arg = genSym()
-          dest.withTree ParamsU, body.info:
-            dest.withTree ParamU, body.info:
-              dest.addSymDef arg, body.info
-              dest.addEmptyNode2()
-              dest.withTree UntypedT, body.info: discard
-              dest.addEmptyNode()
-          dest.addEmptyNode3()
-          dest.withTree StmtsS, body.info:
-            for q in c.queries:
-              dest.withTree CallS, q.info:
-                dest.addSubtree q
-                dest.addSymUse arg, q.info
-      for r in c.receivers:
-        dest.withTree CallS, r.info:
-          dest.bindSym "typeof"
+    else:
+      dest.withTree CallS, body.info:
+        dest.bindSym "ssBindExpr"
+        dest.addStrLit c.client
+        # Nimony also probes untyped arguments during overload resolution.
+        # Keep the incomplete body dormant until all references are bound.
+        dest.withTree WhenS, body.info:
+          dest.withTree ElifU, body.info:
+            dest.withTree FalseX, body.info: discard
+            dest.withTree StmtsS, body.info:
+              for check in c.checks: dest.addSubtree check
+              dest.addSubtree body
+        dest.withTree StmtsS, body.info:
+          dest.withTree TemplateS, body.info:
+            dest.addSymDef genSym(), body.info
+            dest.addEmptyNode3()
+            let arg = genSym()
+            dest.withTree ParamsU, body.info:
+              dest.withTree ParamU, body.info:
+                dest.addSymDef arg, body.info
+                dest.addEmptyNode2()
+                dest.withTree UntypedT, body.info: discard
+                dest.addEmptyNode()
+            dest.addEmptyNode3()
+            dest.withTree StmtsS, body.info:
+              for q in c.queries:
+                dest.withTree CallS, q.info:
+                  dest.addSubtree q
+                  dest.addSymUse arg, q.info
+        for r in c.receivers:
+          dest.withTree CallS, r.info:
+            dest.bindSym "typeof"
+            dest.addSubtree r
           dest.addSubtree r
-        dest.addSubtree r
 
 type Answers = object
   names, types, receivers: seq[NifCursor]
   anchor, client: string
-  checks: Bindings
-  deferred: seq[NifCursor]
+  checks, deferred: seq[NifCursor]
 
-proc candidates(a: Answers; n: NifCursor; call: bool): tuple[syms: seq[NifCursor], local: int, module: string] =
+proc candidates(a: Answers; n: NifCursor; call: bool): tuple[syms: seq[NifCursor]; local: int; module: string] =
   result = (syms: @[], local: 0, module: "")
   var arg = n.firstChild
   skip arg
   skip arg
   var first = true
+  # Filter by semantic module ID, even on the self-lookup fallback.
+  # Values shadow imports; calls also need the imported overloads.
   while arg.hasMore:
     let owner = arg.stringValue
     skip arg
@@ -319,7 +325,7 @@ proc candidates(a: Answers; n: NifCursor; call: bool): tuple[syms: seq[NifCursor
     if not call and result.syms.len > 0: break
     first = false
 
-proc choice(a: Answers; n: NifCursor; syms: seq[NifCursor]; closed: bool; probe = false): NifCursor =
+proc choice(a: var Answers; n: NifCursor; syms: seq[NifCursor]; closed: bool; probe = false): NifCursor =
   if syms.len == 0:
     var label = n.firstChild
     skip label
@@ -329,7 +335,12 @@ proc choice(a: Answers; n: NifCursor; syms: seq[NifCursor]; closed: bool; probe 
   if syms.len == 1 and not closed: return syms[0]
   var tree = createTree()
   tree.withTree CchoiceX, n.info:
-    if closed: tree.addSymUse a.anchor, n.info
+    if closed:
+      # Even cchoice gets attached operations from the first symbol's
+      # basename under `at`. Supply a non-callable symbol with a compiler-
+      # only basename (like Nimony's `kind field), not an ambient name.
+      if a.anchor == "": a.anchor = "`" & genSym().symText
+      tree.addSymUse a.anchor, n.info
     for sym in syms: tree.addSubtree sym
     if probe:
       var marker = createTree()
@@ -398,8 +409,19 @@ proc bindCall(dest: var NifBuilder; a: var Answers; n: NifCursor) =
       elif syms.len == 1 and not probe and found.module != "":
         dest.addSubtree qualified(found.module, name.firstChild)
       else: dest.addSubtree a.choice(name, syms, true, probe)
-      for param in params.children: dest.addSubtree param
+      for param in params.children:
+        # The comparison overload has no knowledge of the user's labels.
+        # Preserve them on both real calls, not on the conversion probe.
+        if probe and param.otherKind == VvU:
+          var value = param.firstChild
+          skip value
+          dest.addSubtree value
+        else: dest.addSubtree param
   if mixed:
+    # Nimony uses the current module as a tie-breaker, even for cchoice.
+    # Probe the declaration's overloads before consulting the union. Give
+    # each nested call one definition: duplicating its tree in all three
+    # alternatives would grow exponentially with nesting depth.
     let local = found.syms[0 ..< found.local]
     let id = genSym()
     var runner = createTree()
@@ -453,25 +475,22 @@ proc resolveExpr*(input: NifCursor): NifBuilder =
     skip args
     a.receivers.add args
     skip args
-  # Even a cchoice can acquire attached routines from the first symbol's
-  # basename, including under `at`. A non-callable first entry supplies no
-  # candidate and has a compiler-only basename, like Nimony's `kind field.
-  a.anchor = "`" & genSym().symText
   var resolved = createTree()
   resolved.replace(a, body)
   result = createTree()
   result.withTree StmtsS, input.info:
-    result.withTree ConstS, input.info:
-      result.addSymDef a.anchor, input.info
-      result.addEmptyNode3()
-      result.addIntLit 0
+    if a.anchor != "":
+      result.withTree ConstS, input.info:
+        result.addSymDef a.anchor, input.info
+        result.addEmptyNode3()
+        result.addIntLit 0
     for decl in a.deferred: result.addSubtree decl
-    for check in a.checks.checks: result.addSubtree check
+    for check in a.checks: result.addSubtree check
     result.addSubtree snapshot(resolved)
 
 proc hook*(c: var Bindings; n: NifCursor; opts: Options; role: string): NifCursor =
   if role == "deserWith" and n.kind == Symbol:
-    c.verify(n, "deserWith", opts.label, opts.source)
+    c.checks.verify(n, "deserWith", opts.label, opts.source)
     return n
   let s = c.scope(n, opts, role)
   var head = if n.exprKind == AtX: n.firstChild else: n
@@ -492,7 +511,7 @@ proc hook*(c: var Bindings; n: NifCursor; opts: Options; role: string): NifCurso
       skip head
     app.closeTree()
     result = snapshot(app)
-    c.verify(result, "[]", role & " on " & s.label)
+    c.checks.verify(result, "[]", role & " on " & s.label)
 
 proc defaultExpr*(c: var Bindings; n: NifCursor; opts: Options): NifCursor =
   if n.isProvider: return c.hook(n, opts, "defaultValue")

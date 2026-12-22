@@ -36,7 +36,7 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
     discard parseInt(n.identText, i, 5)
     let item = c.slots[i].node
     if c.slots[i].skeleton: dest.splice(item, c)
-    else: dest.addSubtree c.slots[i].node
+    else: dest.addSubtree item
   elif n.kind == Ident and c.inBody and c.locals.hasKey(n.identText):
     dest.addSymUse c.locals.getOrQuit(n.identText), n.info
   elif n.kind == Ident:
