@@ -1,11 +1,11 @@
-# Compile benchmarks · Sersir 0.3a / 0.3b
+# Compile and runtime benchmarks
 
 [Baseline](../../docs/compile-time.md) · [Decoder results](../../docs/decoders.md) · [Compiler reproducers](nimony)
 
 Linux x86-64, Python 3.12+ (standard library), Git, GCC and a full Nimony
-build including `validator`. Use the merged 0.2 Git objects, not a moving
-branch. `run.py` exports `src` and `tests` from these commits into a temporary
-directory. It never writes to the input trees or their caches.
+build including `validator`. The runners export committed sources into
+separate temporary trees, not the working copies. The historical defaults
+are the merged 0.2 revisions below.
 
 | Repository | Revision |
 |---|---|
@@ -13,6 +13,32 @@ directory. It never writes to the input trees or their caches.
 | `gabbhack/sersir_json` | `b09a919` |
 | `gabbhack/sersir_msgpack` | `a135e87` |
 | `nim-lang/nimony` | `e5cbbd77` (0.6.5) |
+
+## Compare revisions
+
+From the core root with sibling adapter checkouts and `nimony` on `PATH`.
+Use fresh subdirectories of the ignored `bench/compile/out/` directory.
+
+```bash
+b=bench/compile
+mkdir -p "$b/out"
+out=$(mktemp -d "$b/out/run.XXXXXXXX")
+refs=(--base-ref origin/main --core-ref HEAD --json-ref origin/main --msgpack-ref origin/main)
+python3 "$b/run.py" project "$out/build" --paired "${refs[@]}" --cases both --reps 3
+python3 "$b/compare.py" "$out/build/before" "$out/build/after"
+python3 "$b/runtime.py" "$out/runtime" "${refs[@]}" --fixtures core traversal
+python3 "$b/compare.py" "$out/runtime"
+```
+
+`--base-ref` selects the core baseline for `run.py --paired` and `runtime.py`.
+`--core-ref` selects the candidate (compile default: merged 0.2; runtime: `HEAD`).
+Both sides use the same adapter revisions. For exact replay, pass the full
+commit IDs recorded in `meta.json` instead of branch names.
+
+`runtime.py --fixtures` accepts `core`, `owned-keys`, `slice-keys`, `mp`, `json`
+and [traversal](traversal.nim). The default runs the original five. Traversal
+checks JSON sequence and named-table round trips, a MessagePack integer-keyed
+map round trip and a fixed-array read. Both revisions use the harness copy.
 
 ## Compare decoders (0.3b)
 
@@ -53,8 +79,7 @@ python3 "$b/runtime.py" "$out/runtime" --core-ref "$ref" --reps 7
 python3 "$b/compare.py" "$out/runtime"
 ```
 
-`--core-ref` changes **only** the exported core commit. The compile default
-remains merged 0.2. `--paired` primes two independent trees, then alternates
+`--paired` primes two independent trees, then alternates
 which revision goes first in each repetition. `mixed64` reads a JSON record
 with 16 repetitions of `int`, `uint8`, `bool`, `string`.
 
