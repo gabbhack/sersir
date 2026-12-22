@@ -1,9 +1,8 @@
 ## Model annotations and explicit registration share one typed NIF generator.
 import sersir/[core, borrow, layout]
 import sersir/plugin/[markers, probes]
-from std/result import Result, Ok, Err
 export markers except CodecSite, ssWriteBody, ssReadBody, ssCheckBinding, ssBindExpr
-export core, borrow, Result, Ok, Err
+export core, borrow
 
 # Structural concept lookup also considers client procedures. A matching
 # name and a bool result must not opt an unrelated type into derivation.
