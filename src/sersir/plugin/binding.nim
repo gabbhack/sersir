@@ -291,6 +291,7 @@ type Answers = object
   names, types, receivers: seq[NifCursor]
   anchor, client: string
   checks: Bindings
+  deferred: seq[NifCursor]
 
 proc candidates(a: Answers; n: NifCursor; call: bool): tuple[syms: seq[NifCursor], local: int, module: string] =
   result = (syms: @[], local: 0, module: "")
@@ -384,7 +385,7 @@ proc bindCall(dest: var NifBuilder; a: var Answers; n: NifCursor) =
   let params = snapshot(tail)
   let mixed = found.local > 0 and found.local < found.syms.len and
     moduleId(found.syms[0].symText) != a.client
-  template emit(syms: untyped; probe: bool) =
+  template emit(dest: var NifBuilder; syms: untyped; probe: bool) =
     dest.withTree CallS, n.info:
       if head.exprKind == AtX:
         dest.withTree AtX, head.info:
@@ -400,12 +401,23 @@ proc bindCall(dest: var NifBuilder; a: var Answers; n: NifCursor) =
       for param in params.children: dest.addSubtree param
   if mixed:
     let local = found.syms[0 ..< found.local]
-    dest.withTree CallS, n.info:
-      dest.bindSym "ssPrefer"
-      emit(local, false)
-      emit(local, true)
-      emit(found.syms, false)
-  else: emit(found.syms, false)
+    let id = genSym()
+    var runner = createTree()
+    runner.withTree TemplateS, n.info:
+      runner.addSymDef id, n.info
+      runner.addEmptyNode3()
+      runner.withTree ParamsU, n.info: discard
+      runner.withTree UntypedT, n.info: discard
+      runner.addEmptyNode2()
+      runner.withTree StmtsS, n.info:
+        runner.withTree CallS, n.info:
+          runner.bindSym "ssPrefer"
+          emit(runner, local, false)
+          emit(runner, local, true)
+          emit(runner, found.syms, false)
+    a.deferred.add snapshot(runner)
+    dest.withTree CallS, n.info: dest.addSymUse id, n.info
+  else: emit(dest, found.syms, false)
 
 proc replace(dest: var NifBuilder; a: var Answers; n: NifCursor; call = false) =
   if n.kind != TagLit: dest.addSubtree n
@@ -453,6 +465,7 @@ proc resolveExpr*(input: NifCursor): NifBuilder =
       result.addSymDef a.anchor, input.info
       result.addEmptyNode3()
       result.addIntLit 0
+    for decl in a.deferred: result.addSubtree decl
     for check in a.checks.checks: result.addSubtree check
     result.addSubtree snapshot(resolved)
 

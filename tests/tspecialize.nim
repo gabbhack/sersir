@@ -40,3 +40,19 @@ assert decode(d, ByParam[(int, int)]).get(ByParam[(int, int)](n: (1, 2))).n == (
 assert decode(d, ByParam[array[2, int]]).get(ByParam[array[2, int]](n: [1, 2])).n == [0, 0]
 var keys: KeyWriter
 assert encode(keys, FieldDefault[(int, int)](n: (2, 4))).get(@["bad"]) == @[]
+
+# A type parameter can have the spelling of a label, not its meaning.
+type Point = object
+  N: int
+let origin = Point(N: 4)
+func namedArg(N: int): int = N
+
+type Labels[N: static int] {.deserialize.} = object
+  field {.defaultValue: origin.N.}: int
+  label {.defaultValue: namedArg(N = N).}: int
+  point {.defaultValue: Point(N: N), skipDeserializing.}: Point
+
+var blank = script(@[], @[])
+case decode(blank, Labels[7])
+of Ok(x): assert x.field == 4 and x.label == 7 and x.point.N == 7
+of Err(e): assert false, e.message
