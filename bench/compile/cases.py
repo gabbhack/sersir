@@ -18,7 +18,7 @@ SCALES = {
     'hooks': [16], 'aliases': [16], 'mp': [16], 'both': [16],
 }
 SCALE = [f'{kind}{n}' for kind, sizes in SCALES.items() for n in sizes]
-DIRECTIONS = ['wideread128', 'widewrite128']
+DIRECTIONS = ['wideread128', 'widewrite128', 'mixed64']
 
 
 def imports(fmt):
@@ -82,7 +82,7 @@ def scale(case):
     code = header
     if kind == 'hooks':
         code += 'func omit(x: int): bool = x == 0\n'
-    wide = kind.startswith('wide')
+    wide = kind.startswith('wide') or kind == 'mixed'
     count = 1 if wide or kind in ('choices', 'calls') else n
     names = [f'Row{i}' for i in range(count)]
     marker = '' if kind in ('bare', 'explicit', 'batch') else ' {.serde.}'
@@ -94,6 +94,8 @@ def scale(case):
             continue
         for j in range(n if wide else 4):
             typ = names[i-1] if kind == 'depth' and i and not j else 'int'
+            if kind == 'mixed':
+                typ = ('int', 'uint8', 'bool', 'string')[j % 4]
             opts = {'aliases': f' {{.aliases("old{j}").}}',
                     'hooks': ' {.skipSerializeIf(omit), defaultValue: 0.}'}.get(kind, '')
             code += f'  f{j}{opts}: {typ}\n'
@@ -105,7 +107,7 @@ def scale(case):
         names = names[-1:]
     if kind == 'calls':
         names *= n
-    writing = kind not in ('read', 'wideread', 'choices')
+    writing = kind not in ('read', 'wideread', 'choices', 'mixed')
     for i, name in enumerate(names):
         if writing:
             code += f'var x{i}: {name}\n'

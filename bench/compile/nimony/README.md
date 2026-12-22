@@ -76,3 +76,23 @@ Observed `nimsem / arkham`: **2 / 6 → 1 / 1 → 2 / 6**. Both `arkham` and
 `lengc` depend on every module's Leng interface index to resolve foreign
 symbols and inline bodies (`deps.nim:addInlineSourceInputs`). This conservative
 edge protects freshness. Translation count is not C compilation count.
+
+## Runtime selectors still produce a constructor product
+
+[selectors.nim](selectors.nim) passes two runtime booleans to a single
+constructor. Both backends produce the asserted payloads (`42`), not zeros:
+initialization calls the visible `default(int8)` for each selected field.
+
+```bash
+for b in c n; do
+  build --nimcache:"$t/select" "$b" -o:"$t/pair" -r selectors.nim
+done
+grep -c '(oconstr Pair\.' "$t"/select/sel*.s.nif  # 4
+```
+
+`src/nimony/sem.nim:lowerToObjInit` builds a hidden `objinit` with a total
+constructor for each combination. This protects definite initialization.
+Passing tags and assigning payloads later would move the product into
+Nimony, add observable defaults and require defaultable payloads. Naming
+branch fields alongside an unproven runtime selector is rejected instead.
+The decoder keeps constant selectors and supplies all active fields.
