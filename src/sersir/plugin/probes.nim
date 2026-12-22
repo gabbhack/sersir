@@ -34,12 +34,14 @@ template converts(probe: untyped): bool {.untyped.} =
   when compiles(probe): probe is NoExact
   else: false
 
-template ssPrefer*(own, library, control, ownProbe, libraryProbe, both: untyped): untyped {.untyped.} =
+template ssPrefer*(own, library, control, ownProbe, libraryProbe, useOwn, useLibrary, both: untyped) {.untyped.} =
   when not compiles(own): both
-  elif not compiles(library): own
+  elif not compiles(library): useOwn
   elif not compiles(control):
+    useOwn
     {.error: "sersir: unsupported mixed overload; use a model-local factory".}
-  elif not converts(ownProbe): own
-  elif not converts(libraryProbe): library
+  elif not converts(ownProbe): useOwn
+  elif not converts(libraryProbe): useLibrary
   else:
+    useOwn
     {.error: "sersir: competing conversions; use a model-local factory".}

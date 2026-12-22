@@ -11,6 +11,8 @@ func max*[A, B](x: A; y: B; extra = 0): int = 88
 func `div`*[A: SomeInteger; B: SomeInteger](x: A; y: B): int = 89
 func none*[T](): Opt[T] = opt.some(T(33))
 func some*[T](v: T): Opt[int] = opt.some(99)
+func get*[A](o: Opt[A]; default: A): int = 76
+func len*(s: string): int = 75
 func len*[T](x: T): int = 62
 func `-`*[T](x: T; y: int8): uint8 = 84'u8
 
@@ -36,3 +38,10 @@ type
     # Both overloads convert the untyped literal. A client sees 3 instead
     # of 84 if it lets its own scope break the tie.
     ambiguous* {.defaultValue: 5'u8 - 2.}: uint8
+  Shared* {.serde.} = object
+    positional* {.defaultValue: get(opt.some(1), 2).}: int
+    named* {.defaultValue: get(default = 2, o = opt.some(1)).}: int
+  Wrapped* {.serde.} = object
+    value* {.defaultValue: int(5'u8 - 2).}: int
+  Unsupported* {.serde.} = object
+    value* {.defaultValue: int(len(s = "abc")).}: int

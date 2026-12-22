@@ -554,3 +554,15 @@ from rankowner import Competing
 var d = script(@[], @[])
 discard decode(d, Competing)
 NIM
+reject wrappedConversions 'sersir: competing conversions; use a model-local factory' <<'NIM'
+import sersir, named
+from rankowner import Wrapped
+var d = script(@[], @[])
+discard decode(d, Wrapped)
+NIM
+reject unsupportedMixed 'sersir: unsupported mixed overload; use a model-local factory' <<'NIM'
+import sersir, named
+from rankowner import Unsupported
+var d = script(@[], @[])
+discard decode(d, Unsupported)
+NIM
