@@ -1,6 +1,6 @@
 # Contributing to Sersir
 
-Sersir is experimental. Keep changes focused. Document public behavior with
+Keep changes within the [compatibility contract](docs/release.md). Document public behavior with
 an executable `nim` example and cover regressions in `tests/t*.nim` or the
 diagnostic checks in [tests/check.sh](tests/check.sh). Respect the
 [Protocol 2 boundary](DESIGN.md#compatibility-boundary).
@@ -24,6 +24,29 @@ With sibling adapters at the [CI revisions](.github/workflows/ci.yml), run
 This adds the JSON examples, cross-format fixtures, each adapter suite and
 MessagePack interoperability. Omit the last argument to test just the two
 named formats. For one adapter use `tools/ci.sh test ../sersir_json`. See [CI and pin updates](docs/conformance.md#verification).
+
+For a release, repeat the same commands under each memory manager.
+A temporary launcher keeps the flags local and passes the same selection
+to the core, adapters and executable examples.
+
+```bash
+(
+  set -eu
+  export SERSIR_REAL_NIMONY="${NIMONY:-nimony}"
+  launcher=$(mktemp)
+  trap 'rm -f "$launcher"' EXIT
+  printf '%s\n' '#!/bin/sh' 'exec "$SERSIR_REAL_NIMONY" --mm:"$SERSIR_MM" "$@"' > "$launcher"
+  chmod +x "$launcher"
+  export NIMONY="$launcher" SERSIR_MM
+  for SERSIR_MM in atomicArc arc orc yrc; do
+    tools/ci.sh test
+    tools/ci.sh integration ../sersir_json ../sersir_msgpack ../sersir_postcard
+  done
+)
+```
+
+Use an absolute path for `NIMONY` if it is outside `PATH`. Run the benchmarks
+separately. Their counted builds select their own allocator instrumentation.
 
 ## Research artifacts
 
