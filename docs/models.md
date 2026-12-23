@@ -53,10 +53,11 @@ except SerdeFailure as e: panic diagnostic(e).message
 
 ### Choose a named sum layout
 
-![Named wire layouts for Circle](figures/sum-layouts.svg)
-
 For a native `case`, choose the representation on the type. The default
-stays external. This table uses `renameAll(CamelCase)` throughout.
+stays external. Put `tag` and `content` inside the direction marker or
+`serdeOptions` so they never shadow adapter procedures. For round trips,
+each emitted field name must select its own field and branch on input.
+This table uses `renameAll(CamelCase)` throughout.
 
 | Options | Wire for `Circle(radius: 10)` | How the reader selects a constructor |
 |---|---|---|
