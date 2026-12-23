@@ -53,7 +53,8 @@ proc forwarding*(root: Schema; self: SymId; refs: int; defs: NifCursor; origin, 
   var field = root.layouts[0].fields[root.participant]
   while field.decl.typ.hasMore:
     let hook = if reading: field.opts.reader else: field.opts.writer
-    if hook.hasMore or field.opts.codec.hasMore: return
+    let conversion = if reading: field.opts.fromHook else: field.opts.intoHook
+    if hook.hasMore or conversion.hasMore or field.opts.codec.hasMore: return
     let typ = field.decl.typ
     if path.steps.len == 0 and refs == 0 and typ.kind != Symbol: return
     path.steps.add field

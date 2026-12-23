@@ -970,3 +970,70 @@ proc write(x: A) {.raises: SerdeFailure.} =
   var w = default(PackedWriter)
   discard encode(w, x)
 NIM
+reject mixedFrom 'sersir: conflicting read conversions' <<'NIM'
+import sersir, packed
+type X {.serde.} = object
+  n {.fromWire(int, first), tryFrom(int, second).}: int
+var d = reader([])
+discard decode(d, X)
+NIM
+reject mixedInto 'sersir: write conversion conflicts' <<'NIM'
+import sersir, packed
+type X {.serde.} = object
+  n {.tryInto(first), serializeWith(second).}: int
+var w: PackedWriter
+discard encode(w, X(n: 1))
+NIM
+reject falliblePlain 'sersir: invalid read conversion' <<'NIM'
+import sersir, packed
+proc risky(x: int): int {.raises: SerdeFailure.} = reject(invalidValue, "failed")
+type X {.serde.} = object
+  n {.fromWire(int, risky).}: int
+var d = reader([])
+discard decode(d, X)
+NIM
+reject selfRead 'sersir: model conversion cannot use itself' <<'NIM'
+import sersir, packed
+type X {.serde(tryFrom(X, same)).} = object
+  n: int
+func same(x: X): X = x
+var d = reader([])
+discard decode(d, X)
+NIM
+reject selfWrite 'sersir: model conversion cannot use itself' <<'NIM'
+import sersir, packed
+type X {.serde(into(same)).} = object
+  n: int
+func same(x: X): X = x
+var w: PackedWriter
+discard encode(w, X(n: 1))
+NIM
+reject flattenCheck 'sersir: cannot flatten a validated model' <<'NIM'
+import sersir, packed
+type
+  Base {.serde(validate(nonzero)).} = object of RootObj
+    a: int
+  Child = object of Base
+    b: int
+  Row {.serde.} = object
+    child {.flatten.}: Child
+proc nonzero(x: Base) {.raises: SerdeFailure.} =
+  if x.a == 0: reject(invalidValue, "zero")
+var d = reader([])
+discard decode(d, Row)
+NIM
+reject badCheck 'sersir: invalid validator' <<'NIM'
+import sersir, packed
+proc check(x: string) = discard
+type X {.serde.} = object
+  n {.validate(check).}: int
+var d = reader([])
+discard decode(d, X)
+NIM
+reject conflictingValidator 'sersir: model conversions exclude field annotations' <<'NIM'
+import sersir, packed
+type X {.serde(tryFrom(int, make)).} = object
+  n {.validate(positive).}: int
+var d = reader([])
+discard decode(d, X)
+NIM

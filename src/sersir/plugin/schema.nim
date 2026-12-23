@@ -17,6 +17,8 @@ type
     renameWrite, renameRead, privateWrite, privateRead, reading: bool
     aliases: seq[string]
     strict*, noWrite*, noRead*, hasDefault*, untagged*: bool
+    validator*, wire*, fromHook*, intoHook*: NifCursor
+    tryRead*, tryWrite*: bool
     fallback*, predicate*, writer*, reader*, codec*, unknown*: NifCursor
   Field* = object
     decl*: Local
@@ -44,7 +46,7 @@ type
     wire*: string
     fields*: seq[Field]
     records*: seq[Record] # constructor tree, independent of wire slot order
-    transparent: bool
+    transparent*: bool
     choices*: seq[Choice]
     gates*: int
     namedOnly*: bool
@@ -55,6 +57,7 @@ type
     opts*: Options
     layouts*: seq[Layout]
     participant*: int
+    validators*: seq[Options]
 
 proc bad*(n: NifCursor; msg: string) {.raises: SchemaError, noreturn.} =
   raise SchemaError(msg: "sersir: " & msg, where: n.info)
@@ -172,11 +175,14 @@ proc options(pragmas: NifCursor; name, origin: string; onType: bool; owner = "")
     used.add key
     let needsType = key in ["skipPrivate", "skipPrivateSerializing", "skipPrivateDeserializing",
                             "renameAll", "onUnknownKeys", "denyUnknownFields", "transparent", "tag", "content"]
-    if key notin ["defaultValue", "untagged"] and needsType != onType: invalid(p, "misplaced pragma " & key)
+    if key notin ["defaultValue", "untagged", "validate", "fromWire", "tryFrom", "into", "tryInto"] and needsType !=
+        onType: invalid(p, "misplaced pragma " & key)
     case key
     of "transparent", "flatten", "skipped", "skipSerializing", "skipDeserializing", "untagged", "skipPrivate",
        "skipPrivateSerializing", "skipPrivateDeserializing", "denyUnknownFields":
       if args.len != 0: invalid(p, key & " takes no arguments")
+    of "fromWire", "tryFrom":
+      if args.len != 2: invalid(p, key & " requires a wire type and a conversion")
     of "defaultValue":
       if args.len > 1: invalid(p, "defaultValue takes at most one argument")
     of "aliases":
@@ -184,6 +190,16 @@ proc options(pragmas: NifCursor; name, origin: string; onType: bool; owner = "")
     else:
       if args.len != 1: invalid(p, key & " requires one argument")
     case key
+    of "validate": result.validator = args[0]
+    of "fromWire", "tryFrom":
+      if result.fromHook.hasMore: invalid(p, "conflicting read conversions")
+      result.wire = args[0]
+      result.fromHook = args[1]
+      result.tryRead = key == "tryFrom"
+    of "into", "tryInto":
+      if result.intoHook.hasMore: invalid(p, "conflicting write conversions")
+      result.intoHook = args[0]
+      result.tryWrite = key == "tryInto"
     of "transparent": result.transparent = true
     of "tag", "content":
       if args[0].kind != StrLit or args[0].stringValue == "": invalid(p, key & " requires a nonempty string literal")
@@ -232,6 +248,14 @@ proc options(pragmas: NifCursor; name, origin: string; onType: bool; owner = "")
     if result.tag == "": invalid(pragmas, "content requires tag")
     if result.tag == result.content: invalid(pragmas, "tag and content require distinct keys")
   if result.untagged and result.tag != "": invalid(pragmas, "untagged conflicts with tag")
+  if result.fromHook.hasMore and (result.noRead or result.reader.hasMore or result.codec.hasMore):
+    invalid(pragmas, "read conversion conflicts with read hook or skip")
+  if result.intoHook.hasMore and (result.noWrite or result.writer.hasMore or result.codec.hasMore):
+    invalid(pragmas, "write conversion conflicts with write hook or skip")
+  if onType and (result.fromHook.hasMore or result.intoHook.hasMore) and
+      (result.transparent or result.strict or result.unknown.hasMore or result.style != "" or
+       result.privateRead or result.privateWrite or result.hasDefault or result.untagged or result.tag != ""):
+    invalid(pragmas, "model conversions exclude record options")
   if result.transparent and (result.strict or result.unknown.hasMore or result.style != ""):
     invalid(pragmas, "transparent has no keys; remove record naming and unknown-key options")
   if result.strict and result.unknown.hasMore:
@@ -245,6 +269,8 @@ proc checkAlias*(alias: TypeDecl; origin: string; isRef: bool) {.raises: SchemaE
   let name = spelling(alias.name)
   let opts = options(alias.pragmas, name, origin, true)
   if opts.tag != "" or opts.untagged: bad(alias.pragmas, "sum layout on alias " & name & "; annotate the target object")
+  if opts.validator.hasMore or opts.fromHook.hasMore or opts.intoHook.hasMore:
+    bad(alias.pragmas, "annotate the target object of " & name)
   if opts.transparent:
     if isRef:
       bad(alias.pragmas, "transparent on ref alias " & name & "; annotate the target object or use a ref object")
@@ -323,6 +349,10 @@ proc specialize(opts: var Options; generic, instance: NifCursor) =
   substitute(opts.reader)
   substitute(opts.predicate)
   substitute(opts.codec)
+  substitute(opts.validator)
+  substitute(opts.wire)
+  substitute(opts.fromHook)
+  substitute(opts.intoHook)
 
 type
   Part = object
@@ -393,7 +423,12 @@ proc expandRecord(m: var Layout; ctx: Context; field: Field) {.raises: SchemaErr
   m.records[field.parent].members.add Member(nested: true, index: parent)
   m.records.add Record(field: field)
   let parts = ctx.parts(hierarchy)
-  if parts[^1].owner.transparent: bad(loc, "cannot flatten a transparent wrapper on " & label)
+  let child = parts[^1].owner
+  for part in parts:
+    if part.owner.validator.hasMore: bad(loc, "cannot flatten a validated model on " & label)
+  if child.fromHook.hasMore or child.intoHook.hasMore:
+    bad(loc, "cannot flatten a converted model on " & label)
+  if child.transparent: bad(loc, "cannot flatten a transparent wrapper on " & label)
   for part in parts:
     var owner = part.owner
     owner.label = label
@@ -424,6 +459,10 @@ proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: i
             "; use an accessible value record, not opaque storage")
       bad(n, "private field " & o.label & "; register the model in its declaring module or export the field")
   o.depth = owner.depth
+  if (o.fromHook.hasMore and o.noRead) or (o.intoHook.hasMore and o.noWrite):
+    bad(n, "conversion on excluded field " & o.label)
+  if o.validator.hasMore and o.noRead and o.noWrite:
+    bad(n, "validate on excluded field " & o.label)
   if o.flatten and (discriminator or o.noRead or o.noWrite):
     bad(n, "flatten requires a visible, non-discriminator field: " & o.label)
   if o.untagged:
@@ -564,6 +603,17 @@ proc layout(parts: seq[Part]; ctx: Context; ctor, payload: NifCursor): Layout {.
       else: result.addItem(ctx, part.owner, item, 0, false)
       skip item
 
+proc checkConverted(body: NifCursor; opts: Options) {.raises: SchemaError.} =
+  # A whole-model conversion never visits fields. Do not silently drop their policy.
+  if body.otherKind in {FldU, GfldU}:
+    let field = body.asLocal
+    if field.pragmas.kind != DotToken:
+      for p in field.annotations(opts.generic).children:
+        if annotation(p, opts.origin) != "":
+          bad(p, "model conversions exclude field annotations on " & opts.label)
+  elif body.typeKind == ObjectT or body.stmtKind in {CaseS, StmtsS} or body.otherKind in {OfU, ElseU}:
+    for child in body.children: checkConverted(child, opts)
+
 proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
               origin, direction, site: string): Schema {.raises: SchemaError.} =
   # The compiler already instantiated each base, including constrained and
@@ -574,6 +624,12 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
   let parts = ctx.parts(hierarchy)
   result.opts = parts[^1].owner
   let customSum = result.opts.tag != "" or result.opts.untagged
+  for part in parts:
+    if part.owner.validator.hasMore: result.validators.add part.owner
+  if (result.opts.reading and result.opts.fromHook.hasMore) or
+      (not result.opts.reading and result.opts.intoHook.hasMore):
+    for part in parts: checkConverted(part.body, part.owner)
+    return
   var sum = default(NifCursor)
   if result.opts.transparent:
     for decl in hierarchy: decl.requireRecord("transparent")
