@@ -1,10 +1,41 @@
-## Minimal, format-independent contracts. Optional capabilities use static dispatch.
+## Protocol 2 is the contract between model codecs and format adapters.
+## Import `sersir/protocol` for the concepts, limits and diagnostics without
+## the model generator. Check the version when importing an adapter:
+##
+## ```nim
+## import sersir/protocol
+## when SersirProtocolVersion != 2:
+##   {.error: "This adapter requires Sersir Protocol 2".}
+## ```
+##
+## Use `serialize` and `deserialize` for one child. Only a complete message
+## calls `finishWrite` or `finishRead`. Framing hooks never consume children.
+## Adapters own syntax, storage, cursor state and resource accounting.
+##
+## ## Optional capabilities
+##
+## The compiler selects these operations at specialization time.
+##
+## | Operation | If absent |
+## |---|---|
+## | `namedFields` | Use positional records and ordinal constructor tags. |
+## | `nextKnownField` | Match named keys returned by `nextField`. |
+## | `skipValue` | Reject a required skip with `unsupportedValue`. |
+## | `readUInt`, `writeUInt` | Use checked nonnegative `int64`. |
+## | `readFloat`, `writeFloat` | Reject floats with `unsupportedValue`. |
+## | `applyChars`, `writeChars` | Use an owned string. |
+## | `readBytes`, `writeBytes` | Use a sequence of unsigned bytes. |
+## | `applyBytes` | Decode a `seq[byte]` for the callback. |
+## | `readTextSpan`, `readByteSpan` | Reject an unavailable borrow with `unsupportedValue`. |
+##
+## See [error kinds](errors.html) and [complete messages](core.html).
 import sersir/errors
 export errors
 
-## An adapter may mark readPresence only if every successful call consumes
-## framing, even when the child is present. Never mark a peek.
 template framedPresence*() {.pragma.}
+  ## Declare that every successful `readPresence` advances the cursor.
+  ## This must hold even for a present child. A peek cannot support recursive
+  ## transparent options: the same token would be read again.
 
 const
   SersirProtocolVersion* = 2
@@ -13,83 +44,117 @@ const
     ## An open sequence or map with no length prefix. Never a write count.
 
 type
-  FieldKey* = object
-    ## One record slot, or the end of this record (also the default).
-    case
-    of NoField: discard
-    of ByName: name*: string
-    of ByIndex: index*: int
+  FieldKey* = ## Identify a record slot or the end of a record.
+    ## `NoField()` signals the end. `ByName` carries an owned key. `ByIndex` is a
+    ## positional slot for `nextField`, but an index into the sorted spellings
+    ## (including aliases) for `nextKnownField`.
+    object
+      case
+      of NoField: discard
+      of ByName: name*: string
+      of ByIndex: index*: int
 
-  Serializer* = concept
-    ## Write one scalar, a presence marker (+ one value if present), or a
-    ## balanced container. Counts are exact and indices start at zero.
-    proc writeBool(s: var Self; x: bool) {.raises: SerdeFailure.}
-    proc writeInt(s: var Self; x: int64) {.raises: SerdeFailure.}
-    proc writeString(s: var Self; x: string) {.raises: SerdeFailure.}
-    proc writePresence(s: var Self; present: bool) {.raises: SerdeFailure.}
-    proc beginSeq(s: var Self; count: int) {.raises: SerdeFailure.}
-    proc writeElement(s: var Self; index: int) {.raises: SerdeFailure.}
-    proc endSeq(s: var Self) {.raises: SerdeFailure.}
-    proc beginRecord(s: var Self; count: int) {.raises: SerdeFailure.}
-    proc writeField(s: var Self; index: int; name: string) {.raises: SerdeFailure.}
-    proc endRecord(s: var Self) {.raises: SerdeFailure.}
+  Serializer* = ## Write one scalar, presence flag or balanced container.
+    ## Write one child for a present option, none for absence. Counts are exact.
+    ## Call `writeElement` or `writeField` before each child, starting at index
+    ## zero.
+    concept
+      proc writeBool(s: var Self; x: bool) {.raises: SerdeFailure.}
+      proc writeInt(s: var Self; x: int64) {.raises: SerdeFailure.}
+      proc writeString(s: var Self; x: string) {.raises: SerdeFailure.}
+      proc writePresence(s: var Self; present: bool) {.raises: SerdeFailure.}
+      proc beginSeq(s: var Self; count: int) {.raises: SerdeFailure.}
+      proc writeElement(s: var Self; index: int) {.raises: SerdeFailure.}
+      proc endSeq(s: var Self) {.raises: SerdeFailure.}
+      proc beginRecord(s: var Self; count: int) {.raises: SerdeFailure.}
+      proc writeField(s: var Self; index: int; name: string) {.raises: SerdeFailure.}
+      proc endRecord(s: var Self) {.raises: SerdeFailure.}
 
-  Encoder*[Output] = concept of Serializer
-    ## A complete message has a format-specific result, e.g. string or seq[byte].
-    proc finishWrite(s: var Self): Output {.raises: SerdeFailure.}
+  Encoder*[Output] = ## Finish one complete message.
+    ## The adapter chooses `Output`, such as `string`, `seq[byte]` or the number
+    ## of bytes written to a stream.
+    concept of Serializer
+      proc finishWrite(s: var Self): Output {.raises: SerdeFailure.}
 
-  Deserializer* = concept
-    ## `openSeq` returns its exact count or `UnknownCount`. `nextElement`/`nextField`
-    ## process framing only. The caller reads exactly one child per success.
-    proc readBool(d: var Self): bool {.raises: SerdeFailure.}
-    proc readInt(d: var Self): int64 {.raises: SerdeFailure.}
-    proc readString(d: var Self): string {.raises: SerdeFailure.}
-    proc readPresence(d: var Self): bool {.raises: SerdeFailure.}
-    proc openSeq(d: var Self): int {.raises: SerdeFailure.}
-    proc nextElement(d: var Self; index, count: int): bool {.raises: SerdeFailure.}
-    proc closeSeq(d: var Self) {.raises: SerdeFailure.}
-    proc openRecord(d: var Self) {.raises: SerdeFailure.}
-    proc nextField(d: var Self; index, count: int): FieldKey {.raises: SerdeFailure.}
-    proc closeRecord(d: var Self) {.raises: SerdeFailure.}
+  Deserializer* = ## Read one scalar, presence flag or balanced container.
+    ## A present option has exactly one child. `openSeq` returns the exact count
+    ## or `UnknownCount`. Never trust a count as an allocation size. Named readers
+    ## ignore the supplied record width; positional readers use the active width.
+    ## Probe `nextElement` or `nextField` once past the last child, then close the
+    ## container to validate its terminator. This applies to empty containers too.
+    concept
+      proc readBool(d: var Self): bool {.raises: SerdeFailure.}
+      proc readInt(d: var Self): int64 {.raises: SerdeFailure.}
+      proc readString(d: var Self): string {.raises: SerdeFailure.}
+      proc readPresence(d: var Self): bool {.raises: SerdeFailure.}
+      proc openSeq(d: var Self): int {.raises: SerdeFailure.}
+      proc nextElement(d: var Self; index, count: int): bool {.raises: SerdeFailure.}
+      proc closeSeq(d: var Self) {.raises: SerdeFailure.}
+      proc openRecord(d: var Self) {.raises: SerdeFailure.}
+      proc nextField(d: var Self; index, count: int): FieldKey {.raises: SerdeFailure.}
+      proc closeRecord(d: var Self) {.raises: SerdeFailure.}
 
-  Decoder* = concept of Deserializer
-    ## Framing belongs to a complete message, not every nested reader.
-    proc finishRead(d: var Self) {.raises: SerdeFailure.}
+  Decoder* = ## Validate the tail after one value.
+    ## Report `trailingData` rather than silently accepting another message.
+    concept of Deserializer
+      proc finishRead(d: var Self) {.raises: SerdeFailure.}
 
-  Serializable*[S] = concept
-    proc serialize(s: var S; x: Self) {.raises: SerdeFailure.}
+  Serializable*[S] = ## A value with a single-value `serialize` overload for writer `S`.
+    concept
+      proc serialize(s: var S; x: Self) {.raises: SerdeFailure.}
 
-  Deserializable*[D] = concept
-    proc deserialize(d: var D; t: typedesc[Self]): Self {.raises: SerdeFailure.}
+  Deserializable*[D] = ## A type with a single-value `deserialize` overload for reader `D`.
+    concept
+      proc deserialize(d: var D; t: typedesc[Self]): Self {.raises: SerdeFailure.}
 
-  MapSerializer* = concept of Serializer
-    ## Optional native maps. A key and its value each use a full value codec.
-    proc beginMap(s: var Self; count: int) {.raises: SerdeFailure.}
-    proc writeKey(s: var Self; index: int) {.raises: SerdeFailure.}
-    proc writeValue(s: var Self; index: int) {.raises: SerdeFailure.}
-    proc endMap(s: var Self) {.raises: SerdeFailure.}
+  MapSerializer* = ## Write a native map with an exact pair count.
+    ## For each index call `writeKey`, serialize the key, call `writeValue`,
+    ## serialize the value. Keys are ordinary values, not necessarily strings.
+    concept of Serializer
+      proc beginMap(s: var Self; count: int) {.raises: SerdeFailure.}
+      proc writeKey(s: var Self; index: int) {.raises: SerdeFailure.}
+      proc writeValue(s: var Self; index: int) {.raises: SerdeFailure.}
+      proc endMap(s: var Self) {.raises: SerdeFailure.}
 
-  MapDeserializer* = concept of Deserializer
-    ## Return an exact pair count or `UnknownCount`. Never consume a child in a framing hook.
-    proc openMap(d: var Self): int {.raises: SerdeFailure.}
-    proc nextKey(d: var Self; index, count: int): bool {.raises: SerdeFailure.}
-    proc nextValue(d: var Self; index: int) {.raises: SerdeFailure.}
-    proc closeMap(d: var Self) {.raises: SerdeFailure.}
+  MapDeserializer* = ## Read a native map with a pair count or `UnknownCount`.
+    ## Each successful `nextKey` precedes one key, then `nextValue` and one value.
+    ## Call `closeMap` after `nextKey` returns false.
+    concept of Deserializer
+      proc openMap(d: var Self): int {.raises: SerdeFailure.}
+      proc nextKey(d: var Self; index, count: int): bool {.raises: SerdeFailure.}
+      proc nextValue(d: var Self; index: int) {.raises: SerdeFailure.}
+      proc closeMap(d: var Self) {.raises: SerdeFailure.}
 
-type DecodeLimits* = object
-  ## Depth counts open containers. An item is one field, map pair or element.
-  ## Sizes count bytes, including decoded UTF-8 bytes for string keys.
-  maxDepth*: int = 128
-  maxItems*: int = high(int)
-  maxTotalItems*: int = high(int)
-  maxStringBytes*: int = high(int)
-  maxBinaryBytes*: int = high(int)
-  maxInputBytes*: int = high(int)
+type DecodeLimits* = ## Inclusive read budgets for one message, including skipped values.
+  ##
+  ## | Setting | Count |
+  ## |---|---|
+  ## | `maxDepth` | Open records, maps and sequences. The root container counts as one. |
+  ## | `maxItems` | Fields, map pairs or elements in one container. |
+  ## | `maxTotalItems` | Sum of item counts over all containers. |
+  ## | `maxStringBytes` | Decoded UTF-8 bytes per string, including a key. |
+  ## | `maxBinaryBytes` | Bytes per native binary or extension payload. |
+  ## | `maxInputBytes` | Entire input, including whitespace and framing. |
+  ##
+  ## Exceeding a budget raises `outOfRange` at the current path. Limit the
+  ## transport before buffering: wire counts do not bound heap usage or
+  ## work in custom codecs. Writers have separate format constraints.
+  object
+    maxDepth*: int = 128
+    maxItems*: int = high(int)
+    maxTotalItems*: int = high(int)
+    maxStringBytes*: int = high(int)
+    maxBinaryBytes*: int = high(int)
+    maxInputBytes*: int = high(int)
 
 const DefaultDecodeLimits* = DecodeLimits()
+  ## Depth 128; other bounds are `high(int)`.
+  ## Use finite byte and item budgets for untrusted input. Adapters can have
+  ## stricter defaults: start from `DefaultPostcardLimits` to retain its total
+  ## item ceiling.
 
 proc checkLimits*(limits: DecodeLimits) {.raises: SerdeFailure.} =
-  ## Zero is a real limit. Reject invalid policy even for an empty message.
+  ## Reject negative limits with `invalidValue`, even on empty input. Zero allows only zero.
   if limits.maxDepth < 0 or limits.maxItems < 0 or limits.maxTotalItems < 0 or
       limits.maxStringBytes < 0 or limits.maxBinaryBytes < 0 or limits.maxInputBytes < 0:
     reject(invalidValue, "negative decode limit")

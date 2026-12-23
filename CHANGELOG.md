@@ -64,10 +64,10 @@
 - `encode`, `decode` and `decodeBorrowed` return values directly and raise
   `SerdeFailure`. Conformance helpers expect the same boundary. `diagnostic`
   still returns an owned `SerdeError`. No `Result`, `Ok` or `Err` exports.
-- Upgrade both adapters together. No wire, codec or ownership changes.
+- The wire formats, codecs and ownership rules are unchanged.
   Adapters check the protocol on import and bind complete-message helpers
   before passing model or state arguments. Custom codecs stay open.
-  See [migration](docs/migration.md) and [measurements](bench/compile/propagation.md).
+  See [measurements](bench/compile/propagation.md).
 
 ### Earlier changes
 
@@ -76,31 +76,10 @@
   breaks registration. Ordinary codecs and adapter operations remain open.
 - Bind annotation expressions in the model module, not at the decode site.
   For omitted fields of nested objects, use a [model-local factory](docs/annotations.md#presence-and-visibility).
-- Reduce generated reader work for [wide records and independent cases](DESIGN.md#generated-readers).
+- Reduce generated reader work for [wide records and independent cases](docs/design.md#generated-readers).
 
-## 0.2 migration
+## 0.2
 
-- `deriveSerde` and `deriveDeserialize` now skip unknown keys
-  like `{.serde.}`. To keep strict decoding, add `{.denyUnknownFields.}` to
-  the explicitly registered type, or use `{.serde(denyUnknownFields).}`.
-  Group multiple options in `serdeOptions(...)` or `serde(...)`. Choose either
-  strictness or `onUnknownKeys`, not both.
-- Register each direction once. An alias refers to the same model. Keep
-  explicit registrations in a single module. A value and its `ref` can
-  have separate registrations.
-- Export hooks used across modules from the model module. A type-only import
-  suffices, including nested models. Quoted and plain names follow the
-  same rule. Explicit generic hooks, default operators and field selections
-  bind at the model. Move expressions outside the supported
-  [annotation syntax](docs/annotations.md#presence-and-visibility) into a
-  model-local function rather than relying on client imports.
-- `deserWith` binds its operations as well as the codec type. Move overloads
-  previously supplied by the client into the model module. Implicit and
-  explicit `default(T)` use the same overloads; export model-specific defaults.
-- A known field and its aliases share one duplicate check, including fields
-  excluded from reading. The error path uses the repeated spelling.
-- Generated helpers, slots and marker predicates are not public API. Use
-  `sersir` for models, `sersir/protocol` for adapters, `sersir/conformance`
-  for tests. Field errors include model context at specialization.
-- Protocol 1, format encodings and ownership contracts are unchanged. Borrowed
-  reads remain experimental.
+- Unify unknown-key handling across marked and explicitly registered models.
+- Check duplicate registrations and duplicate fields, including aliases.
+- Bind hooks, codecs and default expressions in the declaring module.

@@ -33,6 +33,24 @@ case ${1:-} in
     "$0" test "$msgpack"
     if [[ -n ${4:-} ]]; then "$0" test "$postcard"; fi
     ;;
+  docs)
+    cd "$SERSIR"
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    # Dagon resolves HTML links relative to the project root. Put the driver
+    # beside a copy of the facade, without adding optional imports to sersir.
+    cp -R src "$tmp/src"
+    echo 'import sersir, sersir/[binary, conformance, keys, maps, series]' > "$tmp/src/api.nim"
+    (cd "$tmp/src" && "${NIMONY:-nimony}" --silentMake doc --path:. --nimcache:../cache --outdir:../html api.nim)
+    test -s "$tmp/html/theindex.html"
+    grep -q 'class="moduledoc"' "$tmp/html/sersir.html"
+    for module in binary borrow codecs conformance core derive errors keys maps numbers plugin/markers protocol series; do
+      grep -q 'class="doc"' "$tmp/html/sersir/$module.html" || { echo "Missing API docs: $module" >&2; exit 1; }
+    done
+    mkdir -p nimcache/docs
+    cp -R "$tmp/html/." nimcache/docs/
+    echo "Open $SERSIR/nimcache/docs/sersir.html"
+    ;;
   bench) (cd "${2:-$SERSIR}" && bench/run.sh) ;;
-  *) echo "usage: $0 {test [package]|bench [package]|integration JSON MSGPACK [POSTCARD]}" >&2; exit 2 ;;
+  *) echo "usage: $0 {test [package]|docs|bench [package]|integration JSON MSGPACK [POSTCARD]}" >&2; exit 2 ;;
 esac

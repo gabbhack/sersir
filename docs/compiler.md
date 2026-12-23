@@ -34,4 +34,17 @@ qualified native constructor can fail to resolve when an explicit case
 comes first. Put the native case first. The generator diagnoses this order
 for the new [named layouts](models.md#choose-a-named-sum-layout).
 
-The [LLVM suspension](roadmap.md#backend-matrix) has separate exit criteria.
+## Backend support
+
+Run `nimony check` separately. Test the core and all three adapters on
+**C (`nimony c`) and native (`nimony n`) only**, in debug and release.
+See [verification](../CONTRIBUTING.md#verification) for the memory managers.
+
+LLVM remains suspended for tests, CI, benchmarks and release criteria
+until the pinned Nimony revision includes upstream fixes for
+[#3595](https://github.com/nim-lang/nimony/issues/3595),
+[#3596](https://github.com/nim-lang/nimony/issues/3596),
+[#3597](https://github.com/nim-lang/nimony/issues/3597) and
+[llms#231](https://github.com/planetis-m/nimony-bugs-llms/issues/231).
+Before restoring LLVM, verify the reproducers and all four packages on an
+unpatched compiler. Check correctness before timing.

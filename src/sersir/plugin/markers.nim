@@ -1,44 +1,153 @@
-## Declarative entry points only. Also imported by the plugin to bind its
-## own symbols. Do not instantiate the marker concepts in this module.
-# Type options live inside the direction marker. Nimony preserves untyped
-# pragma arguments. Keep the two directional names distinct from codec calls.
+## Use these pragmas through `import sersir`. Type options go inside one
+## marker on Nimony 0.6.5. Field pragmas can be combined independently.
+##
+## Named readers skip unknown keys by default. Fields are required unless
+## optional, excluded or defaulted. Repeating a known key, even via an alias
+## or on a skipped field, fails with `duplicateField` at the second spelling.
+## Positional formats require the exact active width. Conditional omission,
+## one-way skips and untagged inference require named fields.
+##
+## Define hooks, predicates and factories beside the model and export them
+## for use across modules. Hooks read or write one value, never a key,
+## separator or complete message. Use `var` for the adapter and propagate
+## `SerdeFailure` to preserve nested error paths.
+
+# Also imported by the plugin to bind its own symbols. Do not instantiate
+# the marker concepts in this module.
 template serde*(options: varargs[untyped]) {.pragma.}
+  ## Generate readers and writers for an object or non-nil ref object.
+  ## For native sums, named adapters use a single constructor key by default.
+  ## Use `serde(tag("type"))` for an internal tag or add `content("data")`
+  ## for an adjacent payload. Both require the tag first. Positional adapters
+  ## use the zero-based constructor index and reject named-only layouts.
+
 template serialize*() {.pragma.}
+  ## Generate only the writer for this model.
+
 template deserialize*() {.pragma.}
+  ## Generate only the reader for this model.
 
 # Type options for explicit registration. Use one grouped pragma when a type
 # needs several options: Nimony 0.6.5 drops subsequent custom type pragmas.
 template serdeOptions*(options: varargs[untyped]) {.pragma.}
+  ## Group type options without registering a codec.
+  ## Use with `deriveSerde`, `deriveSerialize` or `deriveDeserialize` after the
+  ## declaration.
+
 template transparent*() {.pragma.}
+  ## Forward the only participating field without a wrapper.
+  ## Exactly one field must participate per direction. There is no record or
+  ## extra path segment. Defaults for excluded inputs run only after the
+  ## selected value is read.
+
 template renameAll*(style: untyped) {.pragma.}
+  ## Set the default style of field and constructor names in both directions.
+  ## Styles: `CamelCase`, `PascalCase`, `SnakeCase`, `UpperSnakeCase`,
+  ## `KebabCase`, `CobolCase`, `TrainCase`, `PathCase` and `PlainCase`.
+
 template skipPrivate*() {.pragma.}
+  ## Exclude unexported fields from both directions. By default they participate.
+
 template skipPrivateSerializing*() {.pragma.}
+  ## Omit unexported fields on write only. They are still read.
+
 template skipPrivateDeserializing*() {.pragma.}
+  ## Ignore unexported fields on read only. They are still written.
+
 template denyUnknownFields*() {.pragma.}
+  ## Reject unexpected keys with `unknownField`.
+  ## Explicitly skipped fields are known. Do not combine with `onUnknownKeys`.
+
 template onUnknownKeys*(hook: untyped) {.pragma.}
+  ## Call `hook(modelName, key)` before skipping each unknown value.
+  ## The model name is static, the key is a string. Return to skip or call
+  ## `reject` to fail. Skipping requires adapter support for `skipValue`.
 
 # Field and model operations.
 template validate*(hook: untyped) {.pragma.}
+  ## Call `hook(value)` after reading or before writing.
+  ## Call `reject` to report a failed check. Readers check the selected fields
+  ## (including defaults) before the model. Writers check the model before
+  ## emitted fields.
+
 template fromWire*(wire, hook: untyped) {.pragma.}
+  ## Read a `wire` value and convert it with non-raising `hook(value)`.
+  ## Missing fields use model-typed defaults without conversion. Keep
+  ## conversions acyclic.
+
 template tryFrom*(wire, hook: untyped) {.pragma.}
+  ## Like `fromWire`, but the conversion can raise `SerdeFailure`.
+
 template into*(hook: untyped) {.pragma.}
+  ## Write the result of non-raising `hook(value)` instead of the model or field.
+  ## Do not combine with another write codec for the same value.
+
 template tryInto*(hook: untyped) {.pragma.}
+  ## Like `into`, but the projection can raise `SerdeFailure`.
 
 # Field annotations. defaultValue and untagged also apply to types.
 template flatten*() {.pragma.}
+  ## Insert a value record's fields into the parent in declaration order.
+  ## No wrapper key or path segment is added. Only the parent handles unknown
+  ## keys. Do not combine with other annotations on this field.
+
 template renamed*(name: untyped) {.pragma.}
+  ## Override both wire names with a string literal or naming style.
+
 template renameSerialize*(name: untyped) {.pragma.}
+  ## Override only the emitted name.
+  ## Make sure a reader also accepts it if the same model must read its own
+  ## output.
+
 template renameDeserialize*(name: untyped) {.pragma.}
+  ## Override only the accepted name. Mutually exclusive with `aliases`.
+
 template aliases*(names: varargs[untyped]) {.pragma.}
+  ## Accept the declared name and all listed literals or styles.
+  ## This replaces only the read side of `renameAll`: include the output style
+  ## explicitly for round trips. Do not combine with `renamed` or
+  ## `renameDeserialize`.
+
 template defaultValue*(value: varargs[untyped]) {.pragma.}
+  ## Supply a default for a missing or excluded field.
+  ## Use `default(T)` with no argument, an explicit value or a factory. A bare
+  ## factory name requests `factory[T]()`. Field defaults override model
+  ## defaults. Never replaces an explicit null or malformed value. Without a
+  ## default, an absent `Opt` is `none`.
+
 template skipped*() {.pragma.}
+  ## Never emit or load this field. Use its default on read.
+  ## Symmetric exclusion removes the slot from a positional record too.
+
 template skipSerializing*() {.pragma.}
+  ## Never emit this field. Read it normally.
+
 template skipDeserializing*() {.pragma.}
+  ## Ignore the incoming value and use the field default. Still emit it.
+
 template skipSerializeIf*(predicate: untyped) {.pragma.}
+  ## Omit a named field when `predicate(value)` is true.
+  ## Evaluated once per active field. Provide a read default when omission
+  ## should be accepted.
+
 template serializeWith*(writer: untyped) {.pragma.}
+  ## Call `writer(value, adapter)` to write one field value.
+
 template deserializeWith*(reader: untyped) {.pragma.}
+  ## Call `reader[FieldType, D](adapter)` when available or `reader(adapter)`.
+  ## An explicit specialization receives no additional type arguments.
+
 template deserWith*(codec: untyped) {.pragma.}
+  ## Use one codec for both directions.
+  ## Select `serialize(codec, value, adapter)` and `deserialize(codec, adapter)`
+  ## in the model module. Export both operations and the codec type for use
+  ## across modules. Do not combine with directional hooks.
+
 template untagged*() {.pragma.}
+  ## Infer a branch from disjoint keys instead of writing a tag.
+  ## Use on a native sum type or an explicit boolean or ordinal enum
+  ## discriminator. One empty branch may be the fallback. Conflicting evidence
+  ## fails.
 
 # A compiler-owned module witness for both derivation paths. Specialize
 # once per model, not once per backend, direction or adapter. No value

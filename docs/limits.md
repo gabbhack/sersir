@@ -21,14 +21,9 @@ except SerdeFailure as failure:
   panic diagnostic(failure).message
 ```
 
-| Inclusive bound | Count |
-|---|---|
-| `maxInputBytes` | All bytes in the message, including whitespace and framing |
-| `maxDepth` | Simultaneously open containers, starting at one for a root record, map or sequence |
-| `maxItems` | Fields, pairs or elements in one container |
-| `maxTotalItems` | Sum of those counts across all containers, including skipped values |
-| `maxStringBytes` | UTF-8 bytes in one decoded string, including a key |
-| `maxBinaryBytes` | One native binary or extension payload, including a timestamp |
+See [`DecodeLimits`](../src/sersir/protocol.nim) for the units of each
+inclusive bound. Count decoded UTF-8 bytes for strings, including keys,
+but all bytes on the wire (including whitespace) for the input limit.
 
 For `{"x":["ab","c"],"y":[]}`, the depth is 2, the widest container has
 2 items, and the total is 4. A map pair counts once. JSON represents byte
