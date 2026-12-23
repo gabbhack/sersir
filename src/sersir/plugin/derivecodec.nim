@@ -75,7 +75,30 @@ proc registerModels(input, defs: NifCursor; op: string): NifBuilder {.raises: Sc
         bad(model, "duplicate deserialize registration for " & spelling(model))
       result.register(entry.typ, input.info, decl, target, source, refs, writing, reading)
 
-proc requestSelectors(node, defs: NifCursor; missing: var seq[SymId]) =
+proc requestGeneric(decl: TypeDecl; defs: NifCursor; missing: var seq[SymId]): NifCursor =
+  result = default(NifCursor)
+  if decl.genericHead.hasMore:
+    let head = decl.genericHead.symId
+    result = findTypeDecl(defs, head)
+    if not result.hasMore and head notin missing: missing.add head
+
+proc requestFields(node, defs, generic: NifCursor; origin: string; visited, missing: var seq[SymId]) =
+  # Batch each frontier of structural fields. Ordinary values (including
+  # recursive ones) still go through their open codec, never this walk.
+  if node.otherKind in {FldU, GfldU} and node.asLocal.flattened(generic, origin):
+    var arg = node.asLocal.typ
+    while arg.kind == Symbol and arg.symId notin visited:
+      visited.add arg.symId
+      let n = findTypeDecl(defs, arg.symId)
+      if not n.hasMore:
+        if arg.symId notin missing: missing.add arg.symId
+        break
+      let decl = n.asTypeDecl
+      let head = decl.requestGeneric(defs, missing)
+      arg = decl.body
+      if arg.typeKind == ObjectT:
+        requestFields(arg, defs, head, origin, visited, missing)
+        arg = arg.firstChild
   # An else arm needs the enum members not mentioned in the explicit arms.
   if node.stmtKind == CaseS:
     let tag = node.firstChild.asLocal.typ
@@ -84,7 +107,7 @@ proc requestSelectors(node, defs: NifCursor; missing: var seq[SymId]) =
         if arm.otherKind == ElseU and not findDecl(defs, tag.symId).hasMore and tag.symId notin missing:
           missing.add tag.symId
   if node.typeKind == ObjectT or node.stmtKind in {CaseS, StmtsS} or node.otherKind in {OfU, ElseU}:
-    for child in node.children: requestSelectors(child, defs, missing)
+    for child in node.children: requestFields(child, defs, generic, origin, visited, missing)
 
 proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   let op = pluginName(input)
@@ -102,7 +125,7 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   let writing = op in ["writeFlag", "ssWriteBody"]
   let direction = if writing: "serialize" else: "deserialize"
   var hierarchy: seq[TypeDecl] = @[]
-  var seen, missing: seq[SymId] = @[]
+  var seen, visited, missing: seq[SymId] = @[]
   var arg = model
   var refs = 0
   while arg.kind != DotToken:
@@ -114,7 +137,7 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
     seen.add arg.symId
     let n = findDecl(defs, arg.symId)
     if not n.hasMore:
-      missing.add arg.symId
+      if arg.symId notin missing: missing.add arg.symId
       break
     if isTypevarDecl(n): return deferExpansion()
     let decl = n.asTypeDecl
@@ -133,11 +156,9 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
       if anchor.kind == StrLit and anchor.stringValue == "" and not marked:
         bad(model, "missing " & direction & " registration for " & spelling(decl.name))
     if decl.body.typeKind != ObjectT: bad(arg, "expected an object or ref object")
-    if decl.genericHead.hasMore:
-      let head = decl.genericHead.symId
-      if not findDecl(defs, head).hasMore and head notin missing: missing.add head
     hierarchy.add decl
-    requestSelectors(decl.body, defs, missing)
+    let head = decl.requestGeneric(defs, missing)
+    requestFields(decl.body, defs, head, origin, visited, missing)
     arg = decl.body.firstChild
   if missing.len != 0: return needTypes(missing)
   if anchor.kind != StrLit: bad(input, "expected registration site")

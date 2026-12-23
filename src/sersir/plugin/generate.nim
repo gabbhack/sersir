@@ -168,17 +168,21 @@ proc hook(c: var Code; n: NifCursor; opts: Options; role: string): string =
 func gate(id: int; prefix = "ssGate"): string =
   if id == 0: "true" else: prefix & $id
 
-proc access(c: var Code; f: Field): string =
-  if f.opts.owner == "" and not (f.payload and f.decl.exported.kind != DotToken):
-    return "ssObj." & c.name(f)
-  # As in Nimony's reflection, keep the access tied to the declaring module.
-  # Only an owner who opted into derivation can authorize private access.
-  var tree = createTree()
+proc dot(tree: var NifBuilder; m: Layout; f: Field) =
   tree.withTree DotX, f.decl.name.info:
-    tree.addIdent "ssObj"
-    tree.addSymUse(f.decl.name.symId, f.decl.name.info)
-    tree.addIntLit f.opts.depth
-    if f.opts.owner != "": tree.addStrLit f.opts.owner
+    if f.parent == 0: tree.addIdent "ssObj"
+    else: tree.dot(m, m.records[f.parent].field)
+    if f.opts.owner == "" and not (f.payload and f.decl.exported.kind != DotToken):
+      tree.addIdent f.name
+    else:
+      # Keep each private access tied to its own declaration and base depth.
+      tree.addSymUse(f.decl.name.symId, f.decl.name.info)
+      tree.addIntLit f.opts.depth
+      if f.opts.owner != "": tree.addStrLit f.opts.owner
+
+proc access(c: var Code; m: Layout; f: Field): string =
+  var tree = createTree()
+  tree.dot(m, f)
   result = c.slot(snapshot(tree))
 
 func tagPrefix(m: Layout): bool = m.choices.len != 0 and not m.namedOnly
@@ -200,8 +204,8 @@ proc checkedAt(c: var Code; n: NifCursor; test, message, label: string; indent: 
 proc checked(c: var Code; f: Field; test, message: string; indent: int) =
   c.checkedAt(f.decl.name, test, message, f.opts.label, indent)
 
-proc writeValue(c: var Code; f: Field; indent: int) =
-  let v = c.access(f)
+proc writeValue(c: var Code; m: Layout; f: Field; indent: int) =
+  let v = c.access(m, f)
   if f.opts.codec.hasMore:
     let op = c.slot(c.bindings.codecOperation(f, "serialize"))
     let call = op & "(" & c.hook(f.opts.codec, f.opts, "deserWith") & ", " & v & ", ssWriter)"
@@ -222,11 +226,11 @@ proc writeRecord(c: var Code; m: Layout) =
   for choice in m.choices:
     let tag = m.fields[choice.tag]
     c.line(2, "if " & gate(tag.gate) & ":")
-    c.select(choice, c.access(tag), 4)
+    c.select(choice, c.access(m, tag), 4)
     if m.tagPrefix:
       c.line(4, "when not compiles(ssWriter.namedFields()):")
       c.line(6, "atPath(" & c.literal(tag.output) & "):")
-      c.writeValue(tag, 8)
+      c.writeValue(m, tag, 8)
   # Static layouts need neither a counting pass nor runtime inclusion flags.
   var fixed = m.choices.len == 0
   var width = 0
@@ -242,7 +246,7 @@ proc writeRecord(c: var Code; m: Layout) =
       let key = c.literal(f.output)
       c.line(2, "atPath(" & key & "):")
       c.line(4, "ssWriter.writeField(" & $index & ", " & key & ")")
-      c.writeValue(f, 4)
+      c.writeValue(m, f, 4)
       inc index
     c.line(2, "ssWriter.endRecord()")
     return
@@ -253,7 +257,7 @@ proc writeRecord(c: var Code; m: Layout) =
     if m.tagPrefix and f.discriminator: includeIf.add " and compiles(ssWriter.namedFields())"
     if f.opts.predicate.hasMore:
       let pred = c.hook(f.opts.predicate, f.opts, "skipSerializeIf")
-      let call = pred & "(" & c.access(f) & ")"
+      let call = pred & "(" & c.access(m, f) & ")"
       c.checked(f, "true and " & call, "invalid skipSerializeIf", 2)
       includeIf.add " and not " & call
     c.line(2, "let ssWrite" & $i & " = " & includeIf)
@@ -266,11 +270,15 @@ proc writeRecord(c: var Code; m: Layout) =
     c.line(2, "if ssWrite" & $i & ":")
     c.line(4, "atPath(" & key & "):")
     c.line(6, "ssWriter.writeField(ssIndex, " & key & ")")
-    c.writeValue(f, 6)
+    c.writeValue(m, f, 6)
     c.line(4, "inc ssIndex")
   c.line(2, "ssWriter.endRecord()")
 
 proc emitWriter(c: var Code; schema: Schema) =
+  if schema.opts.transparent:
+    let m = schema.layouts[0]
+    c.writeValue(m, m.fields[schema.participant], 2)
+    return
   if not schema.layouts[0].ctor.hasMore:
     c.writeRecord(schema.layouts[0])
     return
@@ -412,32 +420,42 @@ func storage(p: ReadPlan; i: int): string =
   if p.batch and p.indexed[i] != "": p.indexed[i] else: value(i)
 
 proc readValue(c: var Code; f: Field; dest: string; indent: int) =
-  let slot = "filled[" & c.slot(f.decl.typ) & "]("
-  let store = dest & " = "
+  # A transparent value is always present. Read it directly into a typed
+  # local, before evaluating defaults for excluded wrapper fields.
+  let typ = c.slot(f.decl.typ)
+  let slot = "filled[" & typ & "]("
+  let direct = dest == ""
+  let store = if direct: "let ssInner: " & typ & " = " else: dest & " = " & slot
+  let close = if direct: "" else: ")"
   if f.opts.codec.hasMore:
     let op = c.slot(c.bindings.codecOperation(f, "deserialize"))
-    let expr = slot & op & "(" & c.hook(f.opts.codec, f.opts, "deserWith") & ", ssReader))"
-    c.checked(f, expr, "invalid deserWith reader", indent)
-    c.line(indent, store & expr)
+    let expr = op & "(" & c.hook(f.opts.codec, f.opts, "deserWith") & ", ssReader)"
+    c.checked(f, slot & expr & ")", "invalid deserWith reader", indent)
+    c.line(indent, store & expr & close)
   elif f.opts.reader.hasMore:
     let hook = c.hook(f.opts.reader, f.opts, "deserializeWith")
+    let plain = hook & "(ssReader)"
     var level = indent
     if f.opts.reader.ungroup.exprKind != AtX:
-      let generic = slot & hook & "[" & c.slot(f.decl.typ) & ", typeof(ssReader)](ssReader))"
-      c.line(indent, "when compiles(" & generic & "): " & store & generic)
+      let generic = hook & "[" & typ & ", typeof(ssReader)](ssReader)"
+      let test = "compiles(" & slot & generic & "))"
+      if direct:
+        let expr = "(when " & test & ": " & generic & " else: " & plain & ")"
+        c.checked(f, slot & expr & ")", "invalid deserializeWith", indent)
+        c.line(indent, store & expr)
+        return
+      c.line(indent, "when " & test & ": " & store & generic & close)
       c.line(indent, "else:")
       level += 2
-    let plain = slot & hook & "(ssReader))"
-    c.checked(f, plain, "invalid deserializeWith", level)
-    c.line(level, store & plain)
+    c.checked(f, slot & plain & ")", "invalid deserializeWith", level)
+    c.line(level, store & plain & close)
   else:
-    let call = "deserialize(ssReader, " & c.slot(f.decl.typ) & ")"
-    let typ = f.decl.typ
-    if typ.kind == Symbol and typ.symId.symBasename == "openArray":
+    let call = "deserialize(ssReader, " & typ & ")"
+    if f.decl.typ.kind == Symbol and f.decl.typ.symId.symBasename == "openArray":
       c.checked(f, call, "cannot deserialize openArray; use string or TextSpan for text, seq[byte] or ByteSpan for bytes", indent)
     else:
       c.checked(f, call, "missing deserialize codec", indent)
-    c.line(indent, store & slot & call & ")")
+    c.line(indent, store & call & close)
 
 proc readPrefix(c: var Code; m: Layout; count: int) =
   # Positional adapters need the exact active field count *before* opening
@@ -538,6 +556,25 @@ proc infer(c: var Code; m: Layout; choice: Choice; indent: int): string =
     c.line(indent+2, result & " = " & $arm.id)
   if fallback != -1: c.line(indent, "if " & result & " == -1: " & result & " = " & $fallback)
 
+proc arguments(c: var Code; m: Layout; items: seq[string]; active: seq[int]; parent: int;
+               fields: var seq[string]) =
+  # Build only active records, directly in the enclosing constructor.
+  for member in m.records[parent].members:
+    let i = member.index
+    if member.nested:
+      let f = m.records[i].field
+      if f.gate notin active: continue
+      var args: seq[string] = @[]
+      c.arguments(m, items, active, i, args)
+      fields.add c.name(f) & ": " & c.slot(f.decl.typ) & "(" & args.join(", ") & ")"
+    elif items[i] != "": fields.add c.name(m.fields[i]) & ": " & items[i]
+
+proc finish(c: var Code; m: Layout; model: string; indent: int; items: seq[string];
+            active: seq[int]; tags: seq[string]) =
+  var fields = tags
+  c.arguments(m, items, active, 0, fields)
+  c.line(indent, "result = " & model & "(" & fields.join(", ") & ")")
+
 proc construct(c: var Code; m: Layout; model: string; indent, start: int;
                active: seq[int]; tags: seq[string]; prepared: seq[string]) =
   # Select before constructing. A constant label is required when the
@@ -559,18 +596,17 @@ proc construct(c: var Code; m: Layout; model: string; indent, start: int;
         c.construct(m, model, indent+2, i+1, active & @[arm.id], tags & @[tag], prepared)
     if f.opts.untagged: c.line(indent, "else: reject(invalidValue, \"missing branch evidence\")")
     return
-  var fields = tags
+  var items = newSeq[string](m.fields.len)
   for i, f in m.fields:
     if prepared.len != 0:
-      if f.gate in active and not f.discriminator: fields.add c.name(f) & ": " & prepared[i]
+      if f.gate in active and not f.discriminator: items[i] = prepared[i]
     elif f.gate notin active:
       if not f.opts.noRead:
         c.line(indent, "if " & seen(i) & ":")
         c.line(indent+2, "atPath(" & c.literal(f.inputs[0]) & "): reject(invalidValue, \"inactive field\")")
     elif not f.discriminator:
-      let item = c.fieldValue(f, i, indent)
-      fields.add c.name(f) & ": " & item
-  c.line(indent, "result = " & model & "(" & fields.join(", ") & ")")
+      items[i] = c.fieldValue(f, i, indent)
+  c.finish(m, model, indent, items, active, tags)
 
 func shareChecks(m: Layout): bool =
   # The direct tree is small for single selectors. Nested selectors may not
@@ -657,10 +693,10 @@ proc constructBatch(c: var Code; m: Layout; model: string; p: ReadPlan) =
     let item = c.fieldValue(f, i, 2, v)
     names.add c.literal(f.inputs[0])
     if not uniform: present.add "supplied(" & v & ")"
-    fields.add c.name(f) & ": " & item
+    fields.add item
   let checks = if uniform: "ssGroup0" else: "[" & present.join(", ") & "]"
   c.requireBatch(names, checks)
-  c.line(2, "result = " & model & "(" & fields.join(", ") & ")")
+  c.finish(m, model, 2, fields, @[0], @[])
 
 proc readRecord(c: var Code; schema: Schema; m: Layout; model: string) =
   if m.namedOnly: c.line(2, "requireNamed(ssReader)")
@@ -692,6 +728,15 @@ proc readRecord(c: var Code; schema: Schema; m: Layout; model: string) =
 
 proc emitReader(c: var Code; schema: Schema) =
   let model = c.slot(schema.model)
+  if schema.opts.transparent:
+    let m = schema.layouts[0]
+    c.readValue(m.fields[schema.participant], "", 2)
+    var items: seq[string] = @[]
+    for i, f in m.fields:
+      if i == schema.participant: items.add "ssInner"
+      else: items.add c.fieldValue(f, i, 2)
+    c.finish(m, model, 2, items, @[0], @[])
+    return
   if not schema.layouts[0].ctor.hasMore:
     c.readRecord(schema, schema.layouts[0], model)
     return
