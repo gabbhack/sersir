@@ -69,12 +69,15 @@ An error in the ID is at `/id`, or at the root for a top-level `Id[int]`.
 **`transparent`** is a type option. Use `serde(transparent)`,
 `serialize(transparent)` or `deserialize(transparent)`. For explicit
 registration put `transparent` (or `serdeOptions(transparent)`) on the
-type and call the usual `derive*` routine. Use one custom type pragma.
+object or `ref object` and call the usual `derive*` routine. Use one custom
+type pragma. For `Link = ref Payload`, annotate `Payload`, not `Link`.
+[Register the reference separately](models.md#registration-and-visibility).
 
 - Exactly one field must participate **per generated direction**, including
-  inherited fields. `skipped`, `skipSerializing` and `skipDeserializing`
-  select fields; input and output can use different ones. A read constructs
-  the wrapper once. Excluded fields still get their normal defaults.
+  fields from `object` and `ref object` bases. `skipped`, `skipSerializing`
+  and `skipDeserializing` select fields; input and output can use different
+  ones. A read constructs the wrapper once. Excluded fields still get their
+  normal defaults.
 - The selected field uses its usual codec or hook, even for an optional,
   sequence, record, variant or another wrapper. No record or key operations
   are required. The value is never absent: `Id[Opt[int]]` accepts a null,
@@ -96,7 +99,8 @@ type and call the usual `derive*` routine. Use one custom type pragma.
 
 **`flatten`** is the only Sersir annotation allowed on the container field.
 It inserts a concrete value object's fields at that position, base first,
-recursing through further `flatten` fields. The child needs no registration.
+recursing through further `flatten` fields. A value object can inherit from
+a `ref object`; the field itself cannot be a ref. The child needs no registration.
 This explicitly selects its **structure**, not a whole-child codec. Ordinary
 leaves, including transparent ones, still use open codecs and adapters.
 

@@ -7,6 +7,10 @@
 - Add [transparent wrappers and flattened value records](docs/annotations.md#transparent-wrappers-and-flat-records)
   to both registration styles. Check exposed names and aliases at compile
   time. No protocol change; unannotated records keep their wire layouts.
+- Keep `ref object` bases out of a wrapper's reference depth. Check inherited
+  cycles and allow `flatten` on value objects with reference bases.
+- Reject `transparent` on explicitly registered ref aliases. Annotate the
+  target object or use a separate `ref object`.
 - Preserve all field annotations in active generic `when` arms, including
   inherited fields and ordinary records.
 - Reject non-progressing transparent cycles per specialization and direction.

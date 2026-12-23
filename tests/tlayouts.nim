@@ -103,3 +103,20 @@ var positional = reader([0'u8])
 assert rejected(decode(positional, Outer)).kind == unsupportedValue
 var writer: PackedWriter
 assert rejected(encode(writer, defaults)).kind == unsupportedValue
+
+# The projected field is a value even though its base is a ref object.
+type
+  Base[T] = ref object of RootObj
+    x {.aliases("old").}: T
+  Derived = object of Base[int]
+    y: int
+  Row = object
+    data {.flatten.}: Derived
+
+deriveSerde(Row)
+var baseInput = script(@["y", "old"], @[2, 1])
+let row = must(decode(baseInput, Row))
+assert row.data.x == 1 and row.data.y == 2
+var baseKeys: KeyWriter
+assert must(encode(baseKeys, row)) == @["x", "y"]
+roundtrip(Row, [1'u8, 2])

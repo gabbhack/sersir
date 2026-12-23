@@ -124,6 +124,12 @@ proc innerObject*(decl: TypeDecl): bool =
   let name = if decl.genericHead.hasMore: decl.genericHead else: decl.name
   result = name.symId.symBasename.endsWith(".Obj")
 
+proc recordBase*(decl: TypeDecl): NifCursor =
+  # Nimony can represent `object of Base` as `(object (ref Base.Obj) ...)`.
+  # The ref belongs to the base, not to the derived type or a field of it.
+  result = decl.body.firstChild
+  if result.typeKind == RefT: result = result.firstChild
+
 proc sourceModule*(decl: TypeDecl): string =
   # A specialization may be emitted in a client module. Use the symbol of
   # the generic declaration to identify the owner of the source fields.
@@ -225,6 +231,11 @@ proc options(pragmas: NifCursor; name, origin: string; onType: bool; owner = "")
     invalid(pragmas, "aliases conflicts with renameDeserialize or renamed")
   if result.codec.hasMore and (result.writer.hasMore or result.reader.hasMore):
     invalid(pragmas, "deserWith conflicts with directional hooks")
+
+proc checkRefAlias*(alias: TypeDecl; origin: string) {.raises: SchemaError.} =
+  let name = spelling(alias.name)
+  if options(alias.pragmas, name, origin, true).transparent:
+    bad(alias.pragmas, "transparent on ref alias " & name & "; annotate the target object or use a ref object")
 
 proc fieldPragmas(body: NifCursor; name: NifCursor): NifCursor =
   result = default(NifCursor)
@@ -359,7 +370,7 @@ proc expandRecord(m: var Layout; ctx: Context; field: Field) {.raises: SchemaErr
     if decl.body.typeKind != ObjectT: bad(loc, "flatten requires a value record on " & label)
     decl.requireRecord("flatten")
     hierarchy.add decl
-    arg = decl.body.firstChild
+    arg = decl.recordBase
   var ancestor = field.parent
   while ancestor != 0:
     let container = m.records[ancestor].field
