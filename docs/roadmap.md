@@ -17,6 +17,7 @@ complete-message boundaries and [Protocol 2](../DESIGN.md#compatibility-boundary
 - **0.4b:** [return values directly](migration.md) across core, JSON and
   MessagePack. See the [paired comparison](../bench/compile/propagation.md).
 - **0.4c:** [transparent wrappers and flattened records](annotations.md#transparent-wrappers-and-flat-records).
+  See the [three-way comparison](../bench/compile/layouts.md).
 
 ## Planned
 

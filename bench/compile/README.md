@@ -6,6 +6,11 @@ Run from the core root on Linux x86-64. Use the [pinned Nimony build](../../tool
 release mode. It checks outputs and allocations, prints results to stdout and
 discards the build cache. No adapters required.
 
+See the [0.4c layout comparison](layouts.md) for merged 0.4b, manual and
+annotated models. `memory.py --paired --layouts` adds the third arm on the
+same after pins. `memory_report.py` checks the layout flags and reports
+paired deltas and generated sizes.
+
 Use the [memory manager matrix](memory.md) for the **0.4a.3 vs 0.4b**
 [comparison](propagation.md). It pairs complete revision triplets and keeps
 stock timings separate from counters. The single-protocol runners below
