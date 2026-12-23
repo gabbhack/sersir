@@ -30,9 +30,18 @@ def formats(case):
     return FORMATS['both'] if case in ('local', 'split') else FORMATS.get(case, ())
 
 
-def project(case, *, raises=True):
+def project(case, *, raises=True, layouts=False):
     """Keep the same two modules, model declarations and construction in controls."""
     domain = DOMAIN
+    if layouts:
+        domain = domain.replace('  Customer* {.serde.} = object\n    id*: int',
+                                '  Contact* = object').replace('    address*: Address', '''
+  Id* {.serde(transparent).} = object
+    value*: int
+  Customer* {.serde.} = object
+    id*: Id
+    contact* {.flatten.}: Contact
+    address*: Address''')
     if case in ('plain', 'tiny', 'parser', 'core'):
         domain = re.sub(r' \{\..*?\.\}', '', domain).replace('import sersir\n', '')
     app = 'import std/syncio, domain\n'
