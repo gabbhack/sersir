@@ -6,7 +6,7 @@ speedup. The clearest costs were borrowed JSON on C and tiny writes on
 native. Use the measurements below for the specific backend and manager.
 
 [Raw evidence and analysis](https://gist.github.com/gabbhack/a1befc130708a909cf522db8866ef586/a016b8429a2c35802aeda1a1d0ad5097a631476c)
-· [Workloads and gates](memory.md) · [Migration](../../docs/migration.md)
+· [Workloads and gates](memory.md) · [Protocol 2](../../docs/design.md#compatibility-boundary)
 
 ## Design
 

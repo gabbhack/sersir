@@ -41,56 +41,25 @@ checkReader(unpack, sample, [1'u8], [1'u8, 0], [1'u8, 2, 1, 128])
 checkRoundTrips(pack, unpack)
 ```
 
-## Baseline fixtures
+## Choosing fixtures
 
-Use declaration order for `sample`, including on a named reader. This checks
-ordinal, name, field count, empty and nonempty sequence boundaries, option
-presence and consumption of exactly one child per successful framing call.
-For writers with multiple legal representations, pick the deterministic
-settings used for this test. Reader and writer fixtures may differ.
+See the [source reference](../src/sersir/conformance.nim) for the baseline
+fields and exact inputs to each check. Use declaration order for `sample`,
+even on a named reader. Pick deterministic writer settings when multiple
+encodings are legal. Reader and writer fixtures may differ.
 
-| Field | Type | Value |
-|---|---|---|
-| `ok` | `bool` | `true` |
-| `text` | `string` | ASCII `A` then LF (two bytes) |
-| `items` | `seq[Opt[int]]` | present 7, absent, present 11 |
-| `empty` | `seq[int]` | no elements |
+- Start with `checkWriter` and `checkReader` independently. Add
+  `checkRoundTrips` when both directions are available.
+- For named records add `checkNamedReader`. Use `checkSkip` and
+  `checkFieldLookup` if the adapter supports the corresponding operations.
+- Native maps and bytes have independent `checkMapWriter` / `checkMapReader`
+  and `checkBytesWriter` / `checkBytesReader` checks. `checkNumbers` requires
+  full-width signed and unsigned integers and both float widths.
 
-- `checkWriter(write, expected)` compares the sample and checks a deliberate
-  `invalidValue` from an item codec at `/0`.
-- `checkReader(read, sample, truncated, trailing, overflow)` reads the sample
-  directly via the [protocol](../DESIGN.md), then checks these inputs:
-
-| Input | Decode as | Expected failure |
-|---|---|---|
-| Unfinished nonempty integer sequence | `seq[int]` | `invalidSyntax`; path depends on detection point |
-| Complete `true` followed by extra input | `bool` | `trailingData` at the root |
-| `[[1, 128]]` | `seq[seq[int8]]` | `outOfRange` at `/0/1` |
-
-`checkRoundTrips(write, read)` supplements independent references with false,
-a small unsigned integer, UTF-8 with NUL and escapes, octets, nested sequences
-and a tuple. Run the two directions separately for one-way adapters.
-
-## Optional profiles
-
-Arguments below describe logical messages, not a required text syntax. Only
-call a profile if the adapter supports the corresponding operation. Selected
-checks never silently skip an unavailable capability.
-
-| Call | Reference inputs in argument order |
-|---|---|
-| `checkNamedReader(read, reordered, duplicate, missing, unknown)` | `{b:2, a:1}`, `{a:1, a:2}`, `{a:1}`, `{"a/~":1}`. Use a strict model for the unknown-key check. Expect name lookup and errors at `/a`, `/b`, `/a~1~0` respectively. |
-| `checkSkip(read, nested)` | `{extra: <nested child>, a:1}` in this order. Both registration forms skip the child and read `a`; the known schema width is one. |
-| `checkFieldLookup(read, input)` | `{b:2, "a/~":1}`. `nextKnownField` must return spelling index 1 for `[a,b,z]`, the unknown name, then `NoField`. |
-| `checkMapWriter(write, expected)` | One native pair: integer `5` → sequence `[1,2]`. |
-| `checkMapReader(read, one, duplicate)` | The same pair; then two pairs with key `5` and empty sequence values. Expect `duplicateField` at `/1/key`. |
-| `checkBytesWriter(write, expected)` / `checkBytesReader(read, input)` | Bytes `00 80 ff`, using the format's chosen byte representation. |
-| `checkNumbers(write, read)` | Signed minimum, unsigned maximum, two finite float widths and two checked range failures. |
-
-See the [named and positional tests](../tests/tconformance.nim) and
-[map framing](../tests/tmaps.nim). Supplement these probes with your own
-limits, malformed inputs, ownership tests and cross-implementation fixtures.
-Passing a profile does not certify every encoding or prove memory safety.
+Selected checks never silently skip an unavailable capability. See the
+[named and positional tests](../tests/tconformance.nim) and [map framing](../tests/tmaps.nim).
+Supplement them with adapter-specific limits, malformed inputs, ownership
+tests and cross-implementation fixtures.
 
 ## Schema-driven messages
 

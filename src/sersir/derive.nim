@@ -1,4 +1,22 @@
-## Model annotations and explicit registration share one typed NIF generator.
+## Register an existing model via `import sersir`. Keep the registering module
+## in scope. To access private fields, register in the declaring module.
+##
+## ```nim
+## import sersir
+##
+## type
+##   Point = object
+##     x, y: int
+##   Box[T] = object
+##     item: T
+##
+## deriveSerde(Point, Box)
+## ```
+##
+## A family registration covers every specialization. Use `deriveSerde(Box[int])`
+## instead of `deriveSerde(Box)` to register just one. Aliases of the same type
+## share a registration, but the value and its `ref` can register separately.
+## See [annotations](plugin/markers.html) for naming, defaults and field hooks.
 import sersir/[core, borrow, layout]
 import sersir/plugin/[markers, probes]
 from sersir/codecs import ssForwarder
@@ -35,14 +53,21 @@ type
 
 proc serialize*[ssAdapter: Serializer; T: WriteMarked](ssWriter: var ssAdapter; ssObj: T)
     {.untyped, ssForwarder, raises: SerdeFailure.} =
+  ## Write one value of a model marked with `serde` or `serialize`.
   ssWriteBody((T, ), "", CodecSite[T])
 
 proc deserialize*[ssAdapter: Deserializer; T: ReadMarked](ssReader: var ssAdapter; ssType: typedesc[T]): T
     {.untyped, ssForwarder, raises: SerdeFailure.} =
+  ## Read one value of a model marked with `serde` or `deserialize`.
   ssReadBody((T, ), "", CodecSite[T])
 
 # Register named types, generic families or individual specializations.
 # Preserve the name of a specialized alias for the typed ssRegister call.
 template deriveSerde*(models: varargs[untyped]) {.plugin: "plugin/derivecodec".}
+  ## Register both directions for one or more types without marking them.
+
 template deriveSerialize*(models: varargs[untyped]) {.plugin: "plugin/derivecodec".}
+  ## Generate writers only. Do not also register the same model for writing.
+
 template deriveDeserialize*(models: varargs[untyped]) {.plugin: "plugin/derivecodec".}
+  ## Generate readers only. Missing fields follow the same rules as for `serde`.

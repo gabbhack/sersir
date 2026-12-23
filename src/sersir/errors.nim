@@ -1,21 +1,51 @@
-## Checked errors for messages, adapters and codecs. Build paths only on failure.
+## A codec stops at the first error. Catch `SerdeFailure` at a message
+## boundary, then use `diagnostic(failure).kind` for control flow. Do not
+## parse the wording of a message. Propagate nested errors unchanged.
+##
+## ```nim
+## import sersir, std/assertions
+##
+## proc checkId() {.raises: SerdeFailure.} =
+##   atPath("a/b"):
+##     atPath("~id"): reject(invalidValue, "expected a positive ID")
+##
+## try:
+##   checkId()
+##   panic "expected a failed check"
+## except SerdeFailure as failure:
+##   let e = diagnostic(failure)
+##   assert e.kind == invalidValue and e.path == "/a~1b/~0id"
+## ```
 type
-  ErrorKind* = enum
-    invalidSyntax, wrongType, outOfRange, invalidValue, missingField,
-    duplicateField, unknownField, trailingData, unsupportedValue, ioFailure
+  ErrorKind* = ## Classify a failure independently of its message.
+    ##
+    ## - `invalidSyntax`: malformed framing or truncated input.
+    ## - `wrongType`: a valid value of the wrong wire type.
+    ## - `outOfRange`: numeric overflow or an exceeded budget.
+    ## - `invalidValue`: a value or combination the model rejects.
+    ## - `missingField`, `duplicateField`, `unknownField`: record key errors.
+    ## - `trailingData`: extra input after a complete message.
+    ## - `unsupportedValue`: an unavailable adapter capability.
+    ## - `ioFailure`: the underlying transport failed.
+    enum
+      invalidSyntax, wrongType, outOfRange, invalidValue, missingField,
+      duplicateField, unknownField, trailingData, unsupportedValue, ioFailure
 
-  SerdeError* = object
-    ## Owned diagnostic. `path` is an RFC 6901 pointer, "" at the root.
-    kind*: ErrorKind
-    path*, message*: string
+  SerdeError* = ## Owned kind, message and RFC 6901 path. The root is `""`.
+    ## For example, `/users/2/name` points to the third user's name.
+    object
+      kind*: ErrorKind
+      path*, message*: string
 
-  SerdeFailure* = ref object of Exception
-    ## Propagate or catch at a message boundary. Use `reject` in codecs.
-    kind: ErrorKind
-    path: string
+  SerdeFailure* = ## Raised during traversal. Discard the failed reader or writer.
+    ref object of Exception
+      kind: ErrorKind
+      path: string
 
 proc reject*(kind: ErrorKind; message: string) {.raises: SerdeFailure, noreturn.} =
-  ## Stop at the first error. The enclosing field/element adds its own path.
+  ## Start a new failure with a nonempty message.
+  ## The enclosing field or element adds its own path. Do not replace an
+  ## existing nested failure.
   raise SerdeFailure(kind: kind, msg: message)
 
 func diagnostic*(e: SerdeFailure): SerdeError =
@@ -35,7 +65,8 @@ proc prepend(e: SerdeFailure; name: string) {.inline.} =
   e.path = segment(name) & e.path
 
 template atPath*(name, body: untyped) {.untyped.} =
-  # Build the path only on failure, never on a successful traversal.
+  ## On failure, prepend one unescaped field name or index to the path.
+  ## Escape `~` as `~0` and `/` as `~1`. Evaluate `name` only on failure.
   try:
     body
   except SerdeFailure as e:

@@ -1,6 +1,18 @@
-## Opt-in adapter tests for Protocol 2. No format or test runner required.
-## Pass a generic writer `write(x)` and/or reader `read(input, T)` that
-## raise SerdeFailure. Keep independent wire fixtures in the adapter repo.
+## Import `sersir/conformance` in adapter tests, not in the adapter itself.
+## Supply `write(value)` and `read(input, T)` wrappers for complete messages.
+## Use a fresh cursor each time. Failures must propagate as `SerdeFailure`.
+## Keep independent reference bytes; never generate them with the writer
+## under test. These checks also run with `-d:noAssertions`.
+##
+## Use the following baseline record in declaration order. Test each
+## direction separately and opt in only to profiles the format supports.
+##
+## | Field | Type | Value |
+## |---|---|---|
+## | `ok` | `bool` | `true` |
+## | `text` | `string` | ASCII A followed by LF |
+## | `items` | `seq[Opt[int]]` | present 7, absent, present 11 |
+## | `empty` | `seq[int]` | empty |
 import std/[assertions, opt, tables]
 import sersir, sersir/maps
 export sersir, maps
@@ -98,7 +110,9 @@ proc deserialize*[D: Deserializer](d: var D; t: typedesc[Framing]): Framing {.un
   result = closed(framing[D])(d, compiles(d.namedFields()))
 
 template checkReader*(read, sample, truncated, trailing, overflow: untyped) {.untyped.} =
-  ## Check a reference message and three independent malformed/mistyped inputs.
+  ## Check the baseline framing and three independent inputs.
+  ## Supply an unfinished integer sequence, a true value with trailing data, and
+  ## `[[1, 128]]` decoded as `seq[seq[int8]]` (overflow at `/0/1`).
   block:
     discard success("reader/sample", read(sample, Framing))
     failure("reader/truncated", read(truncated, seq[int]), invalidSyntax, "", false)
@@ -135,7 +149,8 @@ type
 deriveSerde(Pair, Registered)
 
 template checkNamedReader*(read, reordered, duplicate, missing, unknown: untyped) {.untyped.} =
-  ## Read {b: 2, a: 1}; then exercise duplicate, absent and escaped unknown names.
+  ## Supply `{b:2, a:1}`, `{a:1, a:2}`, `{a:1}` and `{"a/~":1}` in order.
+  ## Check the strict unknown-key path `/a~1~0` as well as duplicates and omissions.
   block:
     let pair = success("names/order", read(reordered, Pair))
     if pair.a != 1 or pair.b != 2: fail("names/order", "matched by position instead of name")
@@ -183,7 +198,8 @@ proc deserialize*[D: Deserializer](d: var D; t: typedesc[AfterSkip]): AfterSkip 
   result = AfterSkip()
 
 template checkSkip*(read, nested: untyped) {.untyped.} =
-  ## The skipped value must not eat the following field or stop inside a child.
+  ## Check that both registration forms skip one unknown child.
+  ## Supply `{extra: <nested child>, a:1}`. The following field must be intact.
   discard success("names/skip", read(nested, AfterSkip))
   block:
     let registered = success("names/registered", read(nested, Registered))
@@ -191,7 +207,7 @@ template checkSkip*(read, nested: untyped) {.untyped.} =
     if registered.a != 1 or marked.a != 1: fail("names/skip", "lost field after unknown child")
 
 template checkMapWriter*(write, expected: untyped) {.untyped.} =
-  ## A single pair fixes iteration order even for unordered tables.
+  ## Compare the native map containing only integer key `5` and value `[1, 2]`.
   block:
     var tab = initTable[int, seq[int]]()
     tab[5] = @[1, 2]
@@ -208,14 +224,19 @@ proc deserialize*[D: MapDeserializer](d: var D; t: typedesc[MapProbe]): MapProbe
   result = MapProbe()
 
 template checkMapReader*(read, one, duplicate: untyped) {.untyped.} =
+  ## Check native map framing and duplicate keys.
+  ## Supply the pair `5` to `[1, 2]`, then two pairs with key `5` and empty
+  ## sequence values. The duplicate must fail at `/1/key`.
   block:
     discard success("map/framing", read(one, MapProbe))
     failure("map/duplicate", read(duplicate, Table[int, seq[int]]), duplicateField, "/1/key")
 
 template checkBytesWriter*(write, expected: untyped) {.untyped.} =
+  ## Compare the reference encoding of bytes `00 80 ff`.
   same("bytes/write", write(@[0'u8, 128, 255]), expected)
 
 template checkBytesReader*(read, input: untyped) {.untyped.} =
+  ## Read bytes `00 80 ff` from an independent fixture.
   same("bytes/read", read(input, seq[byte]), @[0'u8, 128, 255])
 
 template checkNumbers*(write, read: untyped) {.untyped.} =

@@ -81,19 +81,6 @@ values through `std/opt.some(v: T)` or a pattern-bound copy. A
 field hook through the final result. An explicit `Opt[T]` is still a
 user-level option.
 
-## Measurements
-
-[`tools/ci.sh bench`](../bench/compile/README.md) builds release C and native with
-`-d:nimTypeNames`. [counted.nim](../bench/counted.nim) includes the stock
-atomic ARC strategy and exposes the current thread's allocator counter in the
-benchmark **only**. Counts include blocks freed during the loop, unlike live
-heap size. Time: median of seven batches after warm-up; checksums keep work
-observable. These are instrumented microbenchmarks, not throughput guarantees.
-
-The [Packed fixture](../bench/codecs.nim) compares both registration forms on
-four fields with a short inline label. It also measures writes to a growing
-output sequence. Do not extrapolate to longer text, escaped data or errors.
-
 ## Reuse a writer buffer
 
 For repeated messages use `toJsonInto(output, value)` with a `var string` or
@@ -104,45 +91,6 @@ leaves an empty destination and preserves the structured error. There is
 no capacity guarantee. For spans pass the whole document and keep its
 source separate from the destination.
 
-Run `tools/ci.sh bench ../sersir_json` and `tools/ci.sh bench ../sersir_msgpack`
-with the [integration revisions](../.github/workflows/ci.yml). The following
-counts held on both C and native for seven batches of 10,000 writes after
-warm-up on Nimony `e5cbbd77`. Each adapter uses its own fixed record.
-The runners check the result and fail on any allocation in the reused path.
-
-| Record | Fresh output, allocator calls | Reused output, allocator calls |
-|---|---:|---:|
-| JSON | 210,000 | 0 |
-| MessagePack | 280,000 | 0 |
-
 A growing message, shared string storage or a custom codec can still
-allocate. The JSON stream reader also reuses its scalar buffer and lends
-plain text to `readChars` until the callback returns. It still copies bytes
-from the refill buffer. Escaped text can require separate storage.
-
-The MessagePack reader now initializes a checked cursor with `out`.
-Inspection of release code on Linux amd64 found that C eliminated a
-whole-cursor copy. Native still copied the temporary. Do not infer native
-speedups from the parameter mode. See the [earlier error propagation
-study](../bench/compile/propagation.md) for the cost of switching to
-`.raises` and the [benchmark method](../bench/compile/memory.md) for matched
-memory manager comparisons.
-
-## End-to-end costs
-
-The [0.6 comparison](https://github.com/gabbhack/sersir/pull/13) revisited
-seven complete-message workloads from the earlier study. Both arms use
-native `.raises`. The comparison measures the combined changes since 0.4c,
-including resource checks. It cannot isolate exception overhead.
-
-Across C and native and all four memory managers, five alternating pairs
-per workload showed identical allocation counts on each matched pair.
-All 7,078,752 tracked resources were released after collection. YRC deferred
-17,136 of those releases. The fixtures cover acyclic objects on success,
-late field errors and trailing data after construction.
-
-CPU time for C JSON tree reads increased by 7.8–19.9% across the four
-manager medians. Late JSON failures increased by 3.6–18.7%. These timings
-include process setup and shutdown. Host contention widened the wall-time
-ranges. Repeat on an idle host before budgeting latency. The allocation
-savings above apply to repeated writes and scoped stream reads.
+allocate. See the [measurements](../bench/compile/README.md#measurements)
+for the tested workloads and their limits.
