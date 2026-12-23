@@ -15,16 +15,24 @@ case ${1:-} in
     msgpack=$(cd "${3:?MessagePack checkout}" && pwd)
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
-    for test in "$SERSIR"/tests/integration/*.nim; do
+    fixtures=("$SERSIR"/tests/integration/*.nim)
+    paths=(--path:"$SERSIR/src" --path:"$SERSIR/tests" --path:"$json/src" --path:"$msgpack/src")
+    if [[ -n ${4:-} ]]; then
+      postcard=$(cd "$4" && pwd)
+      fixtures+=("$SERSIR"/tests/integration/positional/*.nim)
+      paths+=(--path:"$postcard/src")
+    fi
+    for test in "${fixtures[@]}"; do
+      echo "$test"
       for mode in check c 'c -d:release' n 'n -d:release'; do
-        "${NIMONY:-nimony}" --silentMake $mode -r --nimcache:"$tmp/cache" --path:"$SERSIR/src" \
-          --path:"$SERSIR/tests" --path:"$json/src" --path:"$msgpack/src" "$test"
+        "${NIMONY:-nimony}" --silentMake $mode -r --nimcache:"$tmp/cache" "${paths[@]}" "$test"
       done
     done
     (cd "$SERSIR" && tools/examples.sh --json "$json")
     "$0" test "$json"
     "$0" test "$msgpack"
+    if [[ -n ${4:-} ]]; then "$0" test "$postcard"; fi
     ;;
   bench) (cd "${2:-$SERSIR}" && bench/run.sh) ;;
-  *) echo "usage: $0 {test [package]|bench [package]|integration JSON MSGPACK}" >&2; exit 2 ;;
+  *) echo "usage: $0 {test [package]|bench [package]|integration JSON MSGPACK [POSTCARD]}" >&2; exit 2 ;;
 esac

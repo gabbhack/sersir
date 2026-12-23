@@ -2,7 +2,7 @@
 
 For input from another process, choose limits for your transport and schema.
 The same `DecodeLimits` value works for JSON slices, retained views, borrowed
-documents, streams and MessagePack. The policy is copied for each message.
+documents, streams, MessagePack and Sersir Postcard. The policy is copied for each message.
 Use the final `limits` argument, by name if the reader has other options.
 
 ```nim
@@ -40,7 +40,10 @@ input limit to distinguish EOF. Already delivered callbacks stay visible.
   exceeded bound raises `outOfRange` at the current path. A length-prefixed
   adapter can reject a container earlier than a streaming reader.
 - `DecodeLimits()` and `DefaultDecodeLimits` cap depth at 128 and leave
-  the other settings at `high(int)`. The adapters enforce a hard maximum
+  the other settings at `high(int)`. Sersir Postcard defaults to
+  `DefaultPostcardLimits` with `maxTotalItems = 1_000_000`. Copy that value
+  when tightening one limit. Passing `DecodeLimits()` explicitly removes
+  the item ceiling. The adapters enforce a hard maximum
   of 128 containers. Choose finite size and count limits for untrusted data.
 - Cap the transport **before** buffering. A decoder cannot reclaim an
   already allocated request body or cap the work in user callbacks.

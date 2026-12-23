@@ -4,9 +4,14 @@
 > This is an experimental library for testing ideas in Nimony.
 > It is under active development and **not production-ready**.
 
-Define a Nimony model once. Read and write it as [JSON](https://github.com/gabbhack/sersir_json)
-or [MessagePack](https://github.com/gabbhack/sersir_msgpack) without building an
-intermediate tree. The format is a separate package, not part of your model.
+Define a Nimony model once. Read and write it in three separate
+adapters without building an intermediate tree.
+
+| Package | Choose it for | Schema on the wire |
+|---|---|---|
+| [JSON](https://github.com/gabbhack/sersir_json) | UTF-8 messages or blocking streams | Named fields |
+| [MessagePack](https://github.com/gabbhack/sersir_msgpack) | Typed binary messages with native bytes | Named fields |
+| [Sersir Postcard](https://github.com/gabbhack/sersir_postcard) | Compact binary messages between peers with the same schema | Counted positional fields |
 
 ## Read and write JSON
 
@@ -42,7 +47,10 @@ nimony c -r --path:sersir/src --path:sersir_json/src example.nim
 ```
 
 Already have the checkouts? Point `--path` at each `src` directory.
-For binary data use `sersir_msgpack` and `toMsgPack(user)` instead.
+For binary data use `sersir_msgpack` with `toMsgPack(user)` or
+`sersir_postcard` with `toPostcard(user)`. Sersir Postcard defines its own
+dialect. It cannot exchange messages with Rust Postcard. See the
+[three-format example](tests/integration/positional/reading.nim).
 
 ## Register a model
 
