@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### 0.7 · Positional messages
+
+- Add [Sersir Postcard](https://github.com/gabbhack/sersir_postcard) as an
+  independent adapter. Test one model against three independent wire vectors.
+  No new protocol operation or format dependency in the core.
+
 ### 0.6 · Runtime
 
 - [Reuse output buffers](docs/ownership.md#reuse-a-writer-buffer) in JSON and MessagePack.

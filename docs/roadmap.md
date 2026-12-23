@@ -23,17 +23,18 @@ complete-message boundaries and [Protocol 2](../DESIGN.md#compatibility-boundary
 - **Compiler audit:** [keep the pin and pragma recovery](compiler.md) until the reader regression is fixed.
 - **0.5:** [bound input and container work](limits.md) across owned, borrowed, skipped and streamed reads.
 - **0.6:** [reuse writer and stream storage](ownership.md#reuse-a-writer-buffer) and check allocation counts.
+- **0.7:** verify [positional messages](https://github.com/gabbhack/sersir_postcard)
+  using [a single model across three adapters](../tests/integration/positional/reading.nim).
 
 ## Planned
 
 | Step | Goal |
 |---|---|
-| 0.7 | Validate extensibility with a third adapter. |
 | 1.0 | Stabilize the public API. |
 
 ## Backend matrix
 
-Test core, JSON and MessagePack on **C (`nimony c`) and native (`nimony n`)
+Test core, JSON, MessagePack and Sersir Postcard on **C (`nimony c`) and native (`nimony n`)
 only**, in debug and release. Run `nimony check` separately. Compare example,
 conformance, wire, error and borrowing tests across backends. Use the
 [benchmark harness](../bench/compile/README.md) for clean builds, first use,
@@ -47,7 +48,7 @@ until the pinned Nimony revision includes upstream fixes for
 [#3596](https://github.com/nim-lang/nimony/issues/3596),
 [#3597](https://github.com/nim-lang/nimony/issues/3597) and
 [llms#231](https://github.com/planetis-m/nimony-bugs-llms/issues/231).
-Before restoring LLVM, verify the reproducers and all three packages on an
+Before restoring LLVM, verify the reproducers and all four packages on an
 unpatched compiler. Check correctness before timing.
 
 ## Memory management benchmarks
