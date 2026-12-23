@@ -76,7 +76,7 @@ The primary measurements predate the invalid-storage diagnostics. An
 **earlier validation set** (core `b99f7aa`, JSON `3384f93`, MessagePack
 `334c74f`) matched all 16 ordinary and projected runtime binaries.
 
-Both follow-ups ran one build and one repetition per cell, on the same
+All three runtime rechecks ran one build and one repetition per cell on the same
 backends and memory managers. All 200 allocation triplets matched all six
 primary repetitions. The 72 check logs and 48 release executable hashes
 also matched. Revisions below are core / JSON / MessagePack.
@@ -98,8 +98,38 @@ The main harness has no recursive transparent option, so a separate probe
 compared `55f1c13` without a collision to `ba1b96f` with one. All 104
 allocation counts matched (six readers × null and non-null, plus Packed,
 across eight configurations). No heap remained above baseline after
-collection. Both archives include rebuild and replay commands. Archive SHA-256:
+collection. Archive SHA-256:
 `aa72cae08aada27cb89079851da850978c398c53ea1a5f468b0015b68db6925a`.
+
+**[Reference bases and aliases](https://gist.github.com/gabbhack/055272d044960e051d859d5c7ecf82ae/3bc5c6c36399641b9be39b1b2ffe7cb3b57a93b2)**
+(`a84b1ac` / `16a5479` / `2994b81`). The main harness uses markers. Its
+requests and sizes match reader-bound framing. Separately, a recursive
+option with a `ref object` base matched all 104 allocation counts for the
+working non-inherited chain at `c5aef13`. No residual heap after collection.
+Archive SHA-256:
+`f2164a6952ab8bf79306fca8c445d733779a30ceae10ae1d02073d62cb6c335d`.
+
+## Explicit registration · `c5aef13` → `a84b1ac`
+
+A syntax pass preserves the generic ref alias name before type resolution.
+It adds one plugin reply per `derive*` call, **not** per model. With 16 flat
+JSON records, one call adds 513 bytes of replies vs 4,070 for separate calls.
+Neither adds declaration requests. Binary NIF bodies grew by 4 and 31 bytes,
+respectively. All 96 decoded bodies from C builds matched after accounting
+for temporary symbol numbers and index offsets.
+
+First use with warm imports and plugin, median paired wall time change
+[min, max]. Six pairs per backend (four jobs), then ten pairs of `check`
+only (one job on one logical CPU). The control also varied widely on the
+shared host; negative values are not evidence of a speedup.
+
+| Registration | C | Native | Check only |
+|---|---:|---:|---:|
+| Markers | −12.4% [−32.8, +16.9] | −3.3% [−9.8, +8.9] | −2.4% [−59.8, +35.0] |
+| One call | −5.3% [−23.3, +42.4] | −12.4% [−28.9, +23.5] | −4.5% [−38.7, +34.9] |
+| 16 calls | +0.6% [−19.9, +17.3] | −7.0% [−37.6, +39.0] | −5.2% [−37.9, +60.4] |
+
+Each archive includes exact revisions, commands and an offline replay.
 
 ## Reproduce the primary measurements
 
