@@ -6,6 +6,9 @@ visitor hierarchy, format switch, global registry or compulsory allocation.
 
 ## Compatibility boundary
 
+See the [1.0 guide](docs/release.md) for supported imports, ownership
+exceptions and schema upgrades.
+
 `SersirProtocolVersion` is the integer **2**. It versions the source contract,
 not the compiler, binary ABI, a package release or an encoded payload. Nothing
 inserts this number into messages. Pin an adapter to the protocol it tests:
@@ -48,7 +51,7 @@ at its own boundary.
 | [protocol](src/sersir/protocol.nim) | Structural concepts, field events | Model declarations |
 | [numbers](src/sersir/numbers.nim), [codecs](src/sersir/codecs.nim) | Scalars, options, collections, scoped reads | Framing and I/O |
 | [core](src/sersir/core.nim) | One message → value or `SerdeFailure` | Nested codecs |
-| [borrow](src/sersir/borrow.nim) | One input borrow plus checked spans | Owned decoding |
+| [borrow](src/sersir/borrow.nim), [binary](src/sersir/binary.nim) | One input borrow, checked spans and byte-backed text | Owned decoding |
 | [derive](src/sersir/derive.nim) | Type markers, explicit registration | Schema and code generation |
 | [layout](src/sersir/layout.nim) | Generated slots, variant and capability helpers | Schema analysis |
 | [keys](src/sersir/keys.nim), [series](src/sersir/series.nim), [maps](src/sersir/maps.nim) | Optional extensions | Baseline adapter contract |
@@ -65,8 +68,9 @@ stream buffers, text policies and concrete entry points in that package.
 |---|---|
 | `sersir` | Models: [annotations](docs/annotations.md), `deriveSerde`, `deriveSerialize`, `deriveDeserialize`, `encode`, `decode`, `decodeBorrowed`, `SerdeFailure`, `diagnostic`. |
 | Same import | Codecs: `serialize`, `deserialize`, `readChars`, `readByteSlice`, the protocol and [span/document operations](docs/ownership.md). No blanket `std` exports. |
-| `sersir/protocol` | Adapters: version, `UnknownCount`, `FieldKey`, `Serializer`, `Deserializer`, `Encoder`, `Decoder`, `Serializable`, `Deserializable`, `MapSerializer`, `MapDeserializer`, `ErrorKind`, `SerdeError`, `SerdeFailure`, `reject`, `diagnostic`, `atPath`. No model generator. |
-| `sersir/keys` | Named adapters: `matchField`. |
+| `sersir/protocol` | Adapters: version, `DecodeLimits`, `DefaultDecodeLimits`, `checkLimits`, `framedPresence`, `UnknownCount`, `FieldKey`, `Serializer`, `Deserializer`, `Encoder`, `Decoder`, `Serializable`, `Deserializable`, `MapSerializer`, `MapDeserializer`, `ErrorKind`, `SerdeError`, `SerdeFailure`, `reject`, `diagnostic`, `atPath`. No model generator. |
+| `sersir/keys` | Named adapters use `matchField`. |
+| `sersir/binary` | Byte-oriented adapters share `chars` and text span lookup on a byte document. |
 | `sersir/maps`, `sersir/series` | Opt-in collection overloads and traversal. |
 | `sersir/conformance` | Adapter tests: [public fixture checks](docs/conformance.md), model API and maps. |
 
