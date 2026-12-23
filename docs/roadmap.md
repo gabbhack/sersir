@@ -22,12 +22,12 @@ complete-message boundaries and [Protocol 2](../DESIGN.md#compatibility-boundary
 - **0.4e:** [validation and typed conversions](conversions.md) with structured diagnostics.
 - **Compiler audit:** [keep the pin and pragma recovery](compiler.md) until the reader regression is fixed.
 - **0.5:** [bound input and container work](limits.md) across owned, borrowed, skipped and streamed reads.
+- **0.6:** [reuse writer and stream storage](ownership.md#reuse-a-writer-buffer) and check allocation counts.
 
 ## Planned
 
 | Step | Goal |
 |---|---|
-| 0.6 | Evaluate runtime, buffer reuse and borrowing against the memory management benchmarks. |
 | 0.7 | Validate extensibility with a third adapter. |
 | 1.0 | Stabilize the public API. |
 

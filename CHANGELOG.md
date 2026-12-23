@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### 0.6 · Runtime
+
+- [Reuse output buffers](docs/ownership.md#reuse-a-writer-buffer) in JSON and MessagePack.
+  Verify conversion errors and empty destinations across both writers.
+- Reuse JSON stream tokens for scoped text reads. Initialize MessagePack
+  cursors through an output parameter.
+
 ### 0.5 · Decode limits
 
 - Share [decode limits](docs/limits.md) across adapters. The default container
