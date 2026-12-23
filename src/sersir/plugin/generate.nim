@@ -226,9 +226,20 @@ proc conversion(c: var Code; opts: Options; value: string; reading: bool): strin
   if fallible: result = op & "(" & value & ")"
   else: result = "convertValue(" & op & ")(" & value & ")"
 
-proc convertedInput(c: var Code; opts: Options): string =
+proc guardConversion(c: var Code; expr, parent, label: string) =
+  let msg = c.literal("sersir: model conversion cannot use itself as the wire type on " & label)
+  c.line(2, "when typeof(" & expr & ") is typeof(" & parent & "): {.error: " & msg & ".}")
+
+proc convertedInput(c: var Code; opts: Options; unframed: bool): string =
   let typ = c.slot(c.bindings.wireType(opts))
-  c.conversion(opts, "deserialize(ssReader, " & typ & ")", true)
+  let input = "deserialize(ssReader, " & typ & ")"
+  if unframed: c.guardConversion(input, "result", opts.label)
+  c.conversion(opts, input, true)
+
+proc convertedOutput(c: var Code; opts: Options; value: string; unframed: bool): string =
+  let output = c.conversion(opts, value, false)
+  if unframed: c.guardConversion(output, "ssObj", opts.label)
+  "serialize(ssWriter, " & output & ")"
 
 proc validateValue(c: var Code; opts: Options; value: string; indent: int) =
   if not opts.validator.hasMore: return
@@ -240,7 +251,7 @@ proc writeValue(c: var Code; m: Layout; f: Field; indent: int) =
   let v = c.access(m, f)
   c.validateValue(f.opts, v, indent)
   if f.opts.intoHook.hasMore:
-    let call = "serialize(ssWriter, " & c.conversion(f.opts, v, false) & ")"
+    let call = c.convertedOutput(f.opts, v, m.transparent)
     c.checked(f, call, "invalid write conversion", indent)
     c.line(indent, call)
   elif f.opts.codec.hasMore:
@@ -512,7 +523,7 @@ proc readValue(c: var Code; f: Field; dest: string; indent: int; guard = "") =
   let store = if direct: "let ssInner: " & typ & " = " else: dest & " = " & slot
   let close = if direct: "" else: ")"
   if f.opts.fromHook.hasMore:
-    let expr = c.convertedInput(f.opts)
+    let expr = c.convertedInput(f.opts, direct)
     c.checked(f, slot & expr & ")", "invalid read conversion", indent)
     c.line(indent, store & expr & close)
   elif f.opts.codec.hasMore:
@@ -882,27 +893,17 @@ proc emitReader(c: var Code; schema: Schema; path: ForwardPath) =
     elif not tagged: c.line(4, "finishVariant(ssReader, " & names[index] & ")")
   c.line(2, "else: reject(invalidValue, \"unknown variant\")")
 
-proc guardConversion(c: var Code; m: Schema; expr: string) =
-  let typ = c.slot(m.model)
-  let msg = c.literal("sersir: model conversion cannot use itself as the wire type on " & m.name)
-  c.line(2, "when typeof(" & expr & ") is " & typ & ": {.error: " & msg & ".}")
-
 proc generate*(dest: var NifBuilder; m: Schema; writing: bool; client: string; path: ForwardPath) =
   # Both entry points instantiate exactly one direction for a concrete model.
   var code = Code(inBody: true, base: -2, bindings: Bindings(client: client), locals: initTable[string, SymId]())
   if writing:
     for opts in m.validators: code.validateValue(opts, "ssObj", 2)
     if m.opts.intoHook.hasMore:
-      let expr = code.conversion(m.opts, "ssObj", false)
-      code.guardConversion(m, expr)
-      code.line(2, "serialize(ssWriter, " & expr & ")")
+      code.line(2, code.convertedOutput(m.opts, "ssObj", true))
     else: code.emitWriter(m, path)
   else:
     if m.opts.fromHook.hasMore:
-      let typ = code.slot(code.bindings.wireType(m.opts))
-      let input = "deserialize(ssReader, " & typ & ")"
-      code.guardConversion(m, input)
-      code.line(2, "result = " & code.conversion(m.opts, input, true))
+      code.line(2, "result = " & code.convertedInput(m.opts, true))
     else: code.emitReader(m, path)
     for opts in m.validators: code.validateValue(opts, "result", 2)
   var body = createTree()
