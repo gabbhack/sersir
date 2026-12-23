@@ -77,15 +77,16 @@ deriveSerde(Point, Box)  # all Box[T]; use Box[int] to select just one
 - **Named records.** Both forms skip unknown fields by default. To reject
   extras use `{.serde(denyUnknownFields).}` or `{.denyUnknownFields.}` with
   `deriveSerde`. Fields are required unless optional, skipped or given a
-  default. Defaults never hide malformed input. Repeated fields are errors.
+  default. Defaults never hide malformed input. Repeating a known field,
+  even under another alias, is an error.
 - **Positional records.** Sersir Postcard requires the exact active record
   width. Defaults cannot replace absent slots.
-- **Private fields:** included when registered by their owner. Exclude secrets
+- **Private fields.** Registering a model in its own module includes them. Exclude secrets
   with `skipped`, `skipSerializing` or `skipPrivate`. For an imported type,
   register in its own module if the codec needs private access.
-- **Limits:** pass [`DecodeLimits`](docs/limits.md) to bound nested input,
+- **Limits.** Pass [`DecodeLimits`](docs/limits.md) to bound nested input,
   cumulative items, text, binary payloads and the full message.
-- **Errors:** calls return values directly. Propagate `{.raises: SerdeFailure.}`
+- **Errors.** Calls return values directly. Propagate `{.raises: SerdeFailure.}`
   or catch it and use `diagnostic(failure)` for an owned kind, message and
   path (e.g. `/users/2/visits`). No partial model escapes.
 
