@@ -13,7 +13,8 @@ without registration has no automatic codec.
 Put record options inside the marker. With explicit registration use a
 single type option directly, or group several in `serdeOptions`. The latter
 sets policy only; it does not register a model. Nimony 0.6.5 can drop the
-second custom type pragma. Field pragmas remain independent.
+second custom type pragma. Field pragmas remain independent, including
+those in the selected `when`, `elif` or `else` arm of a generic object.
 Use `name(arg)` or `name: arg` for one field argument.
 
 ```nim

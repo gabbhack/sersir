@@ -7,6 +7,8 @@
 - Add [transparent wrappers and flattened value records](docs/annotations.md#transparent-wrappers-and-flat-records)
   to both registration styles. Check exposed names and aliases at compile
   time. No protocol change; unannotated records keep their wire layouts.
+- Preserve all field annotations in active generic `when` arms, including
+  inherited fields and ordinary records.
 
 ### 0.4b · Protocol 2 (breaking)
 

@@ -236,7 +236,10 @@ proc fieldPragmas(body: NifCursor; name: NifCursor): NifCursor =
     if source.name.kind == SymbolDef and source.name.info.lineCol == name.info.lineCol and
         source.name.symId.symBasename == name.symId.symBasename:
       return source.pragmas
-  elif body.typeKind == ObjectT or body.stmtKind in {CaseS, StmtsS} or body.otherKind in {OfU, ElseU}:
+  elif body.typeKind == ObjectT or body.stmtKind in {CaseS, WhenS, StmtsS} or
+      body.otherKind in {OfU, ElifU, ElseU}:
+    # `when` is gone from the instance. Search every source arm by
+    # declaration location, not by evaluating the condition or name alone.
     for child in body.children:
       result = fieldPragmas(child, name)
       if result.hasMore: return

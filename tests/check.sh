@@ -764,3 +764,27 @@ type
 var d = reader([])
 discard decode(d, Row)
 NIM
+reject conditionalFlatten 'flatten excludes other field annotations' <<'NIM'
+import sersir, packed
+type
+  Part = object
+    value: int
+  Row[T] {.serde.} = object
+    when T is bool: flag: T
+    elif T is int: part {.flatten, skipped.}: Part
+var d = reader([])
+discard decode(d, Row[int])
+NIM
+reject conditionalCollision 'duplicate read name: pin' <<'NIM'
+import sersir, packed
+type
+  Part[T] = object
+    when T is bool: flag: T
+    else: token {.defaultValue: 17, aliases("pin").}: T
+  Row[T] = object
+    pin: T
+    part {.flatten.}: Part[T]
+deriveDeserialize(Row)
+var d = reader([])
+discard decode(d, Row[int])
+NIM
