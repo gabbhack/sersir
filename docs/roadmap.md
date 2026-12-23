@@ -16,12 +16,12 @@ complete-message boundaries and [Protocol 2](../DESIGN.md#compatibility-boundary
   for all four [memory management strategies](#memory-management-benchmarks).
 - **0.4b:** [return values directly](migration.md) across core, JSON and
   MessagePack. See the [paired comparison](../bench/compile/propagation.md).
+- **0.4c:** [transparent wrappers and flattened records](annotations.md#transparent-wrappers-and-flat-records).
 
 ## Planned
 
 | Step | Goal |
 |---|---|
-| 0.4c | Add `transparent` wrappers and `flatten` fields. Resolve static key collisions at compile time. |
 | 0.4d | Assess internal, adjacent and untagged sum layouts without speculative reads. |
 | 0.4e | Add field and model validation, conversions and fallible conversions. Preserve error paths. |
 | 0.5 | Add resource limits and expand adapter tests. |

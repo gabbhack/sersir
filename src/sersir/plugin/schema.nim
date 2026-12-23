@@ -330,6 +330,11 @@ proc parts(ctx: Context; hierarchy: seq[TypeDecl]): seq[Part] {.raises: SchemaEr
 proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: int;
               discriminator: bool; payload = false; parent = 0) {.raises: SchemaError.}
 
+proc requireRecord(decl: TypeDecl; operation: string) {.raises: SchemaError.} =
+  for p in decl.pragmas.children:
+    if p.pragmaKind in {UnionP, IncompleteStructP}:
+      bad(p, operation & " requires independent fields, not union or incomplete storage on " & spelling(decl.name))
+
 proc expandRecord(m: var Layout; ctx: Context; field: Field) {.raises: SchemaError.} =
   # The container has no key. Its leaves share the enclosing layout's
   # slots, gate and collision domain, not its naming or default policy.
@@ -349,6 +354,7 @@ proc expandRecord(m: var Layout; ctx: Context; field: Field) {.raises: SchemaErr
       arg = decl.body
       continue
     if decl.body.typeKind != ObjectT: bad(loc, "flatten requires a value record on " & label)
+    decl.requireRecord("flatten")
     hierarchy.add decl
     arg = decl.body.firstChild
   var ancestor = field.parent
@@ -537,6 +543,8 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
   let parts = ctx.parts(hierarchy)
   result.opts = parts[^1].owner
   var sum = default(NifCursor)
+  if result.opts.transparent:
+    for decl in hierarchy: decl.requireRecord("transparent")
   for part in parts:
     var field = part.body.firstChild
     skip field
@@ -558,6 +566,12 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
       if count != 1:
         bad(hierarchy[0].name, "transparent requires exactly one field for " & direction & " on " &
             result.name & "; found " & $count)
+      let value = result.layouts[0].fields[result.participant]
+      let hook = if result.opts.reading: value.opts.reader else: value.opts.writer
+      let typ = value.decl.typ
+      if not hook.hasMore and not value.opts.codec.hasMore and typ.typeKind == RefT and
+          typ.firstChild.kind == Symbol and typ.firstChild.symId == hierarchy[0].name.symId:
+        bad(value.decl.name, "transparent cannot forward to itself on " & value.opts.label)
   else:
     var arm = sum.firstChild
     skip arm

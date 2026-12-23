@@ -34,6 +34,83 @@ Validation runs when a codec is instantiated. Test both directions for each
 adapter you ship. See [field tests](../tests/tderive.nim) and
 [registration tests](../tests/tregistration.nim).
 
+## Transparent wrappers and flat records
+
+```nim
+import sersir, std/assertions
+from packed import reader, PackedWriter
+
+type
+  Id[T] {.serde(transparent).} = object
+    value: T
+    cache {.skipped, defaultValue: 9.}: int
+  Header = object
+    id: Id[int]
+  Row = object
+    header {.flatten.}: Header
+    count: int
+
+deriveSerde(Row)
+var input = reader([7'u8, 3])
+var output: PackedWriter
+try:
+  let row = decode(input, Row)
+  assert row.header.id.value == 7 and row.header.id.cache == 9
+  assert encode(output, row) == @[7'u8, 3]
+except SerdeFailure as failure:
+  panic diagnostic(failure).message
+```
+
+A named format sees `id` and `count`, in that order. There is no `header`
+key, `value` key, extra positional element or extra diagnostic path segment.
+An error in the ID is at `/id`, or at the root for a top-level `Id[int]`.
+
+**`transparent`** is a type option. Use `serde(transparent)`,
+`serialize(transparent)` or `deserialize(transparent)`. For explicit
+registration put `transparent` (or `serdeOptions(transparent)`) on the
+type and call the usual `derive*` routine. Use one custom type pragma.
+
+- Exactly one field must participate **per generated direction**, including
+  inherited fields. `skipped`, `skipSerializing` and `skipDeserializing`
+  select fields; input and output can use different ones. A read constructs
+  the wrapper once. Excluded fields still get their normal defaults.
+- The selected field uses its usual codec or hook, even for an optional,
+  sequence, record, variant or another wrapper. No record or key operations
+  are required. The value is never absent: `Id[Opt[int]]` accepts a null,
+  but an enclosing `id: Id[Opt[int]]` is still required. Use `Opt[Id[int]]`
+  or a default on `id` for a missing key. Invalid input never selects a default.
+- No renames, aliases, conditional omission, flattening, unknown-key policy
+  or record naming on the wrapper. Field defaults require an excluded input;
+  type defaults supply excluded fields only. Use a non-variant object or
+  non-nil ref object. Forwarding to itself is invalid; recursive codecs must
+  consume input before recurring. Do not build cycles of forwarding wrappers.
+
+**`flatten`** is the only Sersir annotation allowed on the container field.
+It inserts a concrete value object's fields at that position, base first,
+recursing through further `flatten` fields. The child needs no registration.
+This explicitly selects its **structure**, not a whole-child codec. Ordinary
+leaves, including transparent ones, still use open codecs and adapters.
+
+- Every leaf retains its declaring type's names, aliases, defaults, skips,
+  predicates and hooks. Only the enclosing record handles unknown keys;
+  nested strictness and handlers apply when reading that child separately.
+  A container is always constructed, even if empty. Missing leaves follow
+  their own rules, not a parent default. Missing required leaves are errors.
+- All exposed keys share one dispatch table and duplicate check. Static
+  conflicts in either namespace fail at codec instantiation, even across
+  inherited fields, mutually exclusive case arms and recursive flattening.
+  Read names include aliases and reserved skipped keys. Write names include
+  conditional fields, but not fields always omitted on write. An alias and
+  the canonical name in one message are duplicates, not two assignments.
+- Positional formats concatenate the leaves. Existing named-only rules still
+  apply to the whole result, including one-way skips and `skipSerializeIf`.
+  A variant can contain a flattened field. Only the active branch constructs
+  it; existing selector and untagged rules apply to the exposed leaves.
+- Do not flatten `Opt`, refs, pointers, variant or transparent records,
+  scalars, collections, opaque storage or unions. There is no container key
+  to distinguish absence, null, identity or a branch. Use an ordinary field
+  instead. Private access follows the existing registration rules.
+
 ## Names
 
 | Annotation | Scope | Effect |
