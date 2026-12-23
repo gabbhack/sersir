@@ -586,3 +586,7 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
               " (" & spelling(prev.ctor) & ", " & spelling(ctor) & ")")
         result.layouts.add branch
       skip arm
+  for shape in result.layouts:
+    if shape.records.len > 1:
+      for decl in hierarchy: decl.requireRecord("flatten")
+      break

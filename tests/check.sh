@@ -753,3 +753,14 @@ type Loop {.serde(transparent).} = ref object
 var d = reader([])
 discard decode(d, Loop)
 NIM
+reject outerUnion 'flatten requires independent fields' <<'NIM'
+import sersir, packed
+type
+  Header = object
+    x: int
+  Row {.union, serde.} = object
+    header {.flatten.}: Header
+    y: int
+var d = reader([])
+discard decode(d, Row)
+NIM
