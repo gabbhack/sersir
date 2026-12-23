@@ -19,12 +19,12 @@ complete-message boundaries and [Protocol 2](../DESIGN.md#compatibility-boundary
 - **0.4c:** [transparent wrappers and flattened records](annotations.md#transparent-wrappers-and-flat-records).
   See the [three-way comparison](../bench/compile/layouts.md).
 - **0.4d:** [internal, adjacent and untagged native sums](models.md#choose-a-named-sum-layout) in one pass.
+- **0.4e:** [validation and typed conversions](conversions.md) with structured diagnostics.
 
 ## Planned
 
 | Step | Goal |
 |---|---|
-| 0.4e | Add field and model validation, conversions and fallible conversions. Preserve error paths. |
 | 0.5 | Add resource limits and expand adapter tests. |
 | 0.6 | Evaluate runtime, buffer reuse and borrowing against the memory management benchmarks. |
 | 0.7 | Validate extensibility with a third adapter. |

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### 0.4e · Validation and conversions
+
+- Check fields and complete models on input and output. Convert between model
+  and wire types with [model-bound callbacks](docs/conversions.md).
+  Keep error paths, including aliases, and propagate native `SerdeFailure`.
+
 ### 0.4d · Native sum layouts
 
 - Keep external tags by default. Choose [internal, adjacent or untagged](docs/models.md#choose-a-named-sum-layout)
