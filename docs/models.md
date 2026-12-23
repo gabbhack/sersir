@@ -53,6 +53,8 @@ except SerdeFailure as e: panic diagnostic(e).message
 
 ### Choose a named sum layout
 
+![Named wire layouts for Circle](figures/sum-layouts.svg)
+
 For a native `case`, choose the representation on the type. The default
 stays external. This table uses `renameAll(CamelCase)` throughout.
 

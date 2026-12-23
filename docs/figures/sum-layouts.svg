@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="500" viewBox="0 0 1040 500" role="img" aria-labelledby="title description">
+<title id="title">One circle, four wire layouts</title><desc id="description">Circle(radius: 10) with camel-case names. Each layout uses a single pass.</desc>
+<rect width="1040" height="500" rx="16" fill="#101d32"/>
+<g font-family="Noto Sans, sans-serif" fill="#f3f6fe">
+<text x="36" y="38" font-size="16" fill="#61dac5" font-weight="700" letter-spacing="2">SERSIR    /    0.4d</text>
+<text x="36" y="81" font-size="33" fill="#edf5ff" font-weight="700">One circle, four wire layouts</text>
+<text x="37" y="114" font-size="20" fill="#c6d3e6" >Circle(radius: 10) with camel-case names. Each layout uses a single pass.</text>
+<rect x="34" y="140" width="972" height="62" rx="8" fill="#1c2f4a"/>
+<text x="54" y="179" font-size="21" fill="#75e0ca" font-weight="600">External · default</text>
+<text x="300" y="179" font-size="21" fill="#fff" font-family="Noto Sans Mono, monospace">{&quot;circle&quot;:{&quot;radius&quot;:10}}</text>
+<rect x="34" y="214" width="972" height="62" rx="8" fill="#1c2f4a"/>
+<text x="54" y="253" font-size="21" fill="#acc7ff" font-weight="600">Internal</text>
+<text x="300" y="253" font-size="21" fill="#fff" font-family="Noto Sans Mono, monospace">{&quot;type&quot;:&quot;circle&quot;,&quot;radius&quot;:10}</text>
+<rect x="34" y="288" width="972" height="62" rx="8" fill="#1c2f4a"/>
+<text x="54" y="327" font-size="21" fill="#75e0ca" font-weight="600">Adjacent</text>
+<text x="300" y="327" font-size="21" fill="#fff" font-family="Noto Sans Mono, monospace">{&quot;type&quot;:&quot;circle&quot;,&quot;data&quot;:{&quot;radius&quot;:10}}</text>
+<rect x="34" y="362" width="972" height="62" rx="8" fill="#1c2f4a"/>
+<text x="54" y="401" font-size="21" fill="#acc7ff" font-weight="600">Untagged</text>
+<text x="300" y="401" font-size="21" fill="#fff" font-family="Noto Sans Mono, monospace">{&quot;radius&quot;:10}</text>
+<text x="37" y="476" font-size="18" fill="#b7c8df" >Read the tag first or identify a single branch by disjoint keys. No replay or temporary tree.</text>
+</g></svg>

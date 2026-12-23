@@ -13,6 +13,14 @@ case ${1:-} in
   integration)
     json=$(cd "${2:?JSON checkout}" && pwd)
     msgpack=$(cd "${3:?MessagePack checkout}" && pwd)
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    for test in "$SERSIR"/tests/integration/*.nim; do
+      for mode in check c 'c -d:release' n 'n -d:release'; do
+        "${NIMONY:-nimony}" --silentMake $mode -r --nimcache:"$tmp/cache" --path:"$SERSIR/src" \
+          --path:"$SERSIR/tests" --path:"$json/src" --path:"$msgpack/src" "$test"
+      done
+    done
     (cd "$SERSIR" && tools/examples.sh --json "$json")
     "$0" test "$json"
     "$0" test "$msgpack"
