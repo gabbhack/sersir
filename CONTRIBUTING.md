@@ -1,18 +1,39 @@
 # Contributing to Sersir
 
-Keep changes within the [compatibility contract](docs/release.md). Document public behavior with
-an executable `nim` example and cover regressions in `tests/t*.nim` or the
-diagnostic checks in [tests/check.sh](tests/check.sh). Respect the
-[Protocol 2 boundary](DESIGN.md#compatibility-boundary).
+Keep changes within the [compatibility contract](docs/release.md) and
+[Protocol 2 boundary](docs/design.md#compatibility-boundary). Cover regressions
+in `tests/t*.nim` or the diagnostic checks in [tests/check.sh](tests/check.sh).
+
+## Document the API
+
+Keep API reference text beside public declarations in `##` Markdown comments.
+Make the first line a complete summary for the generated index. Use `docs/`
+for worked examples, cross-cutting guides and design decisions.
+On the pinned Nimony version place type docs immediately after `=` (before
+`object`, `concept` or `enum`). For a bodyless template put an indented
+comment after its signature. See [the protocol](src/sersir/protocol.nim).
+
+For the facade alone, run `nimony doc --path:src --outdir:nimcache/api src/sersir.nim`.
+`tools/ci.sh docs` runs the same generator (Dagon) with optional modules
+without adding dependencies to `import sersir`. Open
+`nimcache/docs/sersir.html` or `nimcache/docs/theindex.html`. Generated
+files stay out of Git. The index includes dependencies and internal helpers;
+only [documented entry points](docs/release.md) are public contracts.
+
+Each fenced `nim` or `nimony` example in Markdown or a `src/` doc comment
+runs as an independent program on C and native. Place a single-line expected
+result after the fence as `` Output: `text` ``. Examples with
+`import sersir, sersir_json` run in the integration suite.
 
 ## Verification
 
 Run from the core root on Linux x86-64 in Bash. Use Nimony `e5cbbd77`
 (`NIMONY` names the executable) and Nim 2.4.4 `nimpretty`, or install both
 with `source tools/nimony.sh pinned`. Test **C and native only**;
-[LLVM is suspended](docs/roadmap.md#backend-matrix).
+[LLVM is suspended](docs/compiler.md#backend-support).
 
 ```bash
+tools/ci.sh docs              # HTML API reference in nimcache/docs/
 tools/format.sh --check       # --write to apply formatting
 tests/check.sh --check-only   # semantic checks and negative cases
 tools/ci.sh test              # format, check, debug + release, faults, examples
@@ -58,7 +79,7 @@ separately. Their counted builds select their own allocator instrumentation.
   archive the raw run and tool versions externally; link it with a checksum.
 - **Experiments:** use a separate branch or worktree. Keep patch files,
   scratch programs and discarded implementations outside the checkout.
-  Keep the decision and its trade-offs in [DESIGN.md](DESIGN.md).
+  Keep the decision and its trade-offs in [docs/design.md](docs/design.md).
 - **Compiler investigations:** reduce the case outside the checkout. Record
   the compiler revision, command, expected and actual behavior upstream.
   Link the issue and test the Sersir behavior here. Keep a standalone probe

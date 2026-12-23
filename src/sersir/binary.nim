@@ -1,7 +1,9 @@
-## Resolve borrowed text in byte-oriented formats without copying.
+## Import `sersir/binary` in byte-oriented adapters to resolve text without
+## copying. The source must stay alive and unchanged for the whole borrow.
 import sersir/borrow
 
 func chars*(data: openArray[byte]): openArray[char] {.readonlyView, establishesBorrow.} =
+  ## View the same bytes as characters. This does not validate UTF-8.
   # Nimony has no byte -> char slice conversion. Both elements are one byte;
   # borrow exactly the original range, never take the address of an empty view.
   if data.len == 0: return "".toOpenArray()
