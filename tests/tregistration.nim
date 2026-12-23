@@ -223,9 +223,12 @@ when ValLink[byte] is Deserializable[PackedReader]: {.error: "unregistered refer
 from handlers import ExplicitParam, GenericOffset, serialize, deserialize
 roundTrip(ExplicitParam[GenericOffset[int]](n: 9), @[10'u8])
 
-# Reference aliases use the layout of the target declaration. A ref object
-# owns its own layout, even when registered as one concrete specialization.
+# Aliases use the target's layout. A ref object owns its own layout,
+# even when registered as one concrete specialization.
 type
+  NumberBox[T] {.transparent.} = object
+    value: T
+  NumberAlias[T] = NumberBox[T]
   Scalar {.transparent.} = object
     value: int
   ScalarLink = ref Scalar
@@ -237,8 +240,11 @@ type
 
 template ssRegister(op: static[string]; t: typedesc[ScalarLink]; head: string) = {.error: "attached registration".}
 deriveSerde(ScalarLink)
-deriveSerde(ScalarRef[int], ref Value)
-var scalarKeys, refKeys, valueKeys: KeyWriter
+deriveSerde(ScalarRef[int], ref Value, NumberAlias[int])
+var scalarKeys, refKeys, valueKeys, aliasKeys: KeyWriter
+assert must(encode(aliasKeys, NumberBox[int](value: 1))).len == 0
+var aliasInput = script(@[], @[1])
+assert must(decode(aliasInput, NumberAlias[int])).value == 1
 assert must(encode(scalarKeys, ScalarLink(value: 2))).len == 0
 assert must(encode(refKeys, ScalarRef[int](value: 3))).len == 0
 var scalarInput = script(@[], @[2])

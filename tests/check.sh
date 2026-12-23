@@ -393,6 +393,22 @@ type
   Alias = Link
 deriveSerialize(Alias)
 NIM
+reject transparentAlias 'sersir: transparent on alias Link; annotate the target object' <<'NIM'
+import sersir
+type
+  Payload = object
+    x: int
+  Link {.transparent.} = Payload
+deriveSerde(Link)
+NIM
+reject specializedAlias 'sersir: transparent on alias Link; annotate the target object' <<'NIM'
+import sersir
+type
+  Payload[T] = object
+    x: T
+  Link[T] {.serdeOptions(transparent).} = Payload[T]
+deriveSerialize(Link[int])
+NIM
 reject transparentRefAlias 'transparent on ref alias Link; annotate the target object or use a ref object' <<'NIM'
 import sersir
 type

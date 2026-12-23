@@ -105,9 +105,9 @@ The reader resolves selectors before computing the record width. For
   and direction once. A family overlaps every instance; distinct instances
   can coexist. `Alias = Payload` shares the registration of `Payload`;
   `Link = ref Payload` needs its own registration but uses `Payload`'s fields
-  and layout. Explicit registration rejects `transparent` on a ref alias,
-  including a generic alias. Put it on the target object, or declare a
-  separate `ref object` for a different layout. For `Link[T] = ref Val[T]`,
+  and layout. Explicit registration rejects `transparent` on either kind
+  of alias, including generic specializations. Annotate the target object
+  or declare a new wrapper for a different layout. For `Link[T] = ref Val[T]`,
   `deriveSerde(Link[int])` is independent of a marker on `Val[T]` and does
   not register `Link[bool]`. A generic `ref object` supports family
   registration. For a generic alias such as

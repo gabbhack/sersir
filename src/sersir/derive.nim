@@ -42,7 +42,7 @@ proc deserialize*[ssAdapter: Deserializer; T: ReadMarked](ssReader: var ssAdapte
   ssReadBody((T, ), "", CodecSite[T])
 
 # Register named types, generic families or individual specializations.
-# Preserve the name of a specialized ref alias for the typed ssRegister call.
+# Preserve the name of a specialized alias for the typed ssRegister call.
 template deriveSerde*(models: varargs[untyped]) {.plugin: "plugin/derivecodec".}
 template deriveSerialize*(models: varargs[untyped]) {.plugin: "plugin/derivecodec".}
 template deriveDeserialize*(models: varargs[untyped]) {.plugin: "plugin/derivecodec".}

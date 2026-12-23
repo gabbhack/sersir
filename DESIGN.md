@@ -207,12 +207,12 @@ the plugin emits overloads for the listed types. Both paths instantiate the
 same [schema](src/sersir/plugin/schema.nim) and [generator](src/sersir/plugin/generate.nim)
 for a concrete model, adapter and direction. There is no runtime registry.
 
-For `Link[T] = ref Payload[T]`, sem passes `Link[int]` to a typed plugin as
-`ref Payload[int]`. One syntax pass per explicit `derive*` call preserves the
-family name alongside each specialization. The typed registration checks the
-resolved declaration, not the spelling. A ref alias cannot own `transparent`:
-all names for the same reference share one overload and only the target
-object is visible when following fields in other codecs.
+Sem can resolve `Alias[int]` to `Payload[int]` or `ref Payload[int]`
+before the typed plugin sees it. One syntax pass per explicit `derive*`
+call preserves the family name alongside each specialization. Registration
+checks the named declaration for misplaced `transparent`, but uses the
+resolved type for the overload. Only an `object` or `ref object` owns a
+layout. Aliases of the same type share one overload.
 
 Both paths identify the specializing module by the compiler's `CodecSite[T]`
 instance, not an import name. Internal requests carry the model as a tuple
