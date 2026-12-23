@@ -3,7 +3,7 @@
 [Raw evidence and offline replay](https://gist.github.com/gabbhack/0a850ec9e385d1e0e987dd464c2711e5/14b3c686554ecc670ab08f808a916ca043bc07d9) · tar.xz SHA-256:
 `099016d6f5c8b64e6a046a65cb4dc9b44fb085ccd4f6eedcf5aeaba57a90d854`.
 
-Linux x86-64, Ryzen 7 9800X3D, Nimony `e5cbbd77`. C and native, no LLVM.
+Linux x86-64, Ryzen 7 8845H, Nimony `e5cbbd77`. C and native, no LLVM.
 The host was shared and busy. Keep the paired ranges in the archive in mind.
 
 ## What changed
@@ -42,8 +42,8 @@ all six execution orders covered every projected slowdown ≥10% plus fixed
 atomicArc controls. Nine of ten fell below 10%. The exception was native
 yrc retained JSON (+16.0% median paired elapsed time). In eight rotating
 blocks, changing **only an unrelated MessagePack packet** from manual
-to combined layout slowed that
-same `seq[TextView]` read by 12.5% or 13.5%, depending on the other models.
+to combined layout slowed that same `seq[TextView]` read by 12.5% or
+13.5%, depending on the other models.
 The full endpoints reproduced +15.8% (345 vs 402 ns). This is consistent
 with executable layout sensitivity, not extra work in the JSON reader.
 The exact machine-level cause is unresolved.
