@@ -3,7 +3,7 @@ import sersir, sersir/maps, std/[assertions, tables]
 from dispatchadapter import PackedWriter, PackedReader, reader, Named, KeyWriter, script
 from operationmodel import failure
 
-when declared(writeSequence) or declared(requireNamed):
+when declared(writeSequence) or declared(requireNamed) or declared(writeSchemaField):
   {.error: "the adapter decoys must not be imported".}
 
 var writer: PackedWriter
@@ -32,11 +32,24 @@ type
     case
     of Start: discard
     of Stop: discard
+  Internal {.serde(tag("type")).} = object
+    case
+    of Empty: discard
+    of Full: id: int
+  Adjacent {.serde(tag("kind"), content("data")).} = object
+    case
+    of Item: id: int
+    of Done: discard
   NamedOnly {.serde.} = object
     a {.skipDeserializing, defaultValue: 7.}: int
     b: int
 
 deriveSerde(Registered)
+var constructorKeys, tagKeys, contentKeys: KeyWriter
+assert must(encode(constructorKeys, Marked.First())) == @["First"]
+assert must(encode(tagKeys, Internal.Full(id: 1))) == @["type", "id"]
+assert must(encode(contentKeys, Adjacent.Item(id: 2))) == @["kind", "data", "id"]
+
 var marked, registered: PackedWriter
 assert must(encode(marked, Marked.First())) == @[0'u8]
 assert must(encode(registered, Registered.Start())) == @[0'u8]

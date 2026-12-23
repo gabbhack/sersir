@@ -85,6 +85,8 @@ proc takeField*[T](slot: sink FieldSlot[Opt[T]]; key: string): Opt[T] =
   else: result = none[T]()
 
 # Keep the literal visible to adapters that precompute the wire key.
+# Only generated calls to writeSchemaField are protected from adapter overloads.
+# Inline the capability check in openVariant and writeTag instead of nesting it.
 template writeSchemaField*(s, index, key: untyped) {.untyped.} =
   when compiles(s.writeStaticField(index, key)): s.writeStaticField(index, key)
   else: s.writeField(index, key)
@@ -94,7 +96,8 @@ template writeSchemaField*(s, index, key: untyped) {.untyped.} =
 template openVariant*(s, name, index: untyped) {.untyped.} =
   when compiles(s.namedFields()):
     s.beginRecord(1)
-    writeSchemaField(s, 0, name)
+    when compiles(s.writeStaticField(0, name)): s.writeStaticField(0, name)
+    else: s.writeField(0, name)
   else: s.writeInt(int64(index))
 
 proc closeVariant*[S: Serializer](s: var S) {.untyped, raises: SerdeFailure.} =
@@ -135,7 +138,8 @@ proc finishVariant*[D: Deserializer](d: var D; name: string) {.untyped, raises: 
 # A named tag selects the codec before any payload value can be consumed.
 template writeTag*(s, tag, name: untyped) {.untyped.} =
   atPath(tag):
-    writeSchemaField(s, 0, tag)
+    when compiles(s.writeStaticField(0, tag)): s.writeStaticField(0, tag)
+    else: s.writeField(0, tag)
     s.writeString(name)
 
 proc expectKey(field: FieldKey; expected, previous: string) {.raises: SerdeFailure.} =
