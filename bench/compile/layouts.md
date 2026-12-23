@@ -40,8 +40,9 @@ These suite medians include unchanged controls: core buffers and JSON text
 sequences use no annotated fields. MessagePack packets do. Longer runs in
 all six execution orders covered every projected slowdown ≥10% plus fixed
 atomicArc controls. Nine of ten fell below 10%. The exception was native
-yrc retained JSON (+16.2%). In eight rotating blocks, changing **only an
-unrelated MessagePack packet** from manual to combined layout slowed that
+yrc retained JSON (+16.0% median paired elapsed time). In eight rotating
+blocks, changing **only an unrelated MessagePack packet** from manual
+to combined layout slowed that
 same `seq[TextView]` read by 12.5% or 13.5%, depending on the other models.
 The full endpoints reproduced +15.8% (345 vs 402 ns). This is consistent
 with executable layout sensitivity, not extra work in the JSON reader.
