@@ -13,7 +13,13 @@ native. Use the measurements below for the specific backend and manager.
 Linux x86-64, Ryzen 7 8845H, Nimony `e5cbbd77`, GCC 16.2.1, 2026-12-22.
 The [0.4a.3 pins](memory.md#replay) and the three revisions below were built
 from clean exports in the **same run**, not compared to historical timings.
-The measured `src` trees match the three PRs. Only complete calls differ:
+The primary study predates the adapter boundary fixes. Its measurements and
+revision pins are unchanged. A [follow-up](https://gist.github.com/gabbhack/23a25bef14f0dd36c5a29fdbc21f0162/4ae7ad25725cc896743a87a77bf6a40780212fd6)
+verified unchanged allocation counts across 200 pairs and byte-identical
+release executables before and after the fixes for the targeted message and
+streaming workloads.
+
+In the primary study, only complete calls differ:
 `case` on `Result` vs `try` with an owned diagnostic on failure. The harness
 retains independent expected wires, decoded fields, path/kind/message checks,
 address comparisons, checksums and resource counts. No re-encoding oracle.
