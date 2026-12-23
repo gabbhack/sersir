@@ -15,7 +15,9 @@ trap 'rm -rf "$work"' EXIT
 count=0
 git ls-files -z '*.md' > "$work/docs"
 while IFS= read -r -d '' doc; do
-  awk -v dir="$work" '
+  # A skipped example can share its line number with a different document.
+  dir=$(mktemp -d "$work/doc.XXXXXXXX")
+  awk -v dir="$dir" '
     /^```(nim|nimony)$/ { start=NR; code=dir "/example" NR; next }
     start && /^```$/ { close(code ".nim"); print start; start=0; next }
     start { print > (code ".nim"); next }
@@ -24,7 +26,7 @@ while IFS= read -r -d '' doc; do
     END { if (start) { print "Unclosed example: " FILENAME ":" start > "/dev/stderr"; exit 1 } }
   ' "$doc" > "$work/lines"
   while read -r line; do
-    example="$work/example$line"
+    example="$dir/example$line"
     if [[ $PWD == "$core" && $# == 0 ]] && grep -q 'import sersir, sersir_json' "$example.nim"; then
       echo "$doc:$line: JSON example belongs to integration (--json PATH)"
       continue
@@ -35,7 +37,6 @@ while IFS= read -r -d '' doc; do
         "$example.nim" > "$work/output" || { cat "$work/output" >&2; exit 1; }
       if [[ -f $example.out ]]; then diff -u "$example.out" "$work/output"; fi
     done
-    rm -f "$example.nim" "$example.out"
     count=$((count+1))
   done < "$work/lines"
 done < "$work/docs"
