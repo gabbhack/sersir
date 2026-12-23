@@ -1,0 +1,5 @@
+version = "1.0.0-rc"
+author = "gabbhack"
+description = "Format-independent serialization for Nimony"
+license = "MIT"
+srcDir = "src"
