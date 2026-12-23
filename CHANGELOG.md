@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### 0.4c · Record layouts
+
+- Add [transparent wrappers and flattened value records](docs/annotations.md#transparent-wrappers-and-flat-records)
+  to both registration styles. Check exposed names and aliases at compile
+  time. No protocol change; unannotated records keep their wire layouts.
+
 ### 0.4b · Protocol 2 (breaking)
 
 - `encode`, `decode` and `decodeBorrowed` return values directly and raise

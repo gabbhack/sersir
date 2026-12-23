@@ -82,6 +82,10 @@ Import `sersir` where you define **and** use models. The compiler checks a
 schema when you first use that direction. On Nimony 0.6.5 put type options
 inside one marker, as in the example above.
 
+Use [transparent wrappers and flat records](docs/annotations.md#transparent-wrappers-and-flat-records)
+when `Id(value: 7)` should be just `7`, or `header.id` should be a key
+of the enclosing record. Neither operation creates an extra wire level.
+
 ## Next steps
 
 See the [Protocol 2 migration guide](docs/migration.md) for upgrades and the

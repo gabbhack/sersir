@@ -292,6 +292,32 @@ and [adapter](tests/tdispatch.nim) controls.
 Fixed layouts have constant widths and indices. Conditional writers evaluate
 predicates once.
 
+### Structural annotations
+
+`transparent` selects one actual field after specialization and inheritance.
+The body forwards one value call, not a complete-message boundary or a
+one-entry record. A successful read supplies the selected constructor
+argument directly. Defaults for excluded fields run only after that call.
+
+`flatten` is explicit structural access. The plugin batches `needTypes`
+for the next set of annotated declarations, including their bases and generic
+heads. It never follows ordinary field codecs. The schema keeps two views:
+
+- An ordered list of **leaves** feeds the existing collision, dispatch,
+  variant, presence and width logic. Container names never enter a key list.
+- A **constructor tree** indexes those leaves. On write each access follows
+  its own parent chain, including private field authority and base depth at
+  each step. On read each active container contributes one nested constructor
+  in the final expression. Even an empty record has a constructor, not a
+  synthetic slot. The tree exists only inside the plugin.
+
+This costs declaration requests and compile-time bookkeeping, but shares
+record machinery with a handwritten flat model. No second reader, replay,
+runtime field list, parent catch-all map or adapter change is needed. The
+outer record alone knows whether a key is unknown. A nullable or variant
+container would need a separate presence or selection rule, so it is not
+inferred from a subset of its fields. See the [layout contract](docs/annotations.md#transparent-wrappers-and-flat-records).
+
 ### Generated readers
 
 Readers stage fields in `FieldSlot[T]`. Missing is distinct from present
