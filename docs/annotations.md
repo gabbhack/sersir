@@ -291,6 +291,11 @@ type Answer {.serde(onUnknownKeys(strict)).} = object
 
 ## `untagged`
 
+For a [native sum](models.md#choose-a-named-sum-layout), put `untagged`
+on the type, e.g. `serde(untagged)`. Use `tag("type")` for an internal tag
+or `tag("type"), content("data")` for an adjacent one. The same options
+work inside `serdeOptions` with explicit registration.
+
 On an explicit `bool` or ordinal enum discriminator, omit the tag and infer
 one branch from its keys. `{"value":5}` selects `true`; `{"error":"no"}`
 selects `false`. Evidence for two branches fails. A single empty branch may

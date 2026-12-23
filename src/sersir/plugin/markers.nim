@@ -10,6 +10,8 @@ template deserialize*() {.pragma.}
 # needs several options: Nimony 0.6.5 drops subsequent custom type pragmas.
 template serdeOptions*(options: varargs[untyped]) {.pragma.}
 template transparent*() {.pragma.}
+template tag*(name: untyped) {.pragma.}
+template content*(name: untyped) {.pragma.}
 template renameAll*(style: untyped) {.pragma.}
 template skipPrivate*() {.pragma.}
 template skipPrivateSerializing*() {.pragma.}
@@ -17,7 +19,7 @@ template skipPrivateDeserializing*() {.pragma.}
 template denyUnknownFields*() {.pragma.}
 template onUnknownKeys*(hook: untyped) {.pragma.}
 
-# Field annotations. defaultValue also applies to the whole record.
+# Field annotations. defaultValue and untagged also apply to types.
 template flatten*() {.pragma.}
 template renamed*(name: untyped) {.pragma.}
 template renameSerialize*(name: untyped) {.pragma.}
