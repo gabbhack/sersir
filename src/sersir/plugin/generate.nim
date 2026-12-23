@@ -100,6 +100,7 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
     of "takeField": dest.bindSym "takeField"
     of "requireNamed": libraryCall("requireNamed")
     of "ignoreValue": libraryCall("ignoreValue")
+    of "writeSchemaField": libraryCall("writeSchemaField")
     of "openVariant": libraryCall("openVariant")
     of "closeVariant": libraryCall("closeVariant")
     of "readVariant": libraryCall("readVariant")
@@ -270,9 +271,7 @@ proc writeValue(c: var Code; m: Layout; f: Field; indent: int) =
     c.line(indent, call)
 
 proc fieldKey(c: var Code; indent: int; index, key: string) =
-  let args = "(" & index & ", " & key & ")"
-  c.line(indent, "when compiles(ssWriter.writeStaticField" & args & "): ssWriter.writeStaticField" & args)
-  c.line(indent, "else: ssWriter.writeField" & args)
+  c.line(indent, "writeSchemaField(ssWriter, " & index & ", " & key & ")")
 
 proc writeRecord(c: var Code; m: Layout; tag = "") =
   if m.namedOnly: c.line(2, "requireNamed(ssWriter)")
