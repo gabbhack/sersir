@@ -20,9 +20,10 @@ tools/ci.sh bench             # release smoke test, no adapters required
 ```
 
 With sibling adapters at the [CI revisions](.github/workflows/ci.yml), run
-`tools/ci.sh integration ../sersir_json ../sersir_msgpack`. This adds the
-README JSON example, both suites and MessagePack interoperability. For one
-adapter use `tools/ci.sh test ../sersir_json`. See [CI and pin updates](docs/conformance.md#verification).
+`tools/ci.sh integration ../sersir_json ../sersir_msgpack ../sersir_postcard`.
+This adds the JSON examples, cross-format fixtures, each adapter suite and
+MessagePack interoperability. Omit the last argument to test just the two
+named formats. For one adapter use `tools/ci.sh test ../sersir_json`. See [CI and pin updates](docs/conformance.md#verification).
 
 ## Research artifacts
 

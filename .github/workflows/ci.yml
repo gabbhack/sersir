@@ -56,7 +56,13 @@ jobs:
           ref: 573af104125879ab23cd2cdaf45d96772b91c865
           path: sersir_msgpack
           persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: gabbhack/sersir_postcard
+          ref: 5149bfc84067f293c8a3606d2441dc8206b03b4b
+          path: sersir_postcard
+          persist-credentials: false
       - uses: ./sersir/.github/actions/nimony
         with:
           track: pinned
-      - run: sersir/tools/ci.sh integration sersir_json sersir_msgpack
+      - run: sersir/tools/ci.sh integration sersir_json sersir_msgpack sersir_postcard
