@@ -127,3 +127,22 @@ speedups from the parameter mode. See the [earlier error propagation
 study](../bench/compile/propagation.md) for the cost of switching to
 `.raises` and the [benchmark method](../bench/compile/memory.md) for matched
 memory manager comparisons.
+
+## End-to-end costs
+
+The [0.6 comparison](https://github.com/gabbhack/sersir/pull/13) revisited
+seven complete-message workloads from the earlier study. Both arms use
+native `.raises`. The comparison measures the combined changes since 0.4c,
+including resource checks. It cannot isolate exception overhead.
+
+Across C and native and all four memory managers, five alternating pairs
+per workload showed identical allocation counts on each matched pair.
+All 7,078,752 tracked resources were released after collection. YRC deferred
+17,136 of those releases. The fixtures cover acyclic objects on success,
+late field errors and trailing data after construction.
+
+CPU time for C JSON tree reads increased by 7.8–19.9% across the four
+manager medians. Late JSON failures increased by 3.6–18.7%. These timings
+include process setup and shutdown. Host contention widened the wall-time
+ranges. Repeat on an idle host before budgeting latency. The allocation
+savings above apply to repeated writes and scoped stream reads.
