@@ -13,6 +13,7 @@ proc finishFixed*(r: var PackedReader; i, n: int) = panic "finishFixed"
 proc readNamed*(r: var Named; t: typedesc[int]): Table[string, int] = panic "readNamed"
 proc writeNamed*(w: var KeyWriter; x: Table[string, int]) = panic "writeNamed"
 
+proc writeSchemaField*(w: var KeyWriter; index: int; key: string) = panic "writeSchemaField"
 proc openVariant*(w: var PackedWriter; name: string; i: int) = panic "openVariant"
 proc closeVariant*(w: var PackedWriter) = panic "closeVariant"
 proc readVariant*(r: var PackedReader; names: openArray[string]): int = 1
