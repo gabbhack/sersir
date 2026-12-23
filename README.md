@@ -74,6 +74,8 @@ deriveSerde(Point, Box)  # all Box[T]; use Box[int] to select just one
 - **Private fields:** included when registered by their owner. Exclude secrets
   with `skipped`, `skipSerializing` or `skipPrivate`. For an imported type,
   register in its own module if the codec needs private access.
+- **Limits:** pass [`DecodeLimits`](docs/limits.md) to bound nested input,
+  cumulative items, text, binary payloads and the full message.
 - **Errors:** calls return values directly. Propagate `{.raises: SerdeFailure.}`
   or catch it and use `diagnostic(failure)` for an owned kind, message and
   path (e.g. `/users/2/visits`). No partial model escapes.

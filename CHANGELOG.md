@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### 0.5 · Decode limits
+
+- Share [decode limits](docs/limits.md) across adapters. The default container
+  depth is 128. Set finite byte and item limits at untrusted boundaries.
+- Share byte-backed text views through `sersir/binary`. The required
+  Protocol 2 operations stay unchanged.
+
 ### 0.4e · Validation and conversions
 
 - Check fields and complete models on input and output. Convert between model
