@@ -92,6 +92,20 @@ See the [named and positional tests](../tests/tconformance.nim) and
 limits, malformed inputs, ownership tests and cross-implementation fixtures.
 Passing a profile does not certify every encoding or prove memory safety.
 
+## Schema-driven messages
+
+The [Sersir Postcard adapter](https://github.com/gabbhack/sersir_postcard)
+omits field names and represents records by width and ordered fields.
+Its conformance suite uses independent vectors for both signednesses.
+The same byte `01` means signed −1 or unsigned 1, so a cross-signedness
+probe cannot infer the producer's type. Changing field order or type can
+silently change a message. Version these schemas outside the payload.
+
+The [integration fixture](../tests/integration/positional/reading.nim)
+reads the same model from JSON, MessagePack and positional bytes. It
+writes across formats, reuses a borrowed span and checks conversion
+errors, field paths and rejection of named-only layouts.
+
 ## Verification
 
 See [Contributing](../CONTRIBUTING.md#verification) for the core and adapter
