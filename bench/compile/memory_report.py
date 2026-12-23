@@ -89,6 +89,16 @@ def build_evidence(folder, name, key):
     return profile((folder / (name + '.build')).read_text(), TOOLS + ['optimize'])
 
 
+def sizes(folder, name):
+    obj = json.loads((folder / (name + '.sizes')).read_text())
+    if not re.fullmatch('[a-f0-9]{64}', obj['sha256']):
+        raise ValueError(f'Bad executable hash: {folder}')
+    metrics = {'body B': 'body_bytes', 'out B': 'out_bytes', 'exe B': 'binary_bytes', 'requests': 'need'}
+    if any(type(obj[k]) is not int or obj[k] < 1 for k in metrics.values()) or obj['body_bytes'] > obj['out_bytes']:
+        raise ValueError(f'Bad sizes: {folder}')
+    return {metric: obj[k] for metric, k in metrics.items()}
+
+
 def load(root):
     try:
         return read_run(root)
@@ -100,17 +110,25 @@ def read_run(root):
     meta = json.loads((root / 'meta.json').read_text())
     validate_meta(meta)
     expected = set()
+    data = defaultdict(dict)
     for key in itertools.product(meta['versions'], meta['backends'], meta['managers']):
         for mode in MODES:
             config = *key, mode
             folder = root / 'logs' / '-'.join(config)
             build_evidence(folder, 'check', config)
             validate_check(transcript(folder, 'check', config), key[2])
-            commands = [line.split()[0] for line in (folder / 'commands').read_text().splitlines() if line.strip()]
+            lines = (folder / 'commands').read_text().splitlines()
+            commands = [line.split()[0] for line in lines if line.strip()]
             if 'layouts' in meta['versions']:
-                for command in (folder / 'commands').read_text().splitlines():
+                for command in lines:
                     if '.build ' in command and ('-d:sersirLayouts ' in command) != (key[0] == 'layouts'):
                         raise ValueError(f'Wrong layout: {command}')
+                if mode == 'release':
+                    for metric, n in sizes(folder, 'check').items():
+                        data[*key, 'runtime', metric][1] = n
+                    for rep in range(1, meta['build_reps'] + 1):
+                        for metric, n in sizes(folder, f'{rep}-clean').items():
+                            data[*key, 'build/clean', metric][rep] = n
             names = ['check.build', 'check']
             if mode == 'counted':
                 names.append('control-core-flat')
@@ -134,7 +152,6 @@ def read_run(root):
             expected.update((*key, 'release', 'build/' + phase, rep) for phase in PHASES)
         for rep in range(1, meta['reps'] + 1):
             expected.update((*key, mode, case, rep) for mode in ('release', 'counted') for case in CHECKS)
-    data = defaultdict(dict)
     with (root / 'raw.csv').open(newline='') as f:
         reader = csv.DictReader(f)
         if reader.fieldnames != COLUMNS.split():
@@ -169,12 +186,18 @@ def spread(values):
 def report(meta, data):
     print(f"Stock builds n={meta['build_reps']}; timing, RSS and separate counters n={meta['reps']} each. "
           'Median [min, max]; singleton = constant. Paired Δ = after − before by repetition.')
+    layouts = 'layouts' in meta['versions']
+    if layouts:
+        print('Projection Δ = layouts − after. Sizes: runtime executable n=1; clean project n=build_reps.')
     for version, pins in meta['versions'].items():
         print(f"\n{version}: " + ', '.join(f'{name} `{pin}`' for name, pin in pins.items()))
     managers = meta['managers']
     for backend in meta['backends']:
-        for metric in ('ms', 'ns/op', 'alloc/op', 'peak KiB', 'pending B'):
-            cases = ['build/' + p for p in PHASES] if metric == 'ms' else CHECKS
+        metrics = {'ms': ['build/' + p for p in PHASES]}
+        if layouts:
+            metrics.update(dict.fromkeys(('body B', 'out B', 'exe B', 'requests'), ['build/clean', 'runtime']))
+        metrics.update(dict.fromkeys(('ns/op', 'alloc/op', 'peak KiB', 'pending B'), CHECKS))
+        for metric, cases in metrics.items():
             print(f'\n### {backend} · {metric}\n')
             print('| Case | Version | ' + ' | '.join(managers) + ' |')
             print('|---|---|' + '---:|' * len(managers))
@@ -184,9 +207,10 @@ def report(meta, data):
                     pairs[version] = [data[version, backend, mm, case, metric] for mm in managers]
                     cells = [spread(xs.values()) for xs in pairs[version]]
                     print(f'| {case} | {version} | ' + ' | '.join(cells) + ' |')
-                if 'after' in pairs:
-                    cells = [spread(b[r] - a[r] for r in a) for a, b in zip(pairs['before'], pairs['after'])]
-                    print(f'| {case} | Δ | ' + ' | '.join(cells) + ' |')
+                for left, right, label in [('before', 'after', 'Δ'), ('after', 'layouts', 'Projection Δ')]:
+                    if right in pairs:
+                        cells = [spread(b[r] - a[r] for r in a) for a, b in zip(pairs[left], pairs[right])]
+                        print(f'| {case} | {label} | ' + ' | '.join(cells) + ' |')
 
 
 if __name__ == '__main__':
