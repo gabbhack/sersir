@@ -9,6 +9,7 @@ type
   Options* = object
     writeName, readName, style, origin: string
     owner*, source*, label*: string
+    tag*, content*: string
     transparent*: bool
     flatten: bool
     generic, instance: NifCursor
@@ -30,7 +31,7 @@ type
     labels*: seq[NifCursor]
     empty*: bool
   Choice* = object
-    tag*: int # field index
+    tag*: int # field index, or -1 for an inferred native constructor
     arms*: seq[Arm]
   Member* = object
     nested*: bool
@@ -170,8 +171,8 @@ proc options(pragmas: NifCursor; name, origin: string; onType: bool; owner = "")
     if key in used: invalid(p, "duplicate pragma " & key)
     used.add key
     let needsType = key in ["skipPrivate", "skipPrivateSerializing", "skipPrivateDeserializing",
-                            "renameAll", "onUnknownKeys", "denyUnknownFields", "transparent"]
-    if key != "defaultValue" and needsType != onType: invalid(p, "misplaced pragma " & key)
+                            "renameAll", "onUnknownKeys", "denyUnknownFields", "transparent", "tag", "content"]
+    if key notin ["defaultValue", "untagged"] and needsType != onType: invalid(p, "misplaced pragma " & key)
     case key
     of "transparent", "flatten", "skipped", "skipSerializing", "skipDeserializing", "untagged", "skipPrivate",
        "skipPrivateSerializing", "skipPrivateDeserializing", "denyUnknownFields":
@@ -184,6 +185,10 @@ proc options(pragmas: NifCursor; name, origin: string; onType: bool; owner = "")
       if args.len != 1: invalid(p, key & " requires one argument")
     case key
     of "transparent": result.transparent = true
+    of "tag", "content":
+      if args[0].kind != StrLit or args[0].stringValue == "": invalid(p, key & " requires a nonempty string literal")
+      if key == "tag": result.tag = args[0].stringValue
+      else: result.content = args[0].stringValue
     of "flatten":
       if nodes.len != 1: invalid(p, "flatten excludes other field annotations")
       result.flatten = true
@@ -220,9 +225,13 @@ proc options(pragmas: NifCursor; name, origin: string; onType: bool; owner = "")
       result.hasDefault = true
       if args.len == 1: result.fallback = args[0]
     of "untagged":
-      if nodes.len != 1: invalid(p, "untagged excludes other tag annotations")
+      if not onType and nodes.len != 1: invalid(p, "untagged excludes other tag annotations")
       result.untagged = true
     else: invalid(p, "unknown pragma " & key)
+  if result.content != "":
+    if result.tag == "": invalid(pragmas, "content requires tag")
+    if result.tag == result.content: invalid(pragmas, "tag and content require distinct keys")
+  if result.untagged and result.tag != "": invalid(pragmas, "untagged conflicts with tag")
   if result.transparent and (result.strict or result.unknown.hasMore or result.style != ""):
     invalid(pragmas, "transparent has no keys; remove record naming and unknown-key options")
   if result.strict and result.unknown.hasMore:
@@ -234,7 +243,9 @@ proc options(pragmas: NifCursor; name, origin: string; onType: bool; owner = "")
 
 proc checkAlias*(alias: TypeDecl; origin: string; isRef: bool) {.raises: SchemaError.} =
   let name = spelling(alias.name)
-  if options(alias.pragmas, name, origin, true).transparent:
+  let opts = options(alias.pragmas, name, origin, true)
+  if opts.tag != "" or opts.untagged: bad(alias.pragmas, "sum layout on alias " & name & "; annotate the target object")
+  if opts.transparent:
     if isRef:
       bad(alias.pragmas, "transparent on ref alias " & name & "; annotate the target object or use a ref object")
     bad(alias.pragmas, "transparent on alias " & name & "; annotate the target object")
@@ -484,16 +495,16 @@ proc addItem(m: var Layout; ctx: Context; owner: Options;
              n: NifCursor; gate: int; payload: bool) {.raises: SchemaError.}
 
 proc addCase(m: var Layout; ctx: Context; owner: Options;
-             n: NifCursor; gate: int) {.raises: SchemaError.} =
+             n: NifCursor; gate: int; native = false) {.raises: SchemaError.} =
   var part = n.firstChild
   if part.otherKind != FldU or part.asLocal.name.kind == DotToken:
     bad(n, "native sum case must be at object level")
   let idx = m.choices.len
-  let tag = m.fields.len
-  m.addField(ctx, owner, part, gate, true)
+  let tag = if native: -1 else: m.fields.len
+  if not native: m.addField(ctx, owner, part, gate, true)
   m.choices.add Choice(tag: tag)
-  let inferred = m.fields[tag].opts.untagged
-  let label = m.fields[tag].opts.label
+  let inferred = native or m.fields[tag].opts.untagged
+  let label = if native: owner.label else: m.fields[tag].opts.label
   if inferred: m.namedOnly = true
   var emptyCount = 0
   skip part
@@ -505,11 +516,12 @@ proc addCase(m: var Layout; ctx: Context; owner: Options;
       for label in body.children: arm.labels.add label
       skip body
     else:
+      if native: bad(part, "expected a sum constructor")
       arm.labels = remaining(m.fields[tag].decl.typ, ctx.declarations, m.choices[idx].arms)
       if arm.labels.len == 0: bad(part, "else needs a bool or enum selector on " & label)
     if inferred and arm.labels.len != 1: bad(part, "untagged needs one selector per branch on " & label)
     let first = m.fields.len
-    m.addItem(ctx, owner, body, arm.id, false)
+    m.addItem(ctx, owner, body, arm.id, native)
     if inferred:
       var anchored = false
       arm.empty = true
@@ -544,8 +556,11 @@ proc layout(parts: seq[Part]; ctx: Context; ctor, payload: NifCursor): Layout {.
     skip item
     while item.hasMore:
       if native(item):
-        result.wire = restyle(spelling(ctor), part.owner.style)
-        result.addItem(ctx, part.owner, payload, 0, true)
+        if parts[^1].owner.untagged:
+          result.addCase(ctx, part.owner, item, 0, true)
+        else:
+          result.wire = restyle(spelling(ctor), part.owner.style)
+          result.addItem(ctx, part.owner, payload, 0, true)
       else: result.addItem(ctx, part.owner, item, 0, false)
       skip item
 
@@ -558,10 +573,12 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
   let ctx = Context(declarations: declarations, origin: origin, direction: direction, registration: registration)
   let parts = ctx.parts(hierarchy)
   result.opts = parts[^1].owner
+  let customSum = result.opts.tag != "" or result.opts.untagged
   var sum = default(NifCursor)
   if result.opts.transparent:
     for decl in hierarchy: decl.requireRecord("transparent")
   for part in parts:
+    var explicitCase = false
     var field = part.body.firstChild
     skip field
     while field.hasMore:
@@ -569,10 +586,15 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
         bad(field, "transparent cannot be a variant: " & result.name)
       if native(field):
         if sum.hasMore: bad(field, "multiple native sum sections")
+        if customSum and explicitCase:
+          bad(field, "put the native sum before explicit case sections on " & result.name)
         sum = field
+      elif field.stmtKind == CaseS: explicitCase = true
       skip field
-  if not sum.hasMore:
-    result.layouts.add layout(parts, ctx, sum, sum)
+  if not sum.hasMore and customSum:
+    bad(hierarchy[0].name, "sum layout requires a native sum on " & result.name)
+  if not sum.hasMore or result.opts.untagged:
+    result.layouts.add layout(parts, ctx, default(NifCursor), sum)
     if result.opts.transparent:
       var count = 0
       for i, f in result.layouts[0].fields:
@@ -591,6 +613,11 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
       skip payload
       for ctor in arm.firstChild.children:
         let branch = layout(parts, ctx, ctor, payload)
+        let tag = result.opts.tag
+        if tag != "" and result.opts.content == "":
+          for f in branch.fields:
+            if tag in f.inputs or (not f.opts.noWrite and tag == f.output):
+              bad(f.decl.name, "internal tag conflicts with field " & f.opts.label & ": " & tag)
         for prev in result.layouts:
           if prev.wire == branch.wire: bad(ctor, "duplicate constructor name: " & branch.wire & " on " & result.name &
               " (" & spelling(prev.ctor) & ", " & spelling(ctor) & ")")

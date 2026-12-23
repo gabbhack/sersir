@@ -101,6 +101,10 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
     of "closeVariant": libraryCall("closeVariant")
     of "readVariant": libraryCall("readVariant")
     of "finishVariant": libraryCall("finishVariant")
+    of "writeTag": libraryCall("writeTag")
+    of "readTag": libraryCall("readTag")
+    of "readContent": libraryCall("readContent")
+    of "finishContent": libraryCall("finishContent")
     of "atPath": dest.bindSym "atPath"
     of "reject": dest.bindSym "reject"
     of "SerdeFailure": dest.bindSym "SerdeFailure"
@@ -228,10 +232,13 @@ proc writeValue(c: var Code; m: Layout; f: Field; indent: int) =
     c.checked(f, call, "missing serialize codec", indent)
     c.line(indent, call)
 
-proc writeRecord(c: var Code; m: Layout) =
+proc writeRecord(c: var Code; m: Layout; tag = "") =
   if m.namedOnly: c.line(2, "requireNamed(ssWriter)")
   for i in 1 .. m.gates: c.line(2, "var " & gate(i) & " = false")
   for choice in m.choices:
+    if choice.tag < 0:
+      c.select(choice, "ssObj", 2)
+      continue
     let tag = m.fields[choice.tag]
     c.line(2, "if " & gate(tag.gate) & ":")
     c.select(choice, c.access(m, tag), 4)
@@ -241,14 +248,16 @@ proc writeRecord(c: var Code; m: Layout) =
       c.writeValue(m, tag, 8)
   # Static layouts need neither a counting pass nor runtime inclusion flags.
   var fixed = m.choices.len == 0
-  var width = 0
+  let first = ord(tag != "")
+  var width = first
   for f in m.fields:
     if f.opts.noWrite: continue
     if f.opts.predicate.hasMore: fixed = false
     inc width
   if fixed:
     c.line(2, "ssWriter.beginRecord(" & $width & ")")
-    var index = 0
+    if first != 0: c.line(2, "writeTag(ssWriter, " & tag & ", " & c.literal(m.wire) & ")")
+    var index = first
     for i, f in m.fields:
       if f.opts.noWrite: continue
       let key = c.literal(f.output)
@@ -258,7 +267,7 @@ proc writeRecord(c: var Code; m: Layout) =
       inc index
     c.line(2, "ssWriter.endRecord()")
     return
-  c.line(2, "var ssCount = 0")
+  c.line(2, "var ssCount = " & $first)
   for i, f in m.fields:
     if f.opts.noWrite: continue
     var includeIf = gate(f.gate)
@@ -271,7 +280,8 @@ proc writeRecord(c: var Code; m: Layout) =
     c.line(2, "let ssWrite" & $i & " = " & includeIf)
     c.line(2, "if ssWrite" & $i & ": inc ssCount")
   c.line(2, "ssWriter.beginRecord(ssCount)")
-  c.line(2, "var ssIndex = 0")
+  if first != 0: c.line(2, "writeTag(ssWriter, " & tag & ", " & c.literal(m.wire) & ")")
+  c.line(2, "var ssIndex = " & $first)
   for i, f in m.fields:
     if f.opts.noWrite: continue
     let key = c.literal(f.output)
@@ -322,16 +332,28 @@ proc emitWriter(c: var Code; schema: Schema; path: ForwardPath) =
   # Match the resolved enum symbol. A binding pattern re-resolves the label
   # by name and fails if a client imports the type without its constructors.
   # Guard every payload read with the exact branch declaring the field.
+  let tagged = schema.opts.tag != ""
+  if tagged: c.line(2, "requireNamed(ssWriter)")
   c.line(2, "case ssObj")
   for index, m in schema.layouts:
     c.line(2, "of " & c.slot(m.ctor) & ":")
-    let name = c.literal(m.wire)
+    if tagged and schema.opts.content == "":
+      c.base += 2
+      c.writeRecord(m, c.literal(schema.opts.tag))
+      c.base -= 2
+      continue
+    let name = c.literal(if tagged: schema.opts.content else: m.wire)
+    if tagged:
+      c.line(4, "ssWriter.beginRecord(2)")
+      c.line(4, "writeTag(ssWriter, " & c.literal(schema.opts.tag) & ", " & c.literal(m.wire) & ")")
     c.line(4, "atPath(" & name & "):")
-    c.line(6, "openVariant(ssWriter, " & name & ", " & $index & ")")
+    if tagged: c.line(6, "ssWriter.writeField(1, " & name & ")")
+    else: c.line(6, "openVariant(ssWriter, " & name & ", " & $index & ")")
     c.base += 4
     c.writeRecord(m)
     c.base -= 4
-    c.line(6, "closeVariant(ssWriter)")
+    if tagged: c.line(4, "ssWriter.endRecord()")
+    else: c.line(6, "closeVariant(ssWriter)")
 
 type Spelling = tuple[name: string, slot: int]
 func compareNames(a, b: Spelling): int = cmp(a.name, b.name)
@@ -548,6 +570,10 @@ proc emitRead(c: var Code; schema: Schema; m: Layout; p: ReadPlan) =
     else: c.readValue(f, value(i), 8)
   let indent = if m.fields.len == 0: 6 else: 8
   if m.fields.len != 0: c.line(6, "else:")
+  if schema.opts.tag != "" and schema.opts.content == "":
+    c.line(indent, "case ssPath")
+    c.line(indent, "of " & c.literal(schema.opts.tag) & ": reject(duplicateField, \"duplicate tag\")")
+    c.line(indent, "else: discard")
   if schema.opts.unknown.hasMore:
     let callback = c.hook(schema.opts.unknown, schema.opts, "onUnknownKeys") & "(" & c.literal(schema.name) & ", ssPath)"
     c.checkedAt(schema.opts.unknown, callback, "invalid onUnknownKeys", schema.name, indent)
@@ -580,7 +606,7 @@ proc fieldValue(c: var Code; f: Field; i, indent: int; staged = ""): string =
   result = "takeField(" & v & ", " & c.literal(f.inputs[0]) & ")"
 
 proc infer(c: var Code; m: Layout; choice: Choice; indent: int): string =
-  result = "ssBranch" & $choice.tag
+  result = "ssBranch" & $choice.arms[0].id
   c.line(indent, "var " & result & " = -1")
   var fallback = -1
   for arm in choice.arms:
@@ -620,6 +646,14 @@ proc construct(c: var Code; m: Layout; model: string; indent, start: int;
   # constructor also supplies branch members; never switch a live object.
   for i in start ..< m.choices.len:
     let choice = m.choices[i]
+    if choice.tag < 0:
+      let selected = c.infer(m, choice, indent)
+      c.line(indent, "case " & selected)
+      for arm in choice.arms:
+        c.line(indent, "of " & $arm.id & ":")
+        c.construct(m, model & "." & c.slot(arm.labels[0]), indent+2, i+1, active & @[arm.id], tags, prepared)
+      c.line(indent, "else: reject(invalidValue, \"missing branch evidence\")")
+      return
     let f = m.fields[choice.tag]
     if f.gate notin active: continue
     let selector = if prepared.len != 0: prepared[choice.tag]
@@ -653,7 +687,7 @@ func shareChecks(m: Layout): bool =
   if m.choices.len < 2: return false
   var combinations = 1
   for choice in m.choices:
-    if m.fields[choice.tag].gate != 0: return false
+    if choice.tag < 0 or m.fields[choice.tag].gate != 0: return false
     if combinations < 8:
       var labels = 0
       for arm in choice.arms: labels += arm.labels.len
@@ -754,8 +788,11 @@ proc readRecord(c: var Code; schema: Schema; m: Layout; model: string) =
         c.line(2, "var " & value(i) & " = emptySlot(" & c.slot(f.decl.typ) & ")")
       inc count
   if m.tagPrefix: c.readPrefix(m, count)
-  c.line(2, "ssReader.openRecord()")
-  c.line(2, "var ssIndex = 0")
+  if schema.opts.tag != "" and schema.opts.content == "":
+    c.line(2, "var ssIndex = 1")
+  else:
+    c.line(2, "ssReader.openRecord()")
+    c.line(2, "var ssIndex = 0")
   let spellings = c.emitKeyTable(m)
   c.line(2, "while true:")
   c.emitKey(m, count, spellings)
@@ -782,15 +819,25 @@ proc emitReader(c: var Code; schema: Schema; path: ForwardPath) =
     return
   var names: seq[string] = @[]
   for m in schema.layouts: names.add c.literal(m.wire)
-  c.line(2, "case readVariant(ssReader, [" & names.join(", ") & "])")
+  let tagged = schema.opts.tag != ""
+  let adjacent = schema.opts.content != ""
+  let tag = c.literal(schema.opts.tag)
+  let content = c.literal(schema.opts.content)
+  if tagged:
+    c.line(2, "requireNamed(ssReader)")
+    c.line(2, "case readTag(ssReader, " & tag & ", [" & names.join(", ") & "])")
+  else: c.line(2, "case readVariant(ssReader, [" & names.join(", ") & "])")
   for index, m in schema.layouts:
     c.line(2, "of " & $index & ":")
-    c.line(4, "atPath(" & names[index] & "):")
-    c.base += 4
+    if adjacent: c.line(4, "readContent(ssReader, " & tag & ", " & content & ")")
+    if adjacent or not tagged: c.line(4, "atPath(" & (if adjacent: content else: names[index]) & "):")
+    let offset = if tagged and not adjacent: 2 else: 4
+    c.base += offset
     let ctor = model & "." & c.slot(m.ctor)
     c.readRecord(schema, m, ctor)
-    c.base -= 4
-    c.line(4, "finishVariant(ssReader, " & names[index] & ")")
+    c.base -= offset
+    if adjacent: c.line(4, "finishContent(ssReader, " & tag & ", " & content & ")")
+    elif not tagged: c.line(4, "finishVariant(ssReader, " & names[index] & ")")
   c.line(2, "else: reject(invalidValue, \"unknown variant\")")
 
 proc generate*(dest: var NifBuilder; m: Schema; writing: bool; client: string; path: ForwardPath) =

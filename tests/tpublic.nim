@@ -1,8 +1,10 @@
 import sersir
 
-when declared(closed) or declared(emptySlot) or declared(filled) or declared(present) or declared(takeField) or
-    declared(requireNamed) or declared(ignoreValue) or declared(openVariant) or declared(closeVariant) or
-    declared(readVariant) or declared(finishVariant) or declared(ssWriteBody) or declared(ssReadBody) or
+when declared(tag) or declared(content) or declared(closed) or declared(emptySlot) or declared(filled) or declared(
+    present) or declared(takeField) or declared(requireNamed) or declared(ignoreValue) or declared(openVariant) or
+        declared(closeVariant) or
+    declared(readVariant) or declared(finishVariant) or declared(writeTag) or declared(readTag) or
+    declared(readContent) or declared(finishContent) or declared(ssWriteBody) or declared(ssReadBody) or
     declared(ssDefaultExpr) or declared(ssCheckHook) or declared(ssBindExpr) or declared(ssCheckBinding) or
     declared(ssPrefer) or declared(ssExact) or declared(ssExplicit) or declared(ssLabels) or
     declared(ssExplicitLabels) or declared(NoExact) or

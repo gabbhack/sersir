@@ -148,6 +148,88 @@ type Item {.serde(renameAll(SnakeCase)).} = object
 var input = reader(@[])
 discard decode(input, Item)
 NIM
+reject tagWithoutSum 'sersir: sum layout requires a native sum' <<'NIM'
+import sersir, named
+type Item {.serde(tag("type")).} = object
+  case kind: bool
+  of true: i: int
+  else: discard
+var input = script(@[], @[])
+discard decode(input, Item)
+NIM
+reject explicitFirst 'sersir: put the native sum before explicit case sections' <<'NIM'
+import sersir, named
+type Item {.serde(untagged).} = object
+  case flag: bool
+  of true: i: int
+  else: discard
+  case
+  of A: value: int
+  of B: discard
+var input = script(@[], @[])
+discard decode(input, Item)
+NIM
+reject invalidTag 'sersir: tag requires a nonempty string literal' <<'NIM'
+import sersir, named
+type Item {.serde(tag(7)).} = object
+  case
+  of A: discard
+var input = script(@[], @[])
+discard decode(input, Item)
+NIM
+reject contentOnly 'sersir: content requires tag' <<'NIM'
+import sersir, named
+type Item {.serde(content("data")).} = object
+  case
+  of A: discard
+var input = script(@[], @[])
+discard decode(input, Item)
+NIM
+reject contentCollision 'sersir: tag and content require distinct keys' <<'NIM'
+import sersir, named
+type Item {.serde(tag("data"), content("data")).} = object
+  case
+  of A: discard
+var input = script(@[], @[])
+discard decode(input, Item)
+NIM
+reject conflictingTags 'sersir: untagged conflicts with tag' <<'NIM'
+import sersir, named
+type Item {.serde(untagged, tag("type")).} = object
+  case
+  of A: discard
+var input = script(@[], @[])
+discard decode(input, Item)
+NIM
+reject tagAlias 'sersir: internal tag conflicts with field' <<'NIM'
+import sersir, named
+type
+  Header = object
+    value {.aliases("type").}: string
+  Item {.serde(tag("type")).} = object
+    case
+    of A: header {.flatten.}: Header
+var input = script(@[], @[])
+discard decode(input, Item)
+NIM
+reject untaggedCollision 'sersir: duplicate read name' <<'NIM'
+import sersir, named
+type Item {.serde(untagged).} = object
+  case
+  of A: i {.aliases("j").}: int
+  of B: j: string
+var input = script(@[], @[])
+discard decode(input, Item)
+NIM
+reject untaggedEmpty 'sersir: untagged has multiple empty branches' <<'NIM'
+import sersir, named
+type Item {.serde(untagged).} = object
+  case
+  of A: discard
+  of B: discard
+var input = script(@[], @[])
+discard decode(input, Item)
+NIM
 reject baseCollision 'sersir: duplicate read name' <<'NIM'
 import sersir, packed
 type

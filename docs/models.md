@@ -51,6 +51,64 @@ except SerdeFailure as e: panic diagnostic(e).message
 - The writer matches the active constructor by symbol. The reader selects
   the layout before decoding. No speculative payload reads.
 
+### Choose a named sum layout
+
+For a native `case`, choose the representation on the type. The default
+stays external. Put `tag` and `content` inside the direction marker or
+`serdeOptions` so they never shadow adapter procedures. For round trips,
+each emitted field name must select its own field and branch on input.
+This table uses `renameAll(CamelCase)` throughout.
+
+| Options | Wire for `Circle(radius: 10)` | How the reader selects a constructor |
+|---|---|---|
+| None beyond naming | `{"circle":{"radius":10}}` | One constructor key |
+| `tag("type")` | `{"type":"circle","radius":10}` | First field, then the rest of the same record |
+| `tag("type"), content("data")` | `{"type":"circle","data":{"radius":10}}` | First field, then one payload record |
+| `untagged` | `{"radius":10}` | Disjoint field names |
+
+```nim
+import sersir, sersir_json
+import std/assertions
+
+type Shape {.serde(tag("type"), content("data"), renameAll(CamelCase)).} = object
+  case
+  of Circle: radius: int
+  of Point: discard
+
+try:
+  let shape = fromJson("""{"type":"circle","data":{"radius":10}}""", Shape)
+  case shape
+  of Circle(r): assert r == 10
+  of Point(): assert false
+  assert toJson(Shape.Point()) == """{"type":"point","data":{}}"""
+except SerdeFailure as failure:
+  panic diagnostic(failure).message
+```
+
+- **Internal and adjacent** layouts require the tag **first**. Its value
+  is the styled constructor name. The reader rejects an earlier key before
+  consuming its value. Use an [explicit selector](#case-objects-case-kind-k)
+  for an unordered internal tag. The new options require `namedFields`
+  and reject positional formats with `unsupportedValue`.
+- With both kinds of `case` in one object, put the native sum first.
+  Nimony `e5cbbd77` checks only the first `case` for named constructors.
+- Use distinct, nonempty string literals for `tag` and `content`. Naming
+  styles leave these keys unchanged. An internal tag reserves its key
+  across aliases and flattened fields. An adjacent envelope has exactly
+  two keys, in order. Even a unit constructor carries a payload record.
+  Shared fields and unknown-key policy belong to the payload.
+- **Untagged** sums use the [same evidence rules](annotations.md#untagged)
+  as inferred selectors. Each branch has its own field spellings and one
+  constructor. Shared fields provide no evidence. At most one empty branch
+  can serve as the fallback. Conflicting evidence always gives
+  `invalidValue`. With no evidence the reader needs a fallback.
+- Error paths follow wire keys. For the circle above, a bad tag is at
+  `/type`. A bad radius is at `/data/radius` for the adjacent layout and
+  `/radius` for internal and untagged layouts.
+
+See the [layout tests](../tests/tsumlayouts.nim) for explicit registration,
+flattened payloads, defaults, aliases and malformed input.
+
 ## Case objects: `case kind: K`
 
 ```nim
