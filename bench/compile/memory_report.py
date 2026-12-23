@@ -42,8 +42,10 @@ def validate_meta(meta):
     if meta['checks'] != CHECKS or meta['phases'] != PHASES or meta['nimony'] != NIMONY:
         raise ValueError('Different fixture or compiler; use the matching harness')
     versions = meta['versions']
-    if not isinstance(versions, dict) or list(versions) not in (['single'], ['before', 'after']):
+    if not isinstance(versions, dict) or list(versions) not in (['single'], ['before', 'after'], ['before', 'after', 'layouts']):
         raise ValueError('Unexpected versions')
+    if 'layouts' in versions and versions['layouts'] != versions['after']:
+        raise ValueError('Different pins for manual and annotated models')
     for pins in versions.values():
         if not isinstance(pins, dict) or pins.keys() != BASE.keys() or not all(
                 re.fullmatch('[0-9a-f]{40}', str(pin)) for pin in pins.values()):
@@ -105,6 +107,10 @@ def read_run(root):
             build_evidence(folder, 'check', config)
             validate_check(transcript(folder, 'check', config), key[2])
             commands = [line.split()[0] for line in (folder / 'commands').read_text().splitlines() if line.strip()]
+            if 'layouts' in meta['versions']:
+                for command in (folder / 'commands').read_text().splitlines():
+                    if '.build ' in command and ('-d:sersirLayouts ' in command) != (key[0] == 'layouts'):
+                        raise ValueError(f'Wrong layout: {command}')
             names = ['check.build', 'check']
             if mode == 'counted':
                 names.append('control-core-flat')
