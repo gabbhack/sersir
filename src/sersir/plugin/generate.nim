@@ -83,7 +83,9 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
     of "ssReadBody": dest.bindSym "ssReadBody"
     of "ssForwarder":
       dest.withTree PragmaP, n.info: dest.bindSym "ssForwarder"
-    of "ssIsForwarder": libraryCall("ssIsForwarder")
+    of "ssHasMarker": libraryCall("ssHasMarker")
+    of "ssForwarderMarker": dest.bindSym "ssForwarder"
+    of "framedPresence": dest.bindSym "framedPresence"
     of "absentOnly": libraryCall("absentOnly")
     of "emptySlots": dest.bindSym "emptySlots"
     of "supplied": dest.bindSym "supplied"
@@ -295,9 +297,13 @@ proc cycleGuard(c: var Code; path: ForwardPath; m: Layout; writing: bool): strin
       call = "serialize(ssWriter, " & c.slot(receiver) & ")"
     else:
       call = "deserialize(ssReader, " & c.slot(f.decl.typ) & ")"
-    test.add "(when ssIsForwarder(" & call & "): "
-  test.add "true" & repeat(" else: false)", path.steps.len)
-  if path.optional: return "(when compiles(ssReader.consumesPresence()): false else: " & test & ")"
+    test.add "(when ssHasMarker(" & call & ", ssForwarderMarker): "
+  # Inspect the actual presence operation only when every codec forwards.
+  # Lack of a framing promise means a present child could see the same token.
+  if path.optional: test.add "not ssHasMarker(ssReader.readPresence(), framedPresence)"
+  else: test.add "true"
+  test.add repeat(" else: false)", path.steps.len)
+  if path.optional: return test
   let first = path.steps[0]
   let direction = if writing: "serialize" else: "deserialize"
   let msg = c.literal("sersir: transparent cannot forward to itself on " & first.opts.label & " (" & direction & " cycle)")

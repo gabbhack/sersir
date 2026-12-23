@@ -111,7 +111,7 @@ proc requestFields(node, defs, generic: NifCursor; origin: string; visited, miss
 
 proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   let op = pluginName(input)
-  if op == "ssIsForwarder": return isForwarder(input)
+  if op == "ssHasMarker": return hasMarker(input)
   if op == "ssCheckBinding": return checkBinding(input, defs)
   if op == "ssBindExpr": return resolveExpr(input, defs)
   if op in ["deriveSerde", "deriveSerialize", "deriveDeserialize"]:

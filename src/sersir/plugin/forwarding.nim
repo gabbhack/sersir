@@ -2,7 +2,6 @@
 ## same value without consuming it. Check the concrete declarations first;
 ## only a closed path needs overload resolution in the client.
 import plugins, schema, markers
-from sersir/codecs import ssForwarder
 from std/opt import Opt
 
 type
@@ -82,22 +81,24 @@ proc forwarding*(root: Schema; self: SymId; refs: int; defs: NifCursor; origin, 
       if missing.len != 0: return
       field = forwardedField(typ, defs, hierarchy, origin, direction)
 
-proc isForwarder*(input: NifCursor): NifBuilder =
+proc hasMarker*(input: NifCursor): NifBuilder =
   # `typed` gives the selected specialization. Ask sem for its signature,
-  # including custom pragmas, rather than guessing by name or module.
+  # including custom pragmas. The generator binds the untyped marker to
+  # a library symbol; carry that exact symbol through both plugin calls.
   let arg = callArgs(input)
+  var marker = arg
+  skip marker
   result = createTree()
   if arg.exprKind == CallX and arg.firstChild.kind == Symbol:
     result.withTree CallX, input.info:
-      result.bindSym "ssIsForwarder"
+      result.bindSym "ssHasMarker"
       result.withTree CallX, input.info:
         result.bindSym "typeof"
         result.addSubtree arg.firstChild
+      result.addSubtree marker
     return
-  if arg.typeKind == ProctypeT:
-    var marker = createTree()
-    marker.bindSym "ssForwarder"
-    let sym = snapshot(marker).symId
+  if arg.typeKind == ProctypeT and marker.kind == Symbol:
+    let sym = marker.symId
     for part in arg.children:
       if part.otherKind == PragmasU:
         for p in part.children:
