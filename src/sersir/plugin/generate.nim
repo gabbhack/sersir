@@ -6,7 +6,7 @@ import binding
 import schema
 import markers, forwarding
 from sersir/codecs import ssForwarder
-import sersir/[layout, protocol]
+import sersir/[layout, protocol, keys, keyplan]
 
 type Code = object
   base: int
@@ -269,6 +269,11 @@ proc writeValue(c: var Code; m: Layout; f: Field; indent: int) =
     c.checked(f, call, "missing serialize codec", indent)
     c.line(indent, call)
 
+proc fieldKey(c: var Code; indent: int; index, key: string) =
+  let args = "(" & index & ", " & key & ")"
+  c.line(indent, "when compiles(ssWriter.writeStaticField" & args & "): ssWriter.writeStaticField" & args)
+  c.line(indent, "else: ssWriter.writeField" & args)
+
 proc writeRecord(c: var Code; m: Layout; tag = "") =
   if m.namedOnly: c.line(2, "requireNamed(ssWriter)")
   for i in 1 .. m.gates: c.line(2, "var " & gate(i) & " = false")
@@ -299,7 +304,7 @@ proc writeRecord(c: var Code; m: Layout; tag = "") =
       if f.opts.noWrite: continue
       let key = c.literal(f.output)
       c.line(2, "atPath(" & key & "):")
-      c.line(4, "ssWriter.writeField(" & $index & ", " & key & ")")
+      c.fieldKey(4, $index, key)
       c.writeValue(m, f, 4)
       inc index
     c.line(2, "ssWriter.endRecord()")
@@ -324,7 +329,7 @@ proc writeRecord(c: var Code; m: Layout; tag = "") =
     let key = c.literal(f.output)
     c.line(2, "if ssWrite" & $i & ":")
     c.line(4, "atPath(" & key & "):")
-    c.line(6, "ssWriter.writeField(ssIndex, " & key & ")")
+    c.fieldKey(6, "ssIndex", key)
     c.writeValue(m, f, 6)
     c.line(4, "inc ssIndex")
   c.line(2, "ssWriter.endRecord()")
@@ -384,7 +389,7 @@ proc emitWriter(c: var Code; schema: Schema; path: ForwardPath) =
       c.line(4, "ssWriter.beginRecord(2)")
       c.line(4, "writeTag(ssWriter, " & c.literal(schema.opts.tag) & ", " & c.literal(m.wire) & ")")
     c.line(4, "atPath(" & name & "):")
-    if tagged: c.line(6, "ssWriter.writeField(1, " & name & ")")
+    if tagged: c.fieldKey(6, "1", name)
     else: c.line(6, "openVariant(ssWriter, " & name & ", " & $index & ")")
     c.base += 4
     c.writeRecord(m)
@@ -395,6 +400,16 @@ proc emitWriter(c: var Code; schema: Schema; path: ForwardPath) =
 type Spelling = tuple[name: string, slot: int]
 func compareNames(a, b: Spelling): int = cmp(a.name, b.name)
 
+proc intTable(c: var Code; name: string; values: openArray[int]) =
+  var items: seq[string] = @[]
+  for x in values: items.add $x
+  c.line(2, "const " & name & " = [" & items.join(", ") & "]")
+
+func plainIdentifier(key: string): bool =
+  for ch in key:
+    if ch notin {'a'..'z', 'A'..'Z', '0'..'9', '_', '-', '.'}: return false
+  result = true
+
 proc emitKeyTable(c: var Code; m: Layout): int =
   # Sort spellings, not slots. Keep aliases distinct for precise error paths.
   var entries: seq[Spelling] = @[]
@@ -404,20 +419,44 @@ proc emitKeyTable(c: var Code; m: Layout): int =
   if entries.len == 0: return 0
   entries.sort(compareNames)
   var literals: seq[string] = @[]
-  var slots: seq[string] = @[]
-  for entry in entries:
+  var names: seq[string] = @[]
+  var slots: seq[int] = @[]
+  # The hint is independent of the wire index: resume after any matched
+  # slot, even if a field was gated out, aliased or omitted by a predicate.
+  var order = newSeq[int](m.fields.len + 1)
+  for i in 0 ..< order.len: order[i] = -1
+  for i, entry in entries:
     literals.add c.literal(entry.name)
-    slots.add $entry.slot
+    names.add entry.name
+    slots.add entry.slot
+    if entry.name == m.fields[entry.slot].output and plainIdentifier(entry.name):
+      order[entry.slot] = i
   c.line(2, "const ssNames = [" & literals.join(", ") & "]")
-  c.line(2, "const ssSlots = [" & slots.join(", ") & "]")
+  c.intTable("ssSlots", slots)
+  c.intTable("ssOrder", order.toOpenArray(1, order.len - 1))
+  c.line(2, "var ssExpected = " & $order[0])
+  c.intTable("ssLookup", makePlan(names))
   result = entries.len
 
-proc emitKey(c: var Code; m: Layout; count, spellings: int) =
+proc emitKey(c: var Code; m: Layout; count, spellings: int; canSkip: bool) =
   let n = if m.tagPrefix: "ssCount" else: $count
   c.line(4, "var ssSlot = -1")
   c.line(4, "var ssPath = \"\"")
   if spellings != 0:
-    c.line(4, "when compiles(ssReader.nextKnownField(ssIndex, ssNames)):")
+    let planned = "ssReader.nextPlannedField(ssIndex, ssNames, ssExpected, ssLookup, " & $canSkip & ", ssPath)"
+    c.line(4, "when compiles(" & planned & "):")
+    c.line(6, "let ssMatch = " & planned)
+    c.line(6, "if ssMatch == " & $PlanEnd & ": break")
+    if canSkip:
+      c.line(6, "if ssMatch == " & $PlanSkipped & ":")
+      c.line(8, "inc ssIndex")
+      c.line(8, "continue")
+    c.line(6, "if not (ssMatch == " & $PlanUnknown & "):")
+    c.line(8, "if ssMatch < 0 or " & $spellings & " <= ssMatch: reject(invalidValue, \"invalid schema key index\")")
+    c.line(8, "ssSlot = ssSlots[ssMatch]")
+    c.line(8, "ssExpected = ssOrder[ssSlot]")
+    c.line(8, "ssPath = ssNames[ssMatch]")
+    c.line(4, "elif compiles(ssReader.nextKnownField(ssIndex, ssNames)):")
     c.line(6, "case ssReader.nextKnownField(ssIndex, ssNames)")
     c.line(6, "of NoField(): break")
     c.line(6, "of ByName(ssUnknown): ssPath = ssUnknown")
@@ -847,14 +886,15 @@ proc readRecord(c: var Code; schema: Schema; m: Layout; model: string) =
         c.line(2, "var " & value(i) & " = emptySlot(" & c.slot(f.decl.typ) & ")")
       inc count
   if m.tagPrefix: c.readPrefix(m, count)
-  if schema.opts.tag != "" and schema.opts.content == "":
+  let internal = schema.opts.tag != "" and schema.opts.content == ""
+  if internal:
     c.line(2, "var ssIndex = 1")
   else:
     c.line(2, "ssReader.openRecord()")
     c.line(2, "var ssIndex = 0")
   let spellings = c.emitKeyTable(m)
   c.line(2, "while true:")
-  c.emitKey(m, count, spellings)
+  c.emitKey(m, count, spellings, not (internal or schema.opts.strict or schema.opts.unknown.hasMore))
   c.emitRead(schema, m, p)
   c.line(2, "ssReader.closeRecord()")
   if p.batch: c.constructBatch(m, model, p)
