@@ -18,7 +18,6 @@ when necessary. Read conversions accept a consuming input such as
 the caller retains the model. Never retain a view into a temporary value.
 Names follow the [model-module lookup rules](annotations.md#hooks).
 
-
 ```nim
 import sersir, sersir_json
 import std/assertions
@@ -50,7 +49,10 @@ except SerdeFailure as failure:
   model-typed default, never a conversion. Construct the selected branch,
   check its fields in declaration order, then run model checks base first.
   This includes missing options and excluded inputs with defaults. A missing
-  required field or malformed input stops construction before validation.
+  required field or malformed member prevents validation of that record.
+  A nested value may already have passed its checks. Validation also runs
+  before the adapter checks for trailing data. Keep callbacks free of side
+  effects that would need to be rolled back.
 - **Output.** Check the model first, then each emitted field immediately
   before projection or serialization. A skipped or inactive field emits
   nothing. Discard a failed writer. A stream can already contain a prefix.
