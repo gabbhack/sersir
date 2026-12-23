@@ -75,3 +75,21 @@ type
     proc nextKey(d: var Self; index, count: int): bool {.raises: SerdeFailure.}
     proc nextValue(d: var Self; index: int) {.raises: SerdeFailure.}
     proc closeMap(d: var Self) {.raises: SerdeFailure.}
+
+type DecodeLimits* = object
+  ## Depth counts open containers. An item is one field, map pair or element.
+  ## Sizes count bytes, including decoded UTF-8 bytes for string keys.
+  maxDepth*: int = 128
+  maxItems*: int = high(int)
+  maxTotalItems*: int = high(int)
+  maxStringBytes*: int = high(int)
+  maxBinaryBytes*: int = high(int)
+  maxInputBytes*: int = high(int)
+
+const DefaultDecodeLimits* = DecodeLimits()
+
+proc checkLimits*(limits: DecodeLimits) {.raises: SerdeFailure.} =
+  ## Zero is a real limit. Reject invalid policy even for an empty message.
+  if limits.maxDepth < 0 or limits.maxItems < 0 or limits.maxTotalItems < 0 or
+      limits.maxStringBytes < 0 or limits.maxBinaryBytes < 0 or limits.maxInputBytes < 0:
+    reject(invalidValue, "negative decode limit")

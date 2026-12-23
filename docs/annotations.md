@@ -321,5 +321,5 @@ its selector.
 - `skipSerializeIf`, directional exclusion and `untagged` require the optional
   `namedFields(adapter)` capability. Packed returns `unsupportedValue` for
   those layouts. Symmetric exclusion removes a slot in both directions.
-- Discarding a value requires `skipValue(var reader)`. Adapters set their
+- Discarding a value requires `skipValue(var reader)`. See the [shared decode limits](limits.md). Adapters set their
   own depth limits and must reject malformed skipped values.
