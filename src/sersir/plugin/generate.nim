@@ -88,6 +88,7 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
     of "ssForwarderMarker": dest.bindSym "ssForwarder"
     of "framedPresence": dest.bindSym "framedPresence"
     of "convertValue": libraryCall("convertValue")
+    of "selfConversion": libraryCall("selfConversion")
     of "absentOnly": libraryCall("absentOnly")
     of "emptySlots": dest.bindSym "emptySlots"
     of "supplied": dest.bindSym "supplied"
@@ -228,7 +229,7 @@ proc conversion(c: var Code; opts: Options; value: string; reading: bool): strin
 
 proc guardConversion(c: var Code; expr, parent, label: string) =
   let msg = c.literal("sersir: model conversion cannot use itself as the wire type on " & label)
-  c.line(2, "when typeof(" & expr & ") is typeof(" & parent & "): {.error: " & msg & ".}")
+  c.line(2, "when selfConversion(typeof(" & expr & "), typeof(" & parent & "), selfConversion): {.error: " & msg & ".}")
 
 proc convertedInput(c: var Code; opts: Options; unframed: bool): string =
   let typ = c.slot(c.bindings.wireType(opts))

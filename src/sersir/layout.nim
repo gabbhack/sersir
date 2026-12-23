@@ -2,6 +2,13 @@
 import std/opt
 import sersir/[protocol, codecs]
 
+# Test identity in both directions because a subtype can have its own codec.
+# Pass the closed overload set through each optional layer to keep lookup local.
+template selfConversion*[A, B](wire: typedesc[A]; model: typedesc[B]; recurse: untyped): bool =
+  A is B and B is A
+template selfConversion*[A, B](wire: typedesc[Opt[A]]; model: typedesc[B]; recurse: untyped): bool =
+  recurse(A, B, recurse)
+
 template convertValue*[A, B](op: proc (value: A): B): untyped =
   ## The callback type checks that a plain conversion cannot raise.
   op
