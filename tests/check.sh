@@ -11,7 +11,7 @@ compiler=${NIMONY:-nimony}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 run() { "$compiler" --silentMake --path:"$PWD/src" --path:"$PWD/tests" --nimcache:"$tmp/cache" "$@"; }
-for test in tests/t*.nim; do
+for test in tests/t*.nim tests/compiler/tnimony.nim; do
   echo "$test"
   run check "$test"
   if "$semantic"; then continue; fi
