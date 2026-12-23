@@ -1,5 +1,6 @@
 ## Only the model declarations, never same-named client symbols, control the wire.
-import sersir, named, packed, std/[assertions, result]
+import checkcalls
+import sersir, named, packed, std/assertions
 from bindmodels import Item, Preset, Row, Pred, Box
 
 const settings = Preset(n: 99)
@@ -14,24 +15,24 @@ type Tag = object
 type Offset[T] = object
 
 var d = script(@[], @[])
-let item = decode(d, Item).get(default(Item))
+let item = must(decode(d, Item))
 assert item.member == 7 and item.plus == 3
 assert item.nested == 14 and item.explicit == 3
 assert item.prefix == -7 and item.infix == 7
 assert item.construct == 7 and item.specialized == 5
 assert item.overloaded == 3
 var w: KeyWriter
-assert encode(w, Pred(n: 0)).get(@["bad"]) == @[]
+assert must(encode(w, Pred(n: 0))) == @[]
 var outp: PackedWriter
-assert encode(outp, Row(n: 1)).get(@[]) == @[2'u8]
+assert must(encode(outp, Row(n: 1))) == @[2'u8]
 var input = reader([2'u8])
-assert decode(input, Row).get(default(Row)).n == 1
+assert must(decode(input, Row)).n == 1
 
 var missing = script(@[], @[])
-let box = decode(missing, Box[int, 4]).get(default(Box[int, 4]))
+let box = must(decode(missing, Box[int, 4]))
 assert box.field == 5 and box.size == 4
 var boxKeys: KeyWriter
-assert encode(boxKeys, box).get(@[]) == @["size"]
+assert must(encode(boxKeys, box)) == @["size"]
 
 # Exercise local private specializations and all directional hooks.
 proc put[T](v: T; w: var PackedWriter) {.untyped, raises: SerdeFailure.} = serialize(w, v + 3)
@@ -43,8 +44,8 @@ type
   Policy {.serde(onUnknownKeys(report[int])).} = object
     id: int
 var sink: PackedWriter
-assert encode(sink, Directional(n: 1)).get(@[]) == @[4'u8]
+assert must(encode(sink, Directional(n: 1))) == @[4'u8]
 var source = reader([4'u8])
-assert decode(source, Directional).get(default(Directional)).n == 1
+assert must(decode(source, Directional)).n == 1
 var extra = script(@["x"], @[1])
-assert decode(extra, Policy).error(default(SerdeError)).kind == unknownField
+assert rejected(decode(extra, Policy)).kind == unknownField

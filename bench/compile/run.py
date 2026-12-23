@@ -24,9 +24,9 @@ from cases import DIRECTIONS, PROBES, PROJECTS, SCALE, formats, project, scale
 
 HERE = Path(__file__).resolve().parent
 PINS = {
-    'sersir': '8a346ae6bf0bee7fcfed1ef52d382f4bc753ac85',
-    'sersir_json': 'b09a919781dcef4c82d8685fc956ae7c676e11a9',
-    'sersir_msgpack': 'a135e879d24aceaad19e116cd18002b05063d072',
+    'sersir': '04bd9c8718e2cd415cfd23434e9f70331131fe33',
+    'sersir_json': 'dee690a24fd93d781e7d66ad1a7637ca4a903ec2',
+    'sersir_msgpack': '10e800b4807b3c09a75a87f027ece8dbb9b6b243',
 }
 NIMONY = 'e5cbbd7794d574cfa4be22057ba1f9c851d80b74'
 TOOLS = 'pluginbuild nimsem hexer dceLive dceEmit arkham lengc cc link'.split()
@@ -64,8 +64,6 @@ def export_sources(work, roots, paths=('src', 'tests'), pins=PINS):
 def setup(args, work, pins):
     compiler = pinned_compiler()
     export_sources(work, vars(args), pins=pins)
-    # The JSON repository fixture imports this sibling.
-    shutil.copyfile(work / 'sersir_json/tests/sumtypes.nim', work / 'sumtypes.nim')
     cmd = [str(compiler), '--silentMake', '--profile', '--report',
            '--parallelBuild:' + str(args.jobs), '--nimcache:' + str(work / 'build'),
            '--stdcache:' + str(work / 'std'), *['--path:' + k + '/src' for k in pins]]
@@ -179,7 +177,11 @@ def cycle(case, cold, measure):
         shutil.rmtree('std')
     if case.startswith('test-'):
         repo = 'sersir_json' if case == 'test-json' else 'sersir_msgpack'
-        shutil.copyfile(repo + '/tests/tmodels.nim', 'app.nim')
+        tests = Path(repo) / 'tests'
+        shutil.copyfile(tests / 'tmodels.nim', 'app.nim')
+        shutil.copyfile(tests / 'checkcalls.nim', 'checkcalls.nim')
+        if case == 'test-json':
+            shutil.copyfile(tests / 'sumtypes.nim', 'sumtypes.nim')
         measure('clean', [])
         return
     domain, app, transport = project(case)
@@ -301,7 +303,7 @@ def add_roots(parser):
 
 def add_revisions(parser, core_default):
     add_roots(parser)
-    parser.add_argument('--base-ref', help='paired core baseline (default: merged 0.2)')
+    parser.add_argument('--base-ref', help='paired core baseline (default: Protocol 2 pin)')
     parser.add_argument('--core-ref', default=core_default, help='core revision (default: %(default)s)')
     parser.add_argument('--json-ref', default=PINS['sersir_json'], help='JSON revision for both sides')
     parser.add_argument('--msgpack-ref', default=PINS['sersir_msgpack'], help='MessagePack revision for both sides')

@@ -35,8 +35,8 @@ type
 
 proc localSettings*() =
   var empty = script(@[], @[])
-  case decode(empty, Record)
-  of Ok(m):
+  try:
+    let m = decode(empty, Record)
     assert m.member == 7 and m.amount == 3 and m.named == 4
     assert m.own.cents == 7
-  of Err(e): assert false, e.message
+  except SerdeFailure as failure: panic diagnostic(failure).message

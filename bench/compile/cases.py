@@ -30,7 +30,7 @@ def formats(case):
     return FORMATS['both'] if case in ('local', 'split') else FORMATS.get(case, ())
 
 
-def project(case):
+def project(case, *, raises=True):
     """Keep the same two modules, model declarations and construction in controls."""
     domain = DOMAIN
     if case in ('plain', 'tiny', 'parser', 'core'):
@@ -50,6 +50,14 @@ echo page.items.len
 '''
     calls = ''
     for fmt in formats(case):
+        if raises:
+            calls += f'''try:
+  let wire = to{fmt}(page)
+  let p = from{fmt}(wire, Page[Order])
+  echo wire.len, ":", p.items[0].items[0].units
+except SerdeFailure as e: echo diagnostic(e).message
+'''
+            continue
         calls += f'''case to{fmt}(page)
 of Ok(wire):
   case from{fmt}(wire, Page[Order])
@@ -116,8 +124,9 @@ def scale(case):
             continue
         for f in FORMATS[fmt]:
             if writing:
-                code += f'discard to{f}(x{i})\n'
+                code += f'try: discard to{f}(x{i})\nexcept SerdeFailure as e: panic diagnostic(e).message\n'
             if kind not in ('write', 'widewrite'):
                 empty = '"{}"' if f == 'Json' else "[0x80'u8]"
-                code += f'discard from{f}({empty}, {name})\n'
+                # Intentionally empty wire: this measures specialization, not a round trip.
+                code += f'try: discard from{f}({empty}, {name})\nexcept SerdeFailure: discard\n'
     return header, code

@@ -27,6 +27,8 @@ jobs:
       - uses: ./sersir/.github/actions/nimony
         with:
           track: ${{ matrix.mode == 'latest' && 'latest' || 'pinned' }}
+      - if: matrix.mode == 'pinned'
+        run: python3 sersir/bench/compile/test_memory.py
       - if: matrix.mode != 'bench'
         run: sersir/tools/ci.sh test sersir
       - if: matrix.mode == 'bench'
@@ -45,13 +47,13 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: gabbhack/sersir_json
-          ref: c85045caf8b17aeca562e3e8895fb1c57d70f78c
+          ref: 38b5d7fcd039a0908501beb7ebb4f8c8a5470c02
           path: sersir_json
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: gabbhack/sersir_msgpack
-          ref: 671ca2f624ce1004d7b5f564337c8980b6a26a28
+          ref: 3a6db719be3a9ea435c6c89be977fe7e1fe89739
           path: sersir_msgpack
           persist-credentials: false
       - uses: ./sersir/.github/actions/nimony

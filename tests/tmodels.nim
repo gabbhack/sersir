@@ -1,4 +1,5 @@
-import std/[assertions, result, opt]
+import checkcalls
+import std/[assertions, opt]
 import sersir
 from packed import PackedWriter, reader
 from sumtypes import Envelope
@@ -65,62 +66,60 @@ type
 let child = Child[string](baseId: 7, names: @["A"], value: "x", active: true, secret: "hidden")
 let error = Message[string, bool].Failure(id: 1, code: 2, reason: true, time: 3)
 var w = default(PackedWriter)
-let bytes = encode(w, error).get(@[])
+let bytes = must(encode(w, error))
 assert bytes == @[2'u8, 1, 2, 1, 3]
 var d = reader(bytes)
-let unpacked = decode(d, Message[string, bool])
-assert unpacked.isOk
-case unpacked.get(default(Message[string, bool]))
+let unpacked = must(decode(d, Message[string, bool]))
+case unpacked
 of Failure(code, reason): assert code == 2 and reason
 else: assert false
 var bad = reader(@[3'u8])
-assert decode(bad, Message[string, bool]).error(default(SerdeError)).kind == invalidValue
+assert rejected(decode(bad, Message[string, bool])).kind == invalidValue
 var short = reader(@[1'u8, 2, 5, 65])
-assert decode(short, Message[string, bool]).error(default(SerdeError)).path == "/Received/msg"
+assert rejected(decode(short, Message[string, bool])).path == "/Received/msg"
 
 # Positional case objects put active selectors before the record payload.
 # For `Many` the second flag precedes the string from the first branch.
 var writer = default(PackedWriter)
 let multi = Many(a: false, y: "a", b: false, z: 7)
-let multiBytes = encode(writer, multi).get(@[])
+let multiBytes = must(encode(writer, multi))
 assert multiBytes == @[0'u8, 0, 1, 97, 7]
 var packedReader = reader(multiBytes)
-let restored = decode(packedReader, Many)
-assert restored.isOk
-assert restored.get(default(Many)).y == "a" and restored.get(default(Many)).z == 7
+let restored = must(decode(packedReader, Many))
+assert restored.y == "a" and restored.z == 7
 var selected = reader(@[1'u8, 0, 1, 120])
-let inner = decode(selected, Nested)
-assert inner.isOk and inner.get(default(Nested)).hi == "x"
+let inner = must(decode(selected, Nested))
+assert inner.hi == "x"
 var unselected = reader(@[0'u8, 17])
-assert decode(unselected, Nested).get(default(Nested)).plain == 17
+assert must(decode(unselected, Nested)).plain == 17
 var job = reader(@[4'u8, 100, 111, 110, 101, 2])
-assert decode(job, Job[int]).get(default(Job[int])).kind == done
+assert must(decode(job, Job[int])).kind == done
 var inferred = reader(@[1'u8])
-assert decode(inferred, Event).error(default(SerdeError)).kind == unsupportedValue
+assert rejected(decode(inferred, Event)).kind == unsupportedValue
 
 # Parent order and generic substitution must agree on both adapters.
 var childWriter = default(PackedWriter)
-let childBytes = encode(childWriter, child).get(@[])
+let childBytes = must(encode(childWriter, child))
 assert childBytes == @[7'u8, 1, 1, 65, 1, 1, 120]
 var childReader = reader(childBytes)
-let fromBytes = decode(childReader, Child[string])
-assert fromBytes.isOk and fromBytes.get(default(Child[string])).value == "x"
+let fromBytes = must(decode(childReader, Child[string]))
+assert fromBytes.value == "x"
 
 # Bind constructors in the module that defines them, not the client.
 let envelope = [2'u8, 41]
 var cross = reader(envelope)
-case decode(cross, Envelope[int])
-of Ok(value):
+try:
+  let value = decode(cross, Envelope[int])
   var output = default(PackedWriter)
-  assert encode(output, value).get(@[]) == @[2'u8, 41]
-of Err(problem): assert false, problem.message
+  assert must(encode(output, value)) == @[2'u8, 41]
+except SerdeFailure as failure: panic diagnostic(failure).message
 let tree = Tree[int].Branch(first: Tree[int].Leaf(item: 2), second: Tree[int].Leaf(item: 3))
 var treeWriter = default(PackedWriter)
-let treeWire = encode(treeWriter, tree).get(@[])
+let treeWire = must(encode(treeWriter, tree))
 assert treeWire == @[1'u8, 0, 2, 0, 3]
 var treeReader = reader(treeWire)
-case decode(treeReader, Tree[int])
-of Ok(copy):
+try:
+  let copy = decode(treeReader, Tree[int])
   var output = default(PackedWriter)
-  assert encode(output, copy).get(@[]) == treeWire
-of Err(problem): assert false, problem.message
+  assert must(encode(output, copy)) == treeWire
+except SerdeFailure as failure: panic diagnostic(failure).message

@@ -1,6 +1,7 @@
 ## Same small positional fixture, with optional heterogeneous map framing.
+import checkcalls
 import sersir/maps
-import std/[tables, assertions, result]
+import std/[tables, assertions]
 include packed
 
 proc beginMap*(s: var PackedWriter; n: int) {.raises: SerdeFailure.} = s.beginSeq(n)
@@ -24,28 +25,28 @@ proc readKey*(d: var PackedReader; xs: Counts): int = panic "readKey"
 var counts = initTable[int, seq[int]]()
 counts[5] = @[1, 2]
 var w = default(PackedWriter)
-let buf = encode(w, counts).get(@[])
+let buf = must(encode(w, counts))
 assert buf == @[1'u8, 250, 5, 251, 2, 1, 2, 252]
 var d = reader(buf)
-assert decode(d, Counts).get(default(Counts)).getOrDefault(5, @[]) == @[1, 2]
+assert must(decode(d, Counts)).getOrDefault(5, @[]) == @[1, 2]
 let bad = [1'u8, 250, 5, 0, 0, 252]
 var marker = reader(bad)
-assert decode(marker, Counts).error(default(SerdeError)).path == "/0/value"
+assert rejected(decode(marker, Counts)).path == "/0/value"
 let twice = [2'u8, 250, 5, 251, 0, 250, 5, 251, 0, 252]
 var duplicate = reader(twice)
-let e = decode(duplicate, Counts).error(default(SerdeError))
+let e = rejected(decode(duplicate, Counts))
 assert e.kind == duplicateField and e.path == "/1/key"
 var negative = default(PackedWriter)
 var badKey = initTable[int, seq[int]]()
 badKey[-1] = @[]
-assert encode(negative, badKey).error(default(SerdeError)).path == "/0/key"
+assert rejected(encode(negative, badKey)).path == "/0/key"
 
 import sersir/conformance
-proc pack[T: Serializable[PackedWriter]](x: T): Result[seq[byte], SerdeError] {.untyped.} =
+proc pack[T: Serializable[PackedWriter]](x: T): seq[byte] {.untyped, raises: SerdeFailure.} =
   var s = default(PackedWriter)
   result = encode(s, x)
-proc unpack[T: Deserializable[PackedReader]](input: openArray[byte]; t: typedesc[T]):
-    Result[T, SerdeError] {.untyped.} =
+proc unpack[T: Deserializable[PackedReader]](input: openArray[byte]; t: typedesc[T]): T {.untyped,
+    raises: SerdeFailure.} =
   var d = reader(input)
   result = decode(d, T)
 let one = @[1'u8, 250, 5, 251, 2, 1, 2, 252]

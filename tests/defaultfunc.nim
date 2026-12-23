@@ -17,8 +17,8 @@ type
 
 proc local*() =
   var empty = script(@[], @[])
-  case decode(empty, Flags)
-  of Ok(m):
+  try:
+    let m = decode(empty, Flags)
     assert m.implicit and m.explicit and not m.builtin and m.factory
     assert m.discarded and m.ignored
-  of Err(e): assert false, e.message
+  except SerdeFailure as failure: panic diagnostic(failure).message

@@ -25,12 +25,15 @@ type
 
 deriveDeserialize(ByKey)
 var r = script(@[], @[])
-case decode(r, BySlot)
-of Ok(x): assert x.n == 42
-of Err(e): assert false, e.message
-case decode(r, ByKey)
-of Ok(x): assert x.n == 42
-of Err(e): assert false, e.message
-case decode(r, Parameters)
-of Ok(x): assert x.n == 9 and x.m == 48
-of Err(e): assert false, e.message
+try:
+  let x = decode(r, BySlot)
+  assert x.n == 42
+except SerdeFailure as failure: panic diagnostic(failure).message
+try:
+  let x = decode(r, ByKey)
+  assert x.n == 42
+except SerdeFailure as failure: panic diagnostic(failure).message
+try:
+  let x = decode(r, Parameters)
+  assert x.n == 9 and x.m == 48
+except SerdeFailure as failure: panic diagnostic(failure).message
