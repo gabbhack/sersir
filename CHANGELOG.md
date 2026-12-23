@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### 0.4d · Native sum layouts
+
+- Keep external tags by default. Choose [internal, adjacent or untagged](docs/models.md#choose-a-named-sum-layout)
+  for named formats. The reader needs the tag first or disjoint field names.
+- Check tag collisions, duplicate fields and ambiguous evidence. Positional
+  adapters keep ordinal tags and reject named-only layouts.
+
 ### 0.4c · Record layouts
 
 - Add [transparent wrappers and flattened value records](docs/annotations.md#transparent-wrappers-and-flat-records)

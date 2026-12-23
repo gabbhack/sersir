@@ -365,6 +365,23 @@ outer record alone knows whether a key is unknown. A nullable or variant
 container would need a separate presence or selection rule, so it is not
 inferred from a subset of its fields. See the [layout contract](docs/annotations.md#transparent-wrappers-and-flat-records).
 
+### Single-pass sums
+
+The [layout matrix](docs/models.md#choose-a-named-sum-layout) depends on
+when the reader can identify a value's codec. Two native constructors may
+use the same payload key with different types or hooks. A leading tag
+selects one constructor before either codec runs. An internal tag consumes
+index zero of the payload record. An adjacent tag opens a two-field
+envelope and keeps the payload record intact. Accepting a late tag for
+arbitrary payloads would require saving input or trying multiple codecs.
+
+Untagged constructors share the explicit case reader's typed slots, alias
+checks and branch evidence. Each spelling identifies one field statically.
+The plugin binds an inferred branch to its constructor symbol and builds
+that constructor once. It rejects ambiguous schemas at instantiation.
+Positional adapters have no keys to inspect and retain the default ordinal
+layout. These choices need no new adapter operations.
+
 ### Generated readers
 
 Readers stage fields in `FieldSlot[T]`. Missing is distinct from present

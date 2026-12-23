@@ -87,7 +87,7 @@ proc closeVariant*[S: Serializer](s: var S) {.untyped, raises: SerdeFailure.} =
 proc namedTag(key: string; names: openArray[string]): int {.raises: SerdeFailure.} =
   for i in 0 ..< names.len:
     if names[i] == key: return i
-  atPath(key): reject(invalidValue, "unknown constructor")
+  reject(invalidValue, "unknown constructor")
 
 proc ordinalTag(tag: int64; names: openArray[string]): int {.raises: SerdeFailure, inline.} =
   if tag < 0 or tag >= int64(names.len): reject(invalidValue, "unknown constructor index")
@@ -102,7 +102,8 @@ proc readVariant*[D: Deserializer](d: var D; names: openArray[string]): int {.un
   when compiles(d.namedFields()):
     d.openRecord()
     case d.nextField(0, 1)
-    of ByName(key): result = namedTag(key, names)
+    of ByName(key):
+      atPath(key): result = namedTag(key, names)
     else: reject(missingField, "expected constructor name")
   else: result = ordinalTag(d.readInt(), names)
 
@@ -112,3 +113,41 @@ proc finishVariant*[D: Deserializer](d: var D; name: string) {.untyped, raises: 
     of NoField(): d.closeRecord()
     of ByName(key): extraTag(name, key)
     else: reject(invalidValue, "unexpected constructor index")
+
+# A named tag selects the codec before any payload value can be consumed.
+proc writeTag*[S: Serializer](s: var S; tag, name: string) {.untyped, raises: SerdeFailure.} =
+  atPath(tag):
+    s.writeField(0, tag)
+    s.writeString(name)
+
+proc expectKey(field: FieldKey; expected, previous: string) {.raises: SerdeFailure.} =
+  case field
+  of ByName(key):
+    if key == expected: return
+    atPath(key):
+      if previous == "": reject(invalidValue, "expected the tag first")
+      if key == previous: reject(duplicateField, "duplicate tag")
+      reject(unknownField, "expected the content key")
+  of NoField(): missing(expected)
+  of ByIndex(i): reject(invalidValue, "expected a named field")
+
+proc readTag*[D: Deserializer](d: var D; tag: string; names: openArray[string]): int {.untyped, raises: SerdeFailure.} =
+  d.openRecord()
+  expectKey(d.nextField(0, 0), tag, "")
+  atPath(tag): result = namedTag(d.readString(), names)
+
+proc readContent*[D: Deserializer](d: var D; tag, content: string) {.untyped, raises: SerdeFailure.} =
+  expectKey(d.nextField(1, 2), content, tag)
+
+proc checkEnd(field: FieldKey; tag, content: string) {.raises: SerdeFailure.} =
+  case field
+  of NoField(): discard
+  of ByName(key):
+    atPath(key):
+      if key == tag or key == content: reject(duplicateField, "duplicate envelope field")
+      reject(unknownField, "unexpected envelope field")
+  of ByIndex(i): reject(invalidValue, "expected a named field")
+
+proc finishContent*[D: Deserializer](d: var D; tag, content: string) {.untyped, raises: SerdeFailure.} =
+  checkEnd(d.nextField(2, 2), tag, content)
+  d.closeRecord()
