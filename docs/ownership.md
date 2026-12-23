@@ -93,3 +93,37 @@ observable. These are instrumented microbenchmarks, not throughput guarantees.
 The [Packed fixture](../bench/codecs.nim) compares both registration forms on
 four fields with a short inline label. It also measures writes to a growing
 output sequence. Do not extrapolate to longer text, escaped data or errors.
+
+## Reuse a writer buffer
+
+For repeated messages use `toJsonInto(output, value)` with a `var string` or
+`toMsgPackInto(output, value)` with a `var seq[byte]`. Supply a separate
+destination. Consume the previous message before replacing it. The writer
+takes the emptied buffer and returns its storage on success. A failure
+leaves an empty destination and preserves the structured error. There is
+no capacity guarantee. For spans pass the whole document and keep its
+source separate from the destination.
+
+Run `tools/ci.sh bench ../sersir_json` and `tools/ci.sh bench ../sersir_msgpack`
+with the [integration revisions](../.github/workflows/ci.yml). The following
+counts held on both C and native for seven batches of 10,000 writes after
+warm-up on Nimony `e5cbbd77`. Each adapter uses its own fixed record.
+The runners check the result and fail on any allocation in the reused path.
+
+| Record | Fresh output, allocator calls | Reused output, allocator calls |
+|---|---:|---:|
+| JSON | 210,000 | 0 |
+| MessagePack | 280,000 | 0 |
+
+A growing message, shared string storage or a custom codec can still
+allocate. The JSON stream reader also reuses its scalar buffer and lends
+plain text to `readChars` until the callback returns. It still copies bytes
+from the refill buffer. Escaped text can require separate storage.
+
+The MessagePack reader now initializes a checked cursor with `out`.
+Inspection of release code on Linux amd64 found that C eliminated a
+whole-cursor copy. Native still copied the temporary. Do not infer native
+speedups from the parameter mode. See the [earlier error propagation
+study](../bench/compile/propagation.md) for the cost of switching to
+`.raises` and the [benchmark method](../bench/compile/memory.md) for matched
+memory manager comparisons.

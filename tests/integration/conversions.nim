@@ -21,3 +21,17 @@ fails(fromMsgPack(msg, seq[Endpoint]), "/0/port")
 let bad = @[Endpoint(number: 0)]
 fails(toJson(bad), "/0/number")
 fails(toMsgPack(bad), "/0/number")
+
+template failedWrite(call: untyped; output: untyped) {.untyped.} =
+  try:
+    call
+    panic "expected conversion failure"
+  except SerdeFailure as failure:
+    let err = diagnostic(failure)
+    assert err.kind == outOfRange and err.message == "invalid port"
+    assert err.path == "/0/number" and output.len == 0
+
+var text = "old output"
+var bytes = @[1'u8]
+failedWrite(toJsonInto(text, bad), text)
+failedWrite(toMsgPackInto(bytes, bad), bytes)
