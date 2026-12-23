@@ -1,4 +1,6 @@
-## Optional adapter fast path for a fixed schema. Never store a borrowed key.
+## Optional fast path for named readers. Implement `nextKnownField` to
+## consume one key and its separator and match the decoded key before moving
+## the cursor. Return `NoField()` at the end of the record.
 import sersir/protocol
 
 func compare(key: openArray[char]; name: string): int =
@@ -8,9 +10,9 @@ func compare(key: openArray[char]; name: string): int =
   result = key.len - name.len
 
 func matchField*(key: openArray[char]; names: openArray[string]): FieldKey =
-  ## `names` is a strictly byte-sorted, compile-time list, including aliases.
-  ## The index names the spelling, not the destination slot. Unknown keys
-  ## must survive the next read (diagnostics and onUnknownKeys).
+  ## Search a byte-sorted, unique list of accepted names including aliases.
+  ## `ByIndex` is the spelling index, not the field ordinal. `ByName` owns an
+  ## unknown spelling for diagnostics and hooks. No slice escapes the call.
   var first = 0
   var last = names.len
   while first < last:

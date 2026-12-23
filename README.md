@@ -1,43 +1,40 @@
 # Sersir
 
-**1.0 release candidate** · [Compatibility and upgrades](docs/release.md) ·
-[Compiler support](docs/compiler.md)
+Sersir is a serialization library for [Nimony](https://github.com/nim-lang/nimony).
+Define a model once and read or write it in three formats without building an intermediate tree.
 
-Define a Nimony model once. Read and write it in three separate
-adapters without building an intermediate tree.
+**1.0 release candidate** · [Compatibility](docs/release.md) · [Compiler support](docs/compiler.md)
 
-| Package | Choose it for | Schema on the wire |
+| Adapter | Best for | Fields |
 |---|---|---|
-| [JSON](https://github.com/gabbhack/sersir_json) | UTF-8 messages or blocking streams | Named fields |
-| [MessagePack](https://github.com/gabbhack/sersir_msgpack) | Typed binary messages with native bytes | Named fields |
-| [Sersir Postcard](https://github.com/gabbhack/sersir_postcard) | Compact binary messages between peers with the same schema | Counted positional fields |
+| [JSON](https://github.com/gabbhack/sersir_json) | UTF-8 messages and blocking streams | Named |
+| [MessagePack](https://github.com/gabbhack/sersir_msgpack) | Binary messages with native byte strings | Named |
+| [Sersir Postcard](https://github.com/gabbhack/sersir_postcard) | Compact messages between peers with the same schema | Positional |
 
-## Read and write JSON
+## Try JSON
 
-Save this as `example.nim`. It accepts an old key, fills in a missing count
-and writes the current field names.
+Save this as `example.nim`. The reader accepts the old key `name` and defaults
+missing visits to zero. The writer emits the current field names.
 
 ```nim
 import std/syncio
 import sersir, sersir_json
 
-type User {.serde(renameAll(SnakeCase)).} = object
-  firstName {.aliases("name", SnakeCase).}: string
+type User {.serde.} = object
+  firstName {.aliases("name").}: string
   visits {.defaultValue: 0.}: int
 
-let input = """{"name":"Ada"}"""
 try:
-  let user = fromJson(input, User)
+  let user = fromJson("""{"name":"Ada"}""", User)
   echo toJson(user)
 except SerdeFailure as failure:
   let e = diagnostic(failure)
   echo e.path, ": ", e.message
 ```
 
-Output: `{"first_name":"Ada","visits":0}`
+Output: `{"firstName":"Ada","visits":0}`
 
-Use [Nimony](https://github.com/nim-lang/nimony) 0.6.5 (tested on Linux amd64,
-revision `e5cbbd77`). From the directory containing `example.nim`:
+With Nimony 0.6.5 (`e5cbbd77`, Linux x86-64), run from the same directory:
 
 ```sh
 gh repo clone gabbhack/sersir
@@ -45,77 +42,21 @@ gh repo clone gabbhack/sersir_json
 nimony c -r --path:sersir/src --path:sersir_json/src example.nim
 ```
 
-Already have the checkouts? Point `--path` at each `src` directory.
-For binary data use `sersir_msgpack` with `toMsgPack(user)` or
-`sersir_postcard` with `toPostcard(user)`. Sersir Postcard defines its own
-dialect. It makes no wire compatibility guarantee with Rust Postcard. See the
-[three-format example](tests/integration/positional/reading.nim).
+For binary output, import the corresponding adapter and call `toMsgPack(user)`
+or `toPostcard(user)`. [See one model in all three formats](tests/integration/positional/reading.nim).
+Sersir Postcard does not guarantee wire compatibility with Rust Postcard.
 
-## Register a model
+## Model defaults
 
-Use a marker on your own type. If you cannot edit the declaration, register
-it after the fact. **Choose one form per direction.**
+- Use `{.serde.}` on your type or `deriveSerde(User)` for an existing type. [Choose one per direction](docs/annotations.md).
+- Named readers skip unknown keys and reject duplicate known keys. Defaults apply only to missing fields.
+- Registering a model in its own module includes private fields. Use `skipped` or `skipPrivate` to exclude them.
+- Set finite [decode limits](docs/limits.md) for untrusted input. Use owned data by default; borrowing is experimental.
 
-| Need | On the type | After the declaration or import |
-|---|---|---|
-| Write and read | `{.serde.}` | `deriveSerde(User)` |
-| Write only | `{.serialize.}` | `deriveSerialize(User)` |
-| Read only | `{.deserialize.}` | `deriveDeserialize(User)` |
+## Guides
 
-```nim
-import sersir
+Run `tools/ci.sh docs` with Nimony and open `nimcache/docs/sersir.html` for the API reference.
 
-type
-  Point = object
-    x, y: int
-  Box[T] = object
-    item: T
-
-deriveSerde(Point, Box)  # all Box[T]; use Box[int] to select just one
-```
-
-- **Named records.** Both forms skip unknown fields by default. To reject
-  extras use `{.serde(denyUnknownFields).}` or `{.denyUnknownFields.}` with
-  `deriveSerde`. Fields are required unless optional, skipped or given a
-  default. Defaults never hide malformed input. Repeating a known field,
-  even under another alias, is an error.
-- **Positional records.** Sersir Postcard requires the exact active record
-  width. Defaults cannot replace absent slots.
-- **Private fields.** Registering a model in its own module includes them. Exclude secrets
-  with `skipped`, `skipSerializing` or `skipPrivate`. For an imported type,
-  register in its own module if the codec needs private access.
-- **Limits.** Pass [`DecodeLimits`](docs/limits.md) to bound nested input,
-  cumulative items, text, binary payloads and the full message.
-- **Errors.** Calls return values directly. Propagate `{.raises: SerdeFailure.}`
-  or catch it and use `diagnostic(failure)` for an owned kind, message and
-  path (e.g. `/users/2/visits`). No partial model escapes.
-
-Import `sersir` where you define **and** use models. The compiler checks a
-schema when you first use that direction. On Nimony 0.6.5 put type options
-inside one marker, as in the example above.
-
-Use [transparent wrappers and flat records](docs/annotations.md#transparent-wrappers-and-flat-records)
-when `Id(value: 7)` should be just `7`, or `header.id` should be a key
-of the enclosing record. Neither operation creates an extra wire level.
-
-## Next steps
-
-See [upgrading to 1.0](docs/release.md#upgrade-a-service) and the
-[roadmap](docs/roadmap.md) for compiler and backend support.
-
-| Goal | Start here |
-|---|---|
-| Rename keys, omit fields, use custom codecs | [Annotations](docs/annotations.md) |
-| Model variants, generics and inheritance | [Model layouts](docs/models.md) |
-| Validate a model or convert a wire type | [Validation and conversions](docs/conversions.md) |
-| Bound untrusted input | [Decode limits](docs/limits.md) |
-| Avoid copying text and bytes | [Ownership](docs/ownership.md) |
-| Serialize `Table[K,V]` or process arrays item by item | [Maps and series](DESIGN.md#collections-and-streaming) |
-| Measure build time, latency and allocations | [Benchmarks](bench/compile/README.md) · [Generated readers](DESIGN.md#generated-readers) |
-| Write a format adapter | [Protocol 2](DESIGN.md) · [Conformance tests](docs/conformance.md) |
-
-Built-in codecs cover booleans, integers, floats on capable adapters, strings,
-ordinal enums, `Opt`, sequences, arrays and tuples. Borrowed documents are
-experimental. Use owned fields unless the input outlives the result.
-
-For local tests, CI and research guidelines see [Contributing](CONTRIBUTING.md).
+- [Annotations and hooks](docs/annotations.md) · [Variants and generics](docs/models.md) · [Validation and conversions](docs/conversions.md)
+- [Maps and streaming](docs/design.md#collections-and-streaming) · [Ownership and buffer reuse](docs/ownership.md) · [Benchmarks](bench/compile/README.md)
+- [Write an adapter](docs/design.md#implement-an-adapter) · [Conformance tests](docs/conformance.md) · [Contributing](CONTRIBUTING.md)

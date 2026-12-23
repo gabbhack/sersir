@@ -1,4 +1,7 @@
-## Dynamic tables. Object fields are names; map keys are values.
+## Import `sersir/maps` alongside `sersir` for `std/tables.Table[K,V]`.
+## String keys prefer named records. All other keys require native map
+## support; they are never converted to strings. Missing capabilities raise
+## `unsupportedValue`.
 import std/tables
 import sersir/[protocol, codecs]
 include dispatch
@@ -32,6 +35,7 @@ proc writeMap[S: MapSerializer; K: Keyable and Serializable[S]; T: Serializable[
 
 proc serialize*[S: Serializer; K: Keyable and Serializable[S]; T: Serializable[S]](
     s: var S; x: Table[K, T]) {.untyped, raises: SerdeFailure.} =
+  ## Write one pair per entry. Table iteration order is not canonical.
   when K is string:
     when compiles(s.namedFields()):
       closed(writeNamed[S, T])(s, x)
@@ -79,6 +83,9 @@ proc readMap[D: MapDeserializer; K: Keyable and Deserializable[D]; T: Deserializ
 
 proc deserialize*[D: Deserializer; K: Keyable and Deserializable[D]; T: Deserializable[D]](
     d: var D; t: typedesc[Table[K, T]]): Table[K, T] {.untyped, raises: SerdeFailure.} =
+  ## Reject duplicate keys before decoding the repeated value.
+  ## Named paths use the actual key. Native map paths use `/i/key` and
+  ## `/i/value`, where `i` is the zero-based pair index.
   when K is string:
     when compiles(d.namedFields()): return closed(readNamed[D, T])(d)
   when D is MapDeserializer: result = closed(readMap[D, K, T])(d)

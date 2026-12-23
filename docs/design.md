@@ -6,24 +6,17 @@ visitor hierarchy, format switch, global registry or compulsory allocation.
 
 ## Compatibility boundary
 
-See the [1.0 guide](docs/release.md) for supported imports, ownership
-exceptions and schema upgrades.
+See the [1.0 guide](release.md) for supported imports, ownership
+exceptions and wire compatibility.
 
 `SersirProtocolVersion` is the integer **2**. It versions the source contract,
 not the compiler, binary ABI, a package release or an encoded payload. Nothing
-inserts this number into messages. Pin an adapter to the protocol it tests:
-
-```nim
-import sersir/protocol
-when SersirProtocolVersion != 2:
-  {.error: "This adapter requires Sersir Protocol 2".}
-```
-
-Check at adapter import, not just in tests. Bind `encode`, `decode`,
+inserts this number into messages. [Check the version](../src/sersir/protocol.nim)
+at adapter import, not just in tests. Bind `encode`, `decode`,
 `decodeBorrowed`, `readSeries` and `writeSeries` before passing models or
 callback state. In Nimony even a type-only import can bring competing
 operations into lookup. Explicit type parameters alone do not close a call.
-Use a private identity template like [closed](src/sersir/dispatch.nim) on
+Use a private identity template like [closed](../src/sersir/dispatch.nim) on
 the specialization, e.g. `closed(decode[Reader, T])(d, T)`. Keep `serialize`,
 `deserialize` and adapter events (including finalizers) open.
 
@@ -35,7 +28,7 @@ Within this version:
   contract and an unchanged fallback for existing adapters. Do not silently
   reinterpret a method, change a path or add a required hook.
 - Bump the protocol before incompatible changes. Test reader and writer
-  independently with [conformance fixtures](docs/conformance.md).
+  independently with [conformance fixtures](conformance.md).
 
 `sersir/derive`, `sersir/layout`, generated symbols and `sersir/plugin/*` are implementation
 details. Borrowed document APIs are experimental. A model or adapter change
@@ -47,14 +40,14 @@ at its own boundary.
 
 | Module | Responsibility | Replace without changing |
 |---|---|---|
-| [errors](src/sersir/errors.nim) | Failure channel, owned diagnostics, paths | Wire layout |
-| [protocol](src/sersir/protocol.nim) | Structural concepts, field events | Model declarations |
-| [numbers](src/sersir/numbers.nim), [codecs](src/sersir/codecs.nim) | Scalars, options, collections, scoped reads | Framing and I/O |
-| [core](src/sersir/core.nim) | One message → value or `SerdeFailure` | Nested codecs |
-| [borrow](src/sersir/borrow.nim), [binary](src/sersir/binary.nim) | One input borrow, checked spans and byte-backed text | Owned decoding |
-| [derive](src/sersir/derive.nim) | Type markers, explicit registration | Schema and code generation |
-| [layout](src/sersir/layout.nim) | Generated slots, variant and capability helpers | Schema analysis |
-| [keys](src/sersir/keys.nim), [series](src/sersir/series.nim), [maps](src/sersir/maps.nim) | Optional extensions | Baseline adapter contract |
+| [errors](../src/sersir/errors.nim) | Failure channel, owned diagnostics, paths | Wire layout |
+| [protocol](../src/sersir/protocol.nim) | Structural concepts, field events | Model declarations |
+| [numbers](../src/sersir/numbers.nim), [codecs](../src/sersir/codecs.nim) | Scalars, options, collections, scoped reads | Framing and I/O |
+| [core](../src/sersir/core.nim) | One message → value or `SerdeFailure` | Nested codecs |
+| [borrow](../src/sersir/borrow.nim), [binary](../src/sersir/binary.nim) | One input borrow, checked spans and byte-backed text | Owned decoding |
+| [derive](../src/sersir/derive.nim) | Type markers, explicit registration | Schema and code generation |
+| [layout](../src/sersir/layout.nim) | Generated slots, variant and capability helpers | Schema analysis |
+| [keys](../src/sersir/keys.nim), [series](../src/sersir/series.nim), [maps](../src/sersir/maps.nim) | Optional extensions | Baseline adapter contract |
 
 `protocol` imports only `errors`. `core` adds codecs and message boundaries.
 `sersir` exposes the model API, `core` and `borrow`. The NIF plugin runs
@@ -62,43 +55,19 @@ at compile time. Neither the core nor generated code imports an adapter.
 A format package imports Sersir, not another format. Keep file handles,
 stream buffers, text policies and concrete entry points in that package.
 
-## Import boundaries
-
-| Import | Audience and exports |
-|---|---|
-| `sersir` | Models: [annotations](docs/annotations.md), `deriveSerde`, `deriveSerialize`, `deriveDeserialize`, `encode`, `decode`, `decodeBorrowed`, `SerdeFailure`, `diagnostic`. |
-| Same import | Codecs: `serialize`, `deserialize`, `readChars`, `readByteSlice`, the protocol and [span/document operations](docs/ownership.md). No blanket `std` exports. |
-| `sersir/protocol` | Adapters: version, `DecodeLimits`, `DefaultDecodeLimits`, `checkLimits`, `framedPresence`, `UnknownCount`, `FieldKey`, `Serializer`, `Deserializer`, `Encoder`, `Decoder`, `Serializable`, `Deserializable`, `MapSerializer`, `MapDeserializer`, `ErrorKind`, `SerdeError`, `SerdeFailure`, `reject`, `diagnostic`, `atPath`. No model generator. |
-| `sersir/keys` | Named adapters use `matchField`. |
-| `sersir/binary` | Byte-oriented adapters share `chars` and text span lookup on a byte document. |
-| `sersir/maps`, `sersir/series` | Opt-in collection overloads and traversal. |
-| `sersir/conformance` | Adapter tests: [public fixture checks](docs/conformance.md), model API and maps. |
-
+See the [public imports](release.md#choose-a-boundary) for the supported API.
 `derive` exports two predicates for generic concept lookup, excluded from the
 facade. Generated skeletons bind implementation symbols at definition time;
 ordinary value codecs and adapter operations use open overload resolution.
 An explicit `deserWith` selects both the witness and its operations in the
-model module. See [hooks](docs/annotations.md#hooks).
+model module. See [hooks](annotations.md#hooks).
 
 ## Implement a model
 
 Declare overloads beside the nominal type. Clients importing `sersir` can
-import the type without naming its overloads. Tested with [UserId](tests/models.nim) and [sums](tests/sumtypes.nim).
+import the type without naming its overloads. Tested with [UserId](../tests/models.nim) and [sums](../tests/sumtypes.nim).
 
-```nim
-import sersir
-
-type Id* = distinct int
-
-proc serialize*[S: Serializer](s: var S; id: Id) {.raises: SerdeFailure.} =
-  if int(id) <= 0: reject(invalidValue, "expected positive id")
-  serialize(s, int(id))
-
-proc deserialize*[D: Deserializer](d: var D; t: typedesc[Id]): Id {.raises: SerdeFailure.} =
-  let n = deserialize(d, int)
-  if n <= 0: reject(invalidValue, "expected positive id")
-  result = Id(n)
-```
+See the [manual codec example](../src/sersir/core.nim) for a `distinct` ID.
 
 Pass adapters as `var`. Do not call `encode`, `decode` or `finish*` inside
 a field hook. Call `serialize` / `deserialize` exactly once per child. A
@@ -107,7 +76,7 @@ object codec that might expose unregistered private fields.
 
 ## Implement an adapter
 
-The [concept declarations](src/sersir/protocol.nim) are normative. Export
+The [concept declarations](../src/sersir/protocol.nim) are normative. Export
 procedures beside the adapter type; use `raises: SerdeFailure` or a subset.
 
 | Value | `Serializer` | `Deserializer` |
@@ -134,19 +103,12 @@ and consumer side effects cannot be rolled back.
 
 ### Optional capabilities
 
-Detected at specialization time. Omit an operation to select its fallback.
-
-| Operation | Semantics / fallback |
-|---|---|
-| `{.framedPresence.}` on `readPresence` | Every successful call consumes framing, even for a present child. Never mark a peek. See [recursive options](#structural-annotations). |
-| `namedFields(adapter)` | Named layouts, external sum tags and string-keyed tables. Absent → positional. |
-| `skipValue(var d)` | Consume and validate one unknown child. Absent → `unsupportedValue` if a skip is needed. |
-| `nextKnownField(var d, i, names)` | Resolve a spelling without retaining a token. Absent → `nextField`. |
-| `writeUInt(uint64)` / `readUInt()` | Otherwise use checked nonnegative `int64`; never wrap. |
-| `writeFloat(x)` / `readFloat(F)` | Preserve the requested width. Absent → `unsupportedValue`. Format defines its non-finite policy. |
-| `writeChars(slice)` / `applyChars(consume)` | Otherwise materialize a string. |
-| `writeBytes(slice)` / `readBytes()` / `applyBytes(consume)` | Otherwise use a sequence of unsigned bytes. Both directions must agree on layout. |
-| `readTextSpan()` / `readByteSpan()` | Relative to the exact input of `decodeBorrowed`; reject unavailable or transformed data. |
+The [protocol reference](../src/sersir/protocol.nim) lists the optional
+operations and their fallbacks. Specialization selects them at compile time.
+Both directions must agree on layout, including native byte strings.
+`readTextSpan` and `readByteSpan` return offsets into the exact input of
+`decodeBorrowed`; reject unavailable or transformed data. Never mark a peek
+with `framedPresence` (see [recursive options](#structural-annotations)).
 
 ### Native maps
 
@@ -163,7 +125,7 @@ concepts extend the baseline without changing existing adapters.
 
 Both children are ordinary values. Framing hooks never read or write a child.
 Indices count **pairs**, starting at zero. A named object key remains a string,
-even on adapters whose maps accept other types. See the [framing test](tests/tmaps.nim).
+even on adapters whose maps accept other types. See the [framing test](../tests/tmaps.nim).
 
 ### Generated key dispatch
 
@@ -180,7 +142,7 @@ from `sersir/keys` or an equivalent lookup:
 
 No key borrow crosses a cursor mutation. Decoding an escaped name, handling
 an unknown name or building a dynamic map can still allocate. The portable
-fallback uses a generated string `case`. See [named fixtures](tests/named.nim).
+fallback uses a generated string `case`. See [named fixtures](../tests/named.nim).
 
 ## Collections and streaming
 
@@ -198,17 +160,17 @@ fallback uses a generated string `case`. See [named fixtures](tests/named.nim).
   not an entire message. The caller owns `state`, the cursor and finalization.
   `consume(state: var C; item: sink T)` takes each decoded item synchronously;
   `produce(state: var C): T` runs exactly `count` times on success. A failure
-  stops traversal and adds the item index. See [tests](tests/tstandard.nim).
+  stops traversal and adds the item index. See [tests](../tests/tstandard.nim).
 
 ## Derivation and errors
 
-The [typed plugin](src/sersir/plugin/derivecodec.nim) supports two registration
+The [typed plugin](../src/sersir/plugin/derivecodec.nim) supports two registration
 paths. For a marker, a concept checks the requested direction against the
 **resolved pragma symbol**. Its predicate returns a private nominal type.
 The automatic body verifies the marker independently;
 a client procedure of the same name is not a registration. For explicit registration,
 the plugin emits overloads for the listed types. Both paths instantiate the
-same [schema](src/sersir/plugin/schema.nim) and [generator](src/sersir/plugin/generate.nim)
+same [schema](../src/sersir/plugin/schema.nim) and [generator](../src/sersir/plugin/generate.nim)
 for a concrete model, adapter and direction. There is no runtime registry.
 
 Sem can resolve `Alias[int]` to `Payload[int]` or `ref Payload[int]`
@@ -230,7 +192,7 @@ keep the concrete symbol, type and visibility. Substitute concrete arguments
 in expressions, never in labels.
 
 To inspect the compiler input before changing this workaround, run the
-[pragma probe](tests/compiler/custom.nim) from the root with a fresh cache:
+[pragma probe](../tests/compiler/custom.nim) from the root with a fresh cache:
 
 ```sh
 (
@@ -240,13 +202,13 @@ To inspect the compiler input before changing this workaround, run the
 )
 ```
 
-On `e5cbbd77` the [inspection plugin](tests/compiler/nifcheck.nim) prints
+On `e5cbbd77` the [inspection plugin](../tests/compiler/nifcheck.nim) prints
 both field pragmas on `Box[T]` but only `first` on `Box[int]`. Both types
 retain just the first type pragma. Group type options in one marker. Both
 losses are fixed upstream in [Nimony #3606](https://github.com/nim-lang/nimony/pull/3606),
 not on the pin.
 
-[Binding](src/sersir/plugin/binding.nim) keeps syntax as NIF. Per body, a
+[Binding](../src/sersir/plugin/binding.nim) keeps syntax as NIF. Per body, a
 single uninstantiated template asks Nimony for qualified names, including
 lone templates and overloads. Accept `module.f(arg)` only if the answer
 still has the single probe argument. If a value shadows the self-module,
@@ -261,7 +223,7 @@ value outside any overload set. Only routine choices get a non-callable
 first symbol to block lookup in the argument type's module.
 
 Nimony ranks calls in the compiling module. For a foreign model competing
-with `system` or `opt`, [ssPrefer](src/sersir/plugin/probes.nim) checks each
+with `system` or `opt`, [ssPrefer](../src/sersir/plugin/probes.nim) checks each
 group separately. A sole match needs no comparison, regardless of arity.
 If both match, compare each with a no-conversion control. The controls
 cover zero to three arguments and common library labels. Keep the labels
@@ -282,14 +244,14 @@ never runs its default.
 This approximates the module tie-break, not arbitrary declaration scopes.
 In particular, Nimony resolves defaults for omitted object fields at the
 construction site. Use a model-local function to fix that site. See the
-[model factory](tests/callowner.nim) and [client overloads](tests/tcallscope.nim).
+[model factory](../tests/callowner.nim) and [client overloads](../tests/tcallscope.nim).
 
 Only generated syntax goes through the local symbol table. Each `let`,
 `var` and `const` gets a fresh symbol. Bind the initializer before making
 the symbol visible.
 Branches restore shadowed symbols; `when` preserves declarations. Splice
 user nodes without rewriting their identifiers. The same rules apply in
-`compiles` checks and the executable body. See [capture tests](tests/tcapture.nim).
+`compiles` checks and the executable body. See [capture tests](../tests/tcapture.nim).
 
 Internal operations stay in library scope. The generated skeleton uses NIF
 primitives for comparisons, short-circuit logic, increments and local array
@@ -299,10 +261,10 @@ and positional indices against the field count.
 Private names and bound symbols still admit overloads attached to an argument's
 module. Pass only library values to validation, such as the boolean returned by
 `nextElement`. When a call needs a model or adapter, select the specialized
-[callee](src/sersir/dispatch.nim) before supplying arguments, or emit an
+[callee](../src/sersir/dispatch.nim) before supplying arguments, or emit an
 anchored closed choice in generated code. Keep ordinary codecs, including
-whole-collection codecs, and adapter operations open. See the [model](tests/tmodeldispatch.nim)
-and [adapter](tests/tdispatch.nim) controls.
+whole-collection codecs, and adapter operations open. See the [model](../tests/tmodeldispatch.nim)
+and [adapter](../tests/tdispatch.nim) controls.
 
 Fixed layouts have constant widths and indices. Conditional writers evaluate
 predicates once.
@@ -314,7 +276,7 @@ The body forwards one value call, not a complete-message boundary or a
 one-entry record. A successful read supplies the selected constructor
 argument directly. Defaults for excluded fields run only after that call.
 
-[Cycle detection](src/sersir/plugin/forwarding.nim) follows the selected
+[Cycle detection](../src/sersir/plugin/forwarding.nim) follows the selected
 field for one direction, keyed by concrete type symbol and reference depth.
 Only refs before the first object count. A `ref` on a base denotes inheritance,
 not another indirection at the root or at a flattened field.
@@ -331,7 +293,7 @@ Without that guarantee, the wrapper calls `readPresence` once: return
 `none` on absence or raise `unsupportedValue` on presence. Ordinary
 options and custom codecs keep their usual dispatch.
 
-[Packed](tests/packed.nim) marks its reader because both flags consume a byte:
+[Packed](../tests/packed.nim) marks its reader because both flags consume a byte:
 
 ```nim
 import sersir, packed, std/[assertions, opt]
@@ -367,11 +329,11 @@ record machinery with a handwritten flat model. No second reader, replay,
 runtime field list, parent catch-all map or adapter change is needed. The
 outer record alone knows whether a key is unknown. A nullable or variant
 container would need a separate presence or selection rule, so it is not
-inferred from a subset of its fields. See the [layout contract](docs/annotations.md#transparent-wrappers-and-flat-records).
+inferred from a subset of its fields. See the [layout contract](annotations.md#transparent-wrappers-and-flat-records).
 
 ### Single-pass sums
 
-The [layout matrix](docs/models.md#choose-a-named-sum-layout) depends on
+The [layout matrix](models.md#choose-a-named-sum-layout) depends on
 when the reader can identify a value's codec. Two native constructors may
 use the same payload key with different types or hooks. A leading tag
 selects one constructor before either codec runs. An internal tag consumes
@@ -392,18 +354,18 @@ Readers stage fields in `FieldSlot[T]`. Missing is distinct from present
 `none`; neither staging nor extraction needs `default(T)`. Initialize grouped
 slots directly to the inactive branch, not through an open array-element
 default. Constructors select variants without switching a live discriminator.
-See [models](docs/models.md) and [annotations](docs/annotations.md).
+See [models](models.md) and [annotations](annotations.md).
 
-The [generator](src/sersir/plugin/generate.nim) reduces the work **after**
+The [generator](../src/sersir/plugin/generate.nim) reduces the work **after**
 expansion at the cost of a larger host plugin. These thresholds are heuristics,
 not model limits:
 
-- [Wide records](tests/twide.nim) without selectors (16+ fields): finish
+- [Wide records](../tests/twide.nim) without selectors (16+ fields): finish
   defaults, check presence in declaration order, then move values through
-  [non-raising slot operations](src/sersir/layout.nim). Groups of eight or
+  [non-raising slot operations](../src/sersir/layout.nim). Groups of eight or
   more identical built-in numeric or boolean fields share a read and duplicate
   check. Managed values and custom readers keep individual slots.
-- [Independent cases](tests/tchoices.nim) (at least two selectors and eight
+- [Independent cases](../tests/tchoices.nim) (at least two selectors and eight
   combinations): select tags once and share inactive-field checks, defaults
   and presence checks across constructors. Move managed values only in the
   selected branch. The constructor count is still a product. Passing runtime
@@ -412,7 +374,7 @@ not model limits:
 
 Nested cases use recursive selection. Ignored payloads and fields inherited
 through multiple levels keep the direct path to preserve default and error
-order. Compare [first use and cached edits](bench/compile/README.md#cache-protocol)
+order. Compare [first use and cached edits](../bench/compile/README.md#cache-protocol)
 separately from clean builds.
 
 ### Errors
@@ -427,6 +389,6 @@ capabilities use `unsupportedValue`, not a silent conversion. Preserve nested
 paths. Report only the first error; an adapter need not scan past it. On
 truncation the path can depend on whether a length prefix exposes the error.
 Do not replace an invalid present value with a default. Test against fixed
-wire fixtures, not just inverses: [Packed](tests/tprotocol.nim) rejects 128
-for `int8` at `/0/scores/1`; [named records](tests/tnamed.nim) check alias
+wire fixtures, not just inverses: [Packed](../tests/tprotocol.nim) rejects 128
+for `int8` at `/0/scores/1`; [named records](../tests/tnamed.nim) check alias
 collisions, skipped values and unknown keys.

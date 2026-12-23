@@ -3,13 +3,9 @@
 Use a typed conversion when the wire type already has a codec. Use a
 [codec hook](annotations.md#hooks) when you need the adapter itself.
 
-| Option on a model or field | When it runs | Operation |
-|---|---|---|
-| `validate(check)` | After reading, before writing | `check(value)` returns no value. Call `reject` to fail. |
-| `fromWire(Wire, make)` | Read | Read one `Wire`, then call `make(wire)`. |
-| `tryFrom(Wire, make)` | Read | As above, allowing `SerdeFailure`. |
-| `into(project)` | Write | Serialize the result of `project(value)`. |
-| `tryInto(project)` | Write | As above, allowing `SerdeFailure`. |
+Use `fromWire` on input and `into` on output, or `tryFrom` and `tryInto`
+when the conversion can raise `SerdeFailure`. Use `validate` for checks
+that do not change the representation. See the [declarations](../src/sersir/plugin/markers.nim).
 
 `from` is a Nimony keyword. Use `fromWire` for a non-raising conversion.
 Name an ordinary one-argument routine. Specialize generic routines explicitly

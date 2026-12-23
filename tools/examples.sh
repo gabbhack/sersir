@@ -14,10 +14,16 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 count=0
 git ls-files -z '*.md' > "$work/docs"
+if [[ $PWD == "$core" ]]; then git ls-files -z 'src/*.nim' >> "$work/docs"; fi
 while IFS= read -r -d '' doc; do
   # A skipped example can share its line number with a different document.
   dir=$(mktemp -d "$work/doc.XXXXXXXX")
   awk -v dir="$dir" '
+    # Strip only the doc prefix, preserving Nim indentation and source line numbers.
+    FILENAME ~ /[.]nim$/ && !sub(/^[[:space:]]*## ?/, "") {
+      if (start) { print "Broken doc example: " FILENAME ":" NR > "/dev/stderr"; exit 1 }
+      code=""; next
+    }
     /^```(nim|nimony)$/ { start=NR; code=dir "/example" NR; next }
     start && /^```$/ { close(code ".nim"); print start; start=0; next }
     start { print > (code ".nim"); next }

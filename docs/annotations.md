@@ -1,14 +1,8 @@
 # Model annotations
 
-`import sersir` in the model and in code that uses it. Pick **one** row per
-direction. All forms use the same typed NIF generator. An unmarked object
-without registration has no automatic codec.
-
-| Generate | On the type | After the declaration |
-|---|---|---|
-| Both | `{.serde.}` | `deriveSerde(User)` |
-| Write | `{.serialize.}` | `deriveSerialize(User)` |
-| Read | `{.deserialize.}` | `deriveDeserialize(User)` |
+See [registration](../src/sersir.nim) and the [annotation reference](../src/sersir/plugin/markers.nim)
+for the complete API. Here are two equivalent ways to apply a naming style,
+reject unknown fields and omit private ones. Choose one per direction.
 
 Put record options inside the marker. With explicit registration use a
 single type option directly, or group several in `serdeOptions`. The latter
@@ -107,7 +101,7 @@ deriveSerde(Alias[int], Link[int]) # Also registers Payload[int].
 - For a cycle through `Opt`, such as `Chain → Opt[Chain] → Chain`, JSON and
   MessagePack accept null but reject a non-null input with `unsupportedValue`:
   checking presence would leave the same token unread. Readers that consume
-  a flag can mark `readPresence` with [`{.framedPresence.}`](../DESIGN.md#structural-annotations)
+  a flag can mark `readPresence` with [`{.framedPresence.}`](design.md#structural-annotations)
   to read finite chains. Ordinary options and finite writes are unchanged.
 
 **`flatten`** is the only Sersir annotation allowed on the container field.
@@ -139,13 +133,8 @@ leaves, including transparent ones, still use open codecs and adapters.
 
 ## Names
 
-| Annotation | Scope | Effect |
-|---|---|---|
-| `renameAll(SnakeCase)` | Record | Set the default style in both directions. |
-| `renamed("id")` | Field | Set both wire names. |
-| `renameSerialize("new")` | Field | Change only the emitted key. |
-| `renameDeserialize("old")` | Field | Change only the accepted key. |
-| `aliases("login", SnakeCase)` | Field | Accept the declared name and listed alternatives. |
+Use `renamed("id")` for both directions or `renameSerialize("new")` and
+`renameDeserialize("old")` when they must differ.
 
 Field settings override record settings. `aliases` replaces the read side of
 `renameAll`, **not** the write side. Include the output style as an alias when
@@ -170,16 +159,8 @@ The converter splits ASCII capitals, `_` and `-`; it has no acronym dictionary.
 
 ## Presence and visibility
 
-| Annotation | Scope | Effect |
-|---|---|---|
-| `skipped` | Field | Neither write nor load. |
-| `skipSerializing` | Field | Never write; still read. |
-| `skipDeserializing` | Field | Still write; discard input for this key. |
-| `skipSerializeIf(p)` | Field | Omit if `p(value)` returns true. Evaluate once per active field. |
-| `skipPrivate` | Record | Exclude unexported fields in both directions. |
-| `skipPrivateSerializing` | Record | Exclude unexported fields on write. |
-| `skipPrivateDeserializing` | Record | Exclude unexported fields on read. |
-| `defaultValue` | Either | Missing → `default(T)`. With an argument, use a value or `factory[T]()`. |
+Use `skipped` or `skipPrivate` for symmetric exclusion. The directional
+variants and `skipSerializeIf` require named fields.
 
 A field default overrides the record default. Without either, an absent `Opt`
 is `none`, a skipped input field keeps `default(T)`, and other missing fields
@@ -248,12 +229,8 @@ values or map them to a wire type without touching an adapter.
 
 ## Hooks
 
-| Annotation | Scope | Generated operation |
-|---|---|---|
-| `serializeWith(write)` | Field | `write(value, writer)` |
-| `deserializeWith(read)` | Field | `read[FieldType, D](reader)` if available, else `read(reader)` |
-| `deserWith(Codec)` | Field | `serialize(Codec, value, writer)` and `deserialize(Codec, reader)` |
-| `onUnknownKeys(report)` | Record | `report(modelName, key)` before skipping an unknown value |
+See the [hook signatures](../src/sersir/plugin/markers.nim) for `serializeWith`,
+`deserializeWith`, `deserWith` and `onUnknownKeys`.
 
 A field hook handles exactly one **value**, not the key, separator or entire
 message. Use `var S` / `var D` and declare `{.raises: SerdeFailure.}` if needed.
