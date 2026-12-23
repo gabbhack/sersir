@@ -134,6 +134,7 @@ Detected at specialization time. Omit an operation to select its fallback.
 
 | Operation | Semantics / fallback |
 |---|---|
+| `{.framedPresence.}` on `readPresence` | Every successful call consumes framing, even for a present child. Never mark a peek. See [recursive options](#structural-annotations). |
 | `namedFields(adapter)` | Named layouts, external sum tags and string-keyed tables. Absent → positional. |
 | `skipValue(var d)` | Consume and validate one unknown child. Absent → `unsupportedValue` if a skip is needed. |
 | `nextKnownField(var d, i, names)` | Resolve a spelling without retaining a token. Absent → `nextField`. |
@@ -206,14 +207,22 @@ the plugin emits overloads for the listed types. Both paths instantiate the
 same [schema](src/sersir/plugin/schema.nim) and [generator](src/sersir/plugin/generate.nim)
 for a concrete model, adapter and direction. There is no runtime registry.
 
+Sem can resolve `Alias[int]` to `Payload[int]` or `ref Payload[int]`
+before the typed plugin sees it. One syntax pass per explicit `derive*`
+call preserves the family name alongside each specialization. Registration
+checks the named declaration for misplaced `transparent`, but uses the
+resolved type for the overload. Only an `object` or `ref object` owns a
+layout. Aliases of the same type share one overload.
+
 Both paths identify the specializing module by the compiler's `CodecSite[T]`
 instance, not an import name. Internal requests carry the model as a tuple
 typedesc `(T,)` so model routines cannot intercept registration.
 
 The plugin requests semantic type declarations, including specialized
 ancestors and enum selectors. Nimony 0.6.5 can drop a field pragma during
-specialization. Recover annotations from the generic declaration, but keep
-the concrete field symbol, type and visibility. Substitute concrete arguments
+specialization. Match each active field by name and location in the generic
+source, including `when`, `elif` and `else` arms. Recover only its pragmas;
+keep the concrete symbol, type and visibility. Substitute concrete arguments
 in expressions, never in labels.
 
 To inspect the compiler input before changing this workaround, run the
@@ -229,7 +238,9 @@ To inspect the compiler input before changing this workaround, run the
 
 On `e5cbbd77` the [inspection plugin](tests/compiler/nifcheck.nim) prints
 both field pragmas on `Box[T]` but only `first` on `Box[int]`. Both types
-retain just the first type pragma. Group type options in one marker.
+retain just the first type pragma. Group type options in one marker. Both
+losses are fixed upstream in [Nimony #3606](https://github.com/nim-lang/nimony/pull/3606),
+not on the pin.
 
 [Binding](src/sersir/plugin/binding.nim) keeps syntax as NIF. Per body, a
 single uninstantiated template asks Nimony for qualified names, including
@@ -291,6 +302,68 @@ and [adapter](tests/tdispatch.nim) controls.
 
 Fixed layouts have constant widths and indices. Conditional writers evaluate
 predicates once.
+
+### Structural annotations
+
+`transparent` selects one actual field after specialization and inheritance.
+The body forwards one value call, not a complete-message boundary or a
+one-entry record. A successful read supplies the selected constructor
+argument directly. Defaults for excluded fields run only after that call.
+
+[Cycle detection](src/sersir/plugin/forwarding.nim) follows the selected
+field for one direction, keyed by concrete type symbol and reference depth.
+Only refs before the first object count. A `ref` on a base denotes inheritance,
+not another indirection at the root or at a flattened field.
+A hook or a framed codec stops the walk. Only a potential cycle needs a
+second check: inspect the signatures Nimony actually selects for the calls.
+A custom overload breaks the chain. No runtime visited set or depth counter.
+
+An `Opt` ends a write, but a present value need not advance the reader.
+For a cycle through the standard option codec, the plugin inspects the
+selected `readPresence` signature. Only Sersir's `{.framedPresence.}`
+pragma permits recursion. The plugin compares symbols, not names. A
+client overload of `consumesPresence` or a lookalike pragma has no effect.
+Without that guarantee, the wrapper calls `readPresence` once: return
+`none` on absence or raise `unsupportedValue` on presence. Ordinary
+options and custom codecs keep their usual dispatch.
+
+[Packed](tests/packed.nim) marks its reader because both flags consume a byte:
+
+```nim
+import sersir, packed, std/[assertions, opt]
+
+type
+  Base = ref object of RootObj
+  Chain {.serde(transparent).} = ref object of Base
+    next: Opt[Chain]
+
+var input = reader([1'u8, 0])
+try:
+  let chain = decode(input, Chain)
+  case chain.next
+  of Some(child): assert child.next.isNone
+  of None(): panic "missing link"
+except SerdeFailure as failure: panic diagnostic(failure).message
+```
+
+`flatten` is explicit structural access. The plugin batches `needTypes`
+for the next set of annotated declarations, including their bases and generic
+heads. It never follows ordinary field codecs. The schema keeps two views:
+
+- An ordered list of **leaves** feeds the existing collision, dispatch,
+  variant, presence and width logic. Container names never enter a key list.
+- A **constructor tree** indexes those leaves. On write each access follows
+  its own parent chain, including private field authority and base depth at
+  each step. On read each active container contributes one nested constructor
+  in the final expression. Even an empty record has a constructor, not a
+  synthetic slot. The tree exists only inside the plugin.
+
+This costs declaration requests and compile-time bookkeeping, but shares
+record machinery with a handwritten flat model. No second reader, replay,
+runtime field list, parent catch-all map or adapter change is needed. The
+outer record alone knows whether a key is unknown. A nullable or variant
+container would need a separate presence or selection rule, so it is not
+inferred from a subset of its fields. See the [layout contract](docs/annotations.md#transparent-wrappers-and-flat-records).
 
 ### Generated readers
 

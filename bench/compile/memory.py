@@ -21,7 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from cases import project
-from run import HERE, NIMONY, TOOLS, add_roots, commit, export_sources, pinned_compiler, profile
+from run import HERE, NIMONY, TOOLS, add_roots, commit, export_sources, outputs, pinned_compiler, profile
 
 BASE = dict(sersir='972511a900d7f5092fea60a1cdc347bbaf87feb9',
             sersir_json='5dc1052f543586705effe423c3c81c330cb0109f',
@@ -136,6 +136,9 @@ class Build:
         for path in (HERE / 'mm').glob('*.nim'):
             shutil.copyfile(path, self.work / path.name)
         flags = [] if mode == 'debug' else ['-d:release']
+        self.layouts = version == 'layouts'
+        if self.layouts:
+            flags.append('-d:sersirLayouts')
         mm = manager
         if mode == 'counted':
             # Path basenames drive defined(gcName). Include the actual pinned
@@ -183,6 +186,12 @@ class Build:
             raise ValueError(f'{self.key}: build identity mismatch in {self.log / name}')
         return lines
 
+    def sizes(self, name, exe):
+        binary = self.work / exe
+        sizes = outputs(list((self.work / 'build').glob('*.out.nif')))
+        sizes.update(binary_bytes=binary.stat().st_size, sha256=digest(binary))
+        (self.log / (name + '.sizes')).write_text(json.dumps(sizes) + '\n')
+
     def gate(self):
         print('Verify', *self.key, flush=True)
         self.compile('check', 'app.nim', 'runtime')
@@ -193,8 +202,9 @@ class Build:
         if self.mode == 'release':
             # Prime the identical import/model-only consumer. Save its project
             # cache at the same path for each first-codec trial.
+            self.sizes('check', 'runtime')
             shutil.rmtree(self.work / 'build')
-            domain, app, _ = project('imports')
+            domain, app, _ = project('imports', layouts=self.layouts)
             (self.work / 'domain.nim').write_text(domain)
             (self.work / 'client.nim').write_text('import std/syncio\ninclude identity\n' + app)
             self.compile('seed', 'client.nim', 'program')
@@ -204,7 +214,7 @@ class Build:
             shutil.copy2(self.work / 'domain.nim', self.work / 'original')
 
     def builds(self, rep):
-        domain, app, _ = project('both', raises=self.raises)
+        domain, app, _ = project('both', raises=self.raises, layouts=self.layouts)
         cache = self.work / 'build'
         for phase in PHASES:
             if phase in ('clean', 'first'):
@@ -221,6 +231,8 @@ class Build:
             name = f'{rep}-{phase}'
             elapsed, stats = self.compile(name, 'client.nim', 'program')
             validate_build(phase, stats, self.execute(name, 'program'))
+            if phase == 'clean':
+                self.sizes(name, 'program')
             yield dict(case='build/' + phase, elapsed_ns=elapsed)
 
     def sample(self, rep, case, ops):
@@ -232,7 +244,10 @@ class Build:
 def study(args, root):
     compiler = pinned_compiler()
     versions = {}
-    for version in (['before', 'after'] if args.paired else ['single']):
+    arms = ['before', 'after'] if args.paired else ['single']
+    if args.layouts:
+        arms.append('layouts')
+    for version in arms:
         prefix = 'base_' if version == 'before' else ''
         pins = {k: commit(vars(args)[k], vars(args)[prefix + k + '_ref']) for k in BASE}
         versions[version] = pins
@@ -259,7 +274,14 @@ def study(args, root):
                 rng.shuffle(order)
                 for backend, manager, case in order:
                     mode = 'counted' if kind == 'counted' else 'release'
-                    for version in (versions if rep % 2 else reversed(versions)):
+                    order_arms = list(versions)
+                    if args.layouts:
+                        # Rotate which arm goes first in a triplet.
+                        k = (rep - 1) % 3
+                        order_arms = order_arms[k:] + order_arms[:k]
+                    elif rep % 2 == 0:
+                        order_arms.reverse()
+                    for version in order_arms:
                         build = configs[version, backend, manager, mode]
                         rows = build.builds(rep) if kind == 'build' else [build.sample(rep, case, iterations(case, args.ops))]
                         for row in rows:
@@ -282,11 +304,14 @@ def main():
     parser.add_argument('--ops', type=int, default=100000)
     parser.add_argument('--check-only', action='store_true')
     parser.add_argument('--paired', action='store_true', help='alternate two full revision triplets')
+    parser.add_argument('--layouts', action='store_true', help='also measure equivalent projected models on the after pins')
     add_roots(parser)
     for key, name in zip(BASE, ('core', 'json', 'msgpack')):
         parser.add_argument(f'--{name}-ref', dest=key + '_ref', default=BASE[key])
         parser.add_argument(f'--base-{name}-ref', dest='base_' + key + '_ref')
     args = parser.parse_args()
+    if args.layouts and not args.paired:
+        parser.error('--layouts requires --paired')
     for key in BASE:
         field = 'base_' + key + '_ref'
         if vars(args)[field] and not args.paired:

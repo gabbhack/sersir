@@ -1,7 +1,8 @@
 ## Model annotations and explicit registration share one typed NIF generator.
 import sersir/[core, borrow, layout]
 import sersir/plugin/[markers, probes]
-export markers except CodecSite, ssWriteBody, ssReadBody, ssCheckBinding, ssBindExpr
+from sersir/codecs import ssForwarder
+export markers except CodecSite, ssRegister, ssWriteBody, ssReadBody, ssCheckBinding, ssBindExpr, ssHasMarker
 export core, borrow
 
 # Structural concept lookup also considers client procedures. A matching
@@ -33,15 +34,15 @@ type
     proc ssReadFlag(x: Self): Registration
 
 proc serialize*[ssAdapter: Serializer; T: WriteMarked](ssWriter: var ssAdapter; ssObj: T)
-    {.untyped, raises: SerdeFailure.} =
+    {.untyped, ssForwarder, raises: SerdeFailure.} =
   ssWriteBody((T, ), "", CodecSite[T])
 
 proc deserialize*[ssAdapter: Deserializer; T: ReadMarked](ssReader: var ssAdapter; ssType: typedesc[T]): T
-    {.untyped, raises: SerdeFailure.} =
+    {.untyped, ssForwarder, raises: SerdeFailure.} =
   ssReadBody((T, ), "", CodecSite[T])
 
 # Register named types, generic families or individual specializations.
-# Emit only the requested overloads; instantiate bodies on demand.
-template deriveSerde*(models: varargs[typed]) {.plugin: "plugin/derivecodec".}
-template deriveSerialize*(models: varargs[typed]) {.plugin: "plugin/derivecodec".}
-template deriveDeserialize*(models: varargs[typed]) {.plugin: "plugin/derivecodec".}
+# Preserve the name of a specialized alias for the typed ssRegister call.
+template deriveSerde*(models: varargs[untyped]) {.plugin: "plugin/derivecodec".}
+template deriveSerialize*(models: varargs[untyped]) {.plugin: "plugin/derivecodec".}
+template deriveDeserialize*(models: varargs[untyped]) {.plugin: "plugin/derivecodec".}

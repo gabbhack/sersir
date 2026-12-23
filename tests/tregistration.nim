@@ -222,3 +222,31 @@ when ValLink[byte] is Deserializable[PackedReader]: {.error: "unregistered refer
 # Import the explicit family registration; the witness is specialized here.
 from handlers import ExplicitParam, GenericOffset, serialize, deserialize
 roundTrip(ExplicitParam[GenericOffset[int]](n: 9), @[10'u8])
+
+# Aliases use the target's layout. A ref object owns its own layout,
+# even when registered as one concrete specialization.
+type
+  NumberBox[T] {.transparent.} = object
+    value: T
+  NumberAlias[T] = NumberBox[T]
+  Scalar {.transparent.} = object
+    value: int
+  ScalarLink = ref Scalar
+  Value {.transparent.} = object
+    value: int
+  ValueLink = ref Value
+  ScalarRef[T] {.transparent.} = ref object
+    value: T
+
+template ssRegister(op: static[string]; t: typedesc[ScalarLink]; head: string) = {.error: "attached registration".}
+deriveSerde(ScalarLink)
+deriveSerde(ScalarRef[int], ref Value, NumberAlias[int])
+var scalarKeys, refKeys, valueKeys, aliasKeys: KeyWriter
+assert must(encode(aliasKeys, NumberBox[int](value: 1))).len == 0
+var aliasInput = script(@[], @[1])
+assert must(decode(aliasInput, NumberAlias[int])).value == 1
+assert must(encode(scalarKeys, ScalarLink(value: 2))).len == 0
+assert must(encode(refKeys, ScalarRef[int](value: 3))).len == 0
+var scalarInput = script(@[], @[2])
+assert must(decode(scalarInput, ScalarLink)).value == 2
+assert must(encode(valueKeys, ValueLink(value: 4))).len == 0

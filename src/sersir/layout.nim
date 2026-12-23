@@ -7,6 +7,10 @@ template requireNamed*(adapter: untyped) {.untyped.} =
   when compiles(adapter.namedFields()): discard
   else: reject(unsupportedValue, "this schema needs a named record format")
 
+proc absentOnly*[D: Deserializer; T](d: var D; t: typedesc[Opt[T]]): Opt[T] {.untyped, raises: SerdeFailure.} =
+  if d.readPresence(): reject(unsupportedValue, "recursive transparent option cannot make progress")
+  result = none[T]()
+
 template ignoreValue*(reader: untyped) {.untyped.} =
   when compiles(reader.skipValue()): reader.skipValue()
   else: reject(unsupportedValue, "format cannot skip an unknown value")
