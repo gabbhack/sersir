@@ -1,6 +1,7 @@
 ## Complete-message boundary. Value codecs never call finishRead/finishWrite.
 import sersir/[protocol, codecs]
-export protocol, codecs
+export protocol
+export codecs except ssForwarder
 
 proc encode*[O; S: Encoder[O]; T: Serializable[S]](s: var S; value: T): O {.untyped, raises: SerdeFailure.} =
   ## Write one complete message. Discard the adapter after an error.

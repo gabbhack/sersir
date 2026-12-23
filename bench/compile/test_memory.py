@@ -85,6 +85,18 @@ class Evidence(unittest.TestCase):
                     report.load(root)
                 path.write_bytes(original)
 
+    def test_projection_sizes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            path = folder / 'check.sizes'
+            valid = dict(sha256='0'*64, binary_bytes=50, need=4, out_bytes=99, body_bytes=90)
+            path.write_text(json.dumps(valid))
+            self.assertEqual(report.sizes(folder, 'check')['body B'], 90)
+            for change in (dict(sha256=''), dict(body_bytes=100), dict(binary_bytes=0), dict(need=False)):
+                path.write_text(json.dumps(valid | change))
+                with self.assertRaises(ValueError):
+                    report.sizes(folder, 'check')
+
     def test_partial_cleanup(self):
         for mm, line in [('arc', 'cleanup 0 0 1 0 2'), ('yrc', 'cleanup 0 0 1 0 1')]:
             with self.assertRaises(ValueError):
@@ -112,6 +124,16 @@ class Evidence(unittest.TestCase):
         with redirect_stdout(stream):
             report.report(meta, data)
         self.assertIn('| core/flat | Δ | 5 [-10, 90] |', stream.getvalue())
+        meta['versions']['layouts'] = {}
+        for key in list(data):
+            data['layouts', *key[1:]] = {1: 101, 2: 90, 3: 30}
+        for version in meta['versions']:
+            for case in ('runtime', 'build/clean'):
+                for metric in ('exe B', 'out B', 'body B', 'requests'):
+                    data[version, 'c', 'arc', case, metric] = {1: 1}
+        with redirect_stdout(stream):
+            report.report(meta, data)
+        self.assertIn('| core/flat | Projection Δ | 5 [1, 10] |', stream.getvalue())
 
 
 if __name__ == '__main__':

@@ -4,6 +4,9 @@ import sersir/[protocol, numbers]
 export numbers
 include dispatch
 
+# Signature witness for generated codecs and the standard Opt reader.
+template ssForwarder*() {.pragma.}
+
 proc serialize*[S: Serializer](s: var S; x: bool) {.raises: SerdeFailure.} =
   s.writeBool(x)
 
@@ -54,7 +57,7 @@ proc serialize*[S: Serializer; T: Serializable[S]](s: var S; x: Opt[T]) {.raises
     serialize(s, v)
 
 proc deserialize*[D: Deserializer; T: Deserializable[D]](d: var D; t: typedesc[Opt[T]]): Opt[T]
-    {.untyped, raises: SerdeFailure.} =
+    {.untyped, ssForwarder, raises: SerdeFailure.} =
   if d.readPresence(): result = closed(some[T])(deserialize(d, T))
   else: result = none[T]()
 

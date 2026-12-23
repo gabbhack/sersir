@@ -104,7 +104,10 @@ The reader resolves selectors before computing the record width. For
   The directional forms accept the same arguments. Register a given type
   and direction once. A family overlaps every instance; distinct instances
   can coexist. `Alias = Payload` shares the registration of `Payload`;
-  `Link = ref Payload` needs its own registration. For `Link[T] = ref Val[T]`,
+  `Link = ref Payload` needs its own registration but uses `Payload`'s fields
+  and layout. Explicit registration rejects `transparent` on either kind
+  of alias, including generic specializations. Annotate the target object
+  or declare a new wrapper for a different layout. For `Link[T] = ref Val[T]`,
   `deriveSerde(Link[int])` is independent of a marker on `Val[T]` and does
   not register `Link[bool]`. A generic `ref object` supports family
   registration. For a generic alias such as

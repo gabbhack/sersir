@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### 0.4c · Record layouts
+
+- Add [transparent wrappers and flattened value records](docs/annotations.md#transparent-wrappers-and-flat-records)
+  to both registration styles. Check exposed names and aliases at compile
+  time. No protocol change; unannotated records keep their wire layouts.
+- Keep `ref object` bases out of a wrapper's reference depth. Check inherited
+  cycles and allow `flatten` on value objects with reference bases.
+- Reject `transparent` on explicitly registered value and ref aliases,
+  including generic specializations. Annotate the target object instead.
+- Preserve all field annotations in active generic `when` arms, including
+  inherited fields and ordinary records.
+- Reject non-progressing transparent cycles per specialization and direction.
+  Recursive options still accept null. To read finite chains, mark the
+  consuming `readPresence` procedure with `{.framedPresence.}`. Unrelated
+  `consumesPresence` overloads no longer bypass the check.
+
 ### 0.4b · Protocol 2 (breaking)
 
 - `encode`, `decode` and `decodeBorrowed` return values directly and raise

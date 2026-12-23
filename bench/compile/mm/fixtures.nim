@@ -3,21 +3,62 @@
 import sersir, sersir_json, sersir_msgpack
 from packed import reader, PackedWriter, fromPackedBorrowed
 
-type
-  Value {.serde.} = object
-    id: int
-    ok: bool
-  Flat {.serde.} = ref object
-    id: int
-    ok: bool
-  Node {.serde.} = ref object
-    id: int
-    label: string
-    kids: seq[Node]
-    ok: bool
-  Packet[T, B] {.serde.} = object
-    t: T
-    b: B
+# The same checks and bytes in all three arms. Value isolates flatten;
+# Flat adds a transparent ID; the recursive model composes both at depth.
+when defined(sersirLayouts):
+  type
+    Box[T] {.serde(transparent).} = object
+      inner: T
+    Key[T] = object
+      id: T
+    Value {.serde.} = object
+      key {.flatten.}: Key[int]
+      ok: bool
+    Flat {.serde.} = ref object
+      key {.flatten.}: Key[Box[int]]
+      ok: bool
+    Head = object
+      key {.flatten.}: Key[int]
+      label: Box[string]
+    Node {.serde.} = ref object
+      head {.flatten.}: Head
+      kids: seq[Node]
+      ok: bool
+    Pair[T, B] = object
+      t: Box[T]
+      b: B
+    Packet[T, B] {.serde.} = object
+      pair {.flatten.}: Pair[T, B]
+  template id(x: Value): int = x.key.id
+  template id(x: Flat): int = x.key.id.inner
+  template id(x: Node): int = x.head.key.id
+  template textOf(x: Node): untyped = x.head.label.inner
+  template t[T, B](x: Packet[T, B]): untyped = x.pair.t.inner
+  template b[T, B](x: Packet[T, B]): untyped = x.pair.b
+  let flat = Flat(key: Key[Box[int]](id: Box[int](inner: 7)), ok: true)
+  proc node(n: int; text: string; children: sink seq[Node]): Node =
+    let h = Head(key: Key[int](id: n), label: Box[string](inner: text))
+    result = Node(head: h, kids: children, ok: true)
+else:
+  type
+    Value {.serde.} = object
+      id: int
+      ok: bool
+    Flat {.serde.} = ref object
+      id: int
+      ok: bool
+    Node {.serde.} = ref object
+      id: int
+      label: string
+      kids: seq[Node]
+      ok: bool
+    Packet[T, B] {.serde.} = object
+      t: T
+      b: B
+  template textOf(x: Node): untyped = x.label
+  let flat = Flat(id: 7, ok: true)
+  proc node(n: int; text: string; children: sink seq[Node]): Node =
+    result = Node(id: n, label: text, ok: true, kids: children)
 
 const
   label = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123456789long-message"
@@ -61,9 +102,7 @@ proc packet(): seq[byte] =
   result.ascii(other)
 
 let
-  flat = Flat(id: 7, ok: true)
-  tree = Node(id: 7, label: label, ok: true, kids: @[
-    Node(id: 1, label: label, ok: true), Node(id: 2, label: label, ok: true)])
+  tree = node(7, label, @[node(1, label, @[]), node(2, label, @[])])
   coreWire = binaryTree(false, false)
   mp = binaryTree(true, false)
   json = jsonTree("true")
@@ -79,12 +118,12 @@ proc checkFlat(id: int; ok: bool): int =
   result = id + ord(ok)
 
 proc checkTree(x: Node): int =
-  if x.id != 7 or x.label != label or not x.ok or x.kids.len != 2: panic "wrong tree"
+  if x.id != 7 or textOf(x) != label or not x.ok or x.kids.len != 2: panic "wrong tree"
   result = x.id
   for i in 0 ..< 2:
     let leaf = x.kids[i]
-    if leaf.id != i + 1 or leaf.label != label or not leaf.ok or leaf.kids.len != 0: panic "wrong leaf"
-    result += leaf.id + leaf.label.len
+    if leaf.id != i + 1 or textOf(leaf) != label or not leaf.ok or leaf.kids.len != 0: panic "wrong leaf"
+    result += leaf.id + textOf(leaf).len
 
 proc checkError(e: SerdeError; kind: ErrorKind; path: string): int =
   if e.kind != kind or e.path != path or e.message.len == 0: panic "wrong failure: " & e.path & ": " & e.message

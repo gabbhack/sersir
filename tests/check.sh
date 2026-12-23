@@ -393,6 +393,38 @@ type
   Alias = Link
 deriveSerialize(Alias)
 NIM
+reject transparentAlias 'sersir: transparent on alias Link; annotate the target object' <<'NIM'
+import sersir
+type
+  Payload = object
+    x: int
+  Link {.transparent.} = Payload
+deriveSerde(Link)
+NIM
+reject specializedAlias 'sersir: transparent on alias Link; annotate the target object' <<'NIM'
+import sersir
+type
+  Payload[T] = object
+    x: T
+  Link[T] {.serdeOptions(transparent).} = Payload[T]
+deriveSerialize(Link[int])
+NIM
+reject transparentRefAlias 'transparent on ref alias Link; annotate the target object or use a ref object' <<'NIM'
+import sersir
+type
+  Payload = object
+    x: int
+  Link {.transparent.} = ref Payload
+deriveSerde(Link)
+NIM
+reject specializedRefAlias 'transparent on ref alias Link' <<'NIM'
+import sersir
+type
+  Payload[T] = object
+    x: T
+  Link[T] {.serdeOptions(transparent).} = ref Payload[T]
+deriveDeserialize(Payload[int], Link[int])
+NIM
 reject narrowAlias 'generic ref alias Narrow; register a concrete specialization' <<'NIM'
 import sersir
 type
@@ -565,4 +597,294 @@ import sersir, named
 from rankowner import Unsupported
 var d = script(@[], @[])
 discard decode(d, Unsupported)
+NIM
+
+# Structural annotations are checked on each concrete codec instantiation.
+reject noParticipant 'transparent requires exactly one field for deserialize on Empty; found 0' <<'NIM'
+import sersir, packed
+type Empty {.serde(transparent).} = object
+  skipped {.skipDeserializing.}: int
+var d = reader([])
+discard decode(d, Empty)
+NIM
+reject multipleParticipants 'transparent requires exactly one field for serialize on Child; found 2' <<'NIM'
+import sersir, packed
+type
+  Base = object of RootObj
+    x: int
+  Child {.serdeOptions(transparent).} = object of Base
+    y: int
+deriveSerialize(Child)
+var w: PackedWriter
+discard encode(w, Child())
+NIM
+reject conditionalWrapper 'transparent has no field keys' <<'NIM'
+import sersir, packed
+type Wrap {.serde(transparent).} = object
+  x {.skipSerializeIf(ignore).}: int
+var w: PackedWriter
+discard encode(w, Wrap())
+NIM
+reject strictWrapper 'transparent has no keys' <<'NIM'
+import sersir, packed
+type Wrap {.serde(transparent, denyUnknownFields).} = object
+  x: int
+var d = reader([])
+discard decode(d, Wrap)
+NIM
+reject wrapperDefault 'transparent input is never missing' <<'NIM'
+import sersir, packed
+type Wrap {.serde(transparent).} = object
+  x {.defaultValue: 5.}: int
+var d = reader([])
+discard decode(d, Wrap)
+NIM
+reject wrapperCase 'transparent cannot be a variant' <<'NIM'
+import sersir, packed
+type Wrap {.serde(transparent).} = object
+  case x: bool
+  of true: i: int
+  else: discard
+var d = reader([])
+discard decode(d, Wrap)
+NIM
+reject flattenRead 'duplicate read name: old (first field: Root.old; conflicting field: Row.body.part.code)' <<'NIM'
+import sersir, packed
+type
+  Root = object of RootObj
+    old: int
+  Part[T] = object
+    code {.aliases("old").}: T
+  Group[T] = object
+    part {.flatten.}: Part[T]
+  Row = object of Root
+    body {.flatten.}: Group[int]
+deriveDeserialize(Row)
+var d = reader([])
+discard decode(d, Row)
+NIM
+reject flattenWrite 'duplicate write name: item_id (first field: Row.l.itemId; conflicting field: Row.r.id)' <<'NIM'
+import sersir, packed
+type
+  Head {.serde(renameAll(SnakeCase)).} = object of RootObj
+    itemId: int
+  Left = object of Head
+  Right = object
+    id {.renameSerialize("item_id").}: int
+  Row {.serde.} = object
+    l {.flatten.}: Left
+    r {.flatten.}: Right
+var w: PackedWriter
+discard encode(w, Row())
+NIM
+reject flattenReserved 'duplicate read name: old' <<'NIM'
+import sersir, packed
+type
+  Child = object
+    id {.renameDeserialize("old").}: int
+  Row {.serde.} = object
+    old {.skipped.}: int
+    child {.flatten.}: Child
+var d = reader([])
+discard decode(d, Row)
+NIM
+reject flattenOption 'cannot flatten an optional or variant record on Row.part' <<'NIM'
+import sersir, packed, std/opt
+type
+  Part = object
+    id: int
+  Row {.serde.} = object
+    part {.flatten.}: Opt[Part]
+var d = reader([])
+discard decode(d, Row)
+NIM
+reject flattenRef 'flatten requires a value record on Row.part' <<'NIM'
+import sersir, packed
+type
+  Part = ref object
+    id: int
+  Row {.serde.} = object
+    part {.flatten.}: Part
+var d = reader([])
+discard decode(d, Row)
+NIM
+reject flattenRefBase 'duplicate read name: old' <<'NIM'
+import sersir, packed
+type
+  Base = ref object of RootObj
+    x {.aliases("old").}: int
+  Data = object of Base
+    y: int
+  Row {.serde.} = object
+    old: int
+    data {.flatten.}: Data
+var d = reader([])
+discard decode(d, Row)
+NIM
+reject flattenValue 'flatten requires a value record on Row.part' <<'NIM'
+import sersir, packed
+type Row {.serde.} = object
+  part {.flatten.}: int
+var d = reader([])
+discard decode(d, Row)
+NIM
+reject flattenOpaque 'cannot flatten private field' <<'NIM'
+import sersir, packed
+type Row {.serde.} = object
+  part {.flatten.}: string
+var d = reader([])
+discard decode(d, Row)
+NIM
+reject flattenWrapper 'cannot flatten a transparent wrapper on Row.part' <<'NIM'
+import sersir, packed
+type
+  Part {.serde(transparent).} = object
+    id: int
+  Row {.serde.} = object
+    part {.flatten.}: Part
+var d = reader([])
+discard decode(d, Row)
+NIM
+reject flattenCase 'cannot flatten an optional or variant record on Row.part' <<'NIM'
+import sersir, packed
+type
+  Part = object
+    case kind: bool
+    of true: id: int
+    else: discard
+  Row {.serde.} = object
+    part {.flatten.}: Part
+var d = reader([])
+discard decode(d, Row)
+NIM
+reject flattenMixed 'flatten excludes other field annotations on Row.part' <<'NIM'
+import sersir, packed
+type
+  Part = object
+    id: int
+  Row[T] {.serde.} = object
+    part {.flatten, defaultValue.}: T
+var d = reader([])
+discard decode(d, Row[Part])
+NIM
+reject flattenMisplaced 'misplaced pragma flatten' <<'NIM'
+import sersir, packed
+type Row {.serde(flatten).} = object
+  part: int
+var d = reader([])
+discard decode(d, Row)
+NIM
+reject transparentMisplaced 'misplaced pragma transparent' <<'NIM'
+import sersir, packed
+type Row {.serde.} = object
+  part {.transparent.}: int
+var d = reader([])
+discard decode(d, Row)
+NIM
+reject flattenUnion 'flatten requires independent fields' <<'NIM'
+import sersir, packed
+type
+  Overlay {.union.} = object
+    x, y: int
+  Row {.serde.} = object
+    part {.flatten.}: Overlay
+var d = reader([])
+discard decode(d, Row)
+NIM
+reject selfWrapper 'transparent cannot forward to itself' <<'NIM'
+import sersir, packed
+type Loop {.serde(transparent).} = ref object
+  next: Loop
+var d = reader([])
+discard decode(d, Loop)
+NIM
+reject inheritedReader 'deserialize cycle' <<'NIM'
+import sersir, packed
+type
+  Base = ref object of RootObj
+  Chain {.serde(transparent).} = ref object of Base
+    child: Chain
+var d = reader([])
+discard decode(d, Chain)
+NIM
+reject inheritedWriter 'serialize cycle' <<'NIM'
+import sersir, packed
+type
+  Base = ref object of RootObj
+  Chain[T] {.transparent.} = ref object of Base
+    child: Chain[T]
+deriveSerialize(Chain)
+proc write(x: Chain[int]) {.raises: SerdeFailure.} =
+  var w = default(PackedWriter)
+  discard encode(w, x)
+NIM
+reject outerUnion 'flatten requires independent fields' <<'NIM'
+import sersir, packed
+type
+  Header = object
+    x: int
+  Row {.union, serde.} = object
+    header {.flatten.}: Header
+    y: int
+var d = reader([])
+discard decode(d, Row)
+NIM
+reject conditionalFlatten 'flatten excludes other field annotations' <<'NIM'
+import sersir, packed
+type
+  Part = object
+    value: int
+  Row[T] {.serde.} = object
+    when T is bool: flag: T
+    elif T is int: part {.flatten, skipped.}: Part
+var d = reader([])
+discard decode(d, Row[int])
+NIM
+reject conditionalCollision 'duplicate read name: pin' <<'NIM'
+import sersir, packed
+type
+  Part[T] = object
+    when T is bool: flag: T
+    else: token {.defaultValue: 17, aliases("pin").}: T
+  Row[T] = object
+    pin: T
+    part {.flatten.}: Part[T]
+deriveDeserialize(Row)
+var d = reader([])
+discard decode(d, Row[int])
+NIM
+reject mutualReaders 'deserialize cycle' <<'NIM'
+import sersir, packed
+type
+  A[T] {.transparent.} = ref object
+    b: B[T]
+  B[T] {.transparent.} = ref object
+    a: A[T]
+deriveDeserialize(A, B)
+var d = reader([])
+discard decode(d, A[int])
+NIM
+reject genericForward 'deserialize cycle' <<'NIM'
+import sersir, packed
+type
+  Loop {.serde(transparent).} = ref object
+    item: Box[Loop]
+  Base[T] = object of RootObj
+    when T is int: number: int
+    else: value: T
+  Box[T] {.serde(transparent).} = object of Base[T]
+var d = reader([])
+discard decode(d, Loop)
+NIM
+reject mutualWriters 'serialize cycle' <<'NIM'
+import sersir, packed
+type
+  A {.serde(transparent).} = ref object
+    b: B
+  B {.serde(transparent).} = ref object
+    back {.skipDeserializing.}: A
+    value {.skipSerializing.}: int
+proc write(x: A) {.raises: SerdeFailure.} =
+  var w = default(PackedWriter)
+  discard encode(w, x)
 NIM

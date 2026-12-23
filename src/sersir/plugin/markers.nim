@@ -9,6 +9,7 @@ template deserialize*() {.pragma.}
 # Type options for explicit registration. Use one grouped pragma when a type
 # needs several options: Nimony 0.6.5 drops subsequent custom type pragmas.
 template serdeOptions*(options: varargs[untyped]) {.pragma.}
+template transparent*() {.pragma.}
 template renameAll*(style: untyped) {.pragma.}
 template skipPrivate*() {.pragma.}
 template skipPrivateSerializing*() {.pragma.}
@@ -17,6 +18,7 @@ template denyUnknownFields*() {.pragma.}
 template onUnknownKeys*(hook: untyped) {.pragma.}
 
 # Field annotations. defaultValue also applies to the whole record.
+template flatten*() {.pragma.}
 template renamed*(name: untyped) {.pragma.}
 template renameSerialize*(name: untyped) {.pragma.}
 template renameDeserialize*(name: untyped) {.pragma.}
@@ -40,7 +42,9 @@ template ssWriteBody*[T](model: typedesc[T]; site: static[string]; context: type
     {.plugin: "derivecodec".}
 template ssReadBody*[T](model: typedesc[T]; site: static[string]; context: typed)
     {.plugin: "derivecodec".}
+template ssHasMarker*(candidate: typed; marker: untyped): untyped {.plugin: "derivecodec".}
 template ssCheckBinding*(owner, label: static[string]; candidate: typed; head: varargs[typed])
     {.plugin: "derivecodec".}
 template ssBindExpr*(client: static[string]; body: untyped; names: typed; receivers: varargs[typed]): untyped
     {.plugin: "derivecodec".}
+template ssRegister*(op: static[string]; models: varargs[typed]) {.plugin: "derivecodec".}
