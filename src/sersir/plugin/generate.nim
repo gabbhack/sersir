@@ -4,7 +4,8 @@ import plugins, nimparser
 import std/[strutils, parseutils, algorithm, tables]
 import binding
 import schema
-import markers, probes, forwarding
+import markers, forwarding
+from sersir/codecs import ssForwarder
 import sersir/[layout, protocol]
 
 type Code = object

@@ -1,9 +1,11 @@
 ## Standard value codecs. No framing or I/O beyond the adapter contract.
 import std/opt
-from sersir/plugin/probes import ssForwarder
 import sersir/[protocol, numbers]
 export numbers
 include dispatch
+
+# Signature witness for generated codecs and the standard Opt reader.
+template ssForwarder*() {.pragma.}
 
 proc serialize*[S: Serializer](s: var S; x: bool) {.raises: SerdeFailure.} =
   s.writeBool(x)
