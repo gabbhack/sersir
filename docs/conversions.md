@@ -65,8 +65,10 @@ except SerdeFailure as failure:
   the record codec in its direction. Keep field annotations and layout options
   on the wire model. Use a model validator for invariants on the domain value.
   A validated or converted model cannot be flattened.
-- **Recursion.** A model or its transparent field cannot convert directly to the enclosing type. Use an acyclic
-  chain of wire types. As with custom codecs, callbacks must make progress
-  and must not re-enter the same conversion through another model.
+- **Recursion.** Use an acyclic chain of wire types. A model or its
+  transparent field cannot convert to the enclosing type, even inside
+  `Opt`. On JSON and MessagePack a present option can leave the cursor in
+  place. A subtype with a distinct codec is valid. As with custom codecs,
+  avoid indirect cycles through other models or callbacks.
 
 See the [conversion examples](../tests/tconvert.nim) and [cleanup tests](../tests/tconversioncleanup.nim).

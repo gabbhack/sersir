@@ -1053,3 +1053,20 @@ func wrap(n: int): Id = Id(n: n)
 var w = PackedWriter()
 discard encode(w, Id(n: 1))
 NIM
+reject recursiveOptionRead 'sersir: model conversion cannot use itself' <<'NIM'
+import sersir, packed, std/opt
+type Id {.serde(transparent).} = object
+  n {.fromWire(Opt[Opt[Id]], unwrap).}: int
+template selfConversion(wire: typedesc[Opt[Id]]; model: typedesc[Id]; recurse: untyped): bool = false
+func unwrap(x: Opt[Opt[Id]]): int = 1
+var d = reader([1'u8])
+discard decode(d, Id)
+NIM
+reject recursiveOptionWrite 'sersir: model conversion cannot use itself' <<'NIM'
+import sersir, packed, std/opt
+type Id {.serde(into(project)).} = object
+  n: int
+func project(x: Id): Opt[Id] = some(x)
+var w: PackedWriter
+discard encode(w, Id(n: 1))
+NIM
