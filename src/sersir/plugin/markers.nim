@@ -17,6 +17,13 @@ template skipPrivateDeserializing*() {.pragma.}
 template denyUnknownFields*() {.pragma.}
 template onUnknownKeys*(hook: untyped) {.pragma.}
 
+# Field and model operations.
+template validate*(hook: untyped) {.pragma.}
+template fromWire*(wire, hook: untyped) {.pragma.}
+template tryFrom*(wire, hook: untyped) {.pragma.}
+template into*(hook: untyped) {.pragma.}
+template tryInto*(hook: untyped) {.pragma.}
+
 # Field annotations. defaultValue and untagged also apply to types.
 template flatten*() {.pragma.}
 template renamed*(name: untyped) {.pragma.}

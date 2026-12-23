@@ -2,6 +2,12 @@
 import std/opt
 import sersir/[protocol, codecs]
 
+template convertValue*[A, B](op: proc (value: A): B): untyped =
+  ## The callback type checks that a plain conversion cannot raise.
+  op
+
+template convertValue*[A, B](op: proc (value: sink A): B): untyped = op
+
 template requireNamed*(adapter: untyped) {.untyped.} =
   ## Generated codecs use this guard before a shape-changing operation.
   when compiles(adapter.namedFields()): discard

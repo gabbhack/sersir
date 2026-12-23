@@ -662,6 +662,9 @@ proc hook*(c: var Bindings; node: NifCursor; opts: Options; role: string): NifCu
     result = snapshot(app)
     c.checks.verify(c.anchor, result, "[]", role & " on " & s.label)
 
+proc wireType*(c: var Bindings; opts: Options): NifCursor =
+  c.expression(opts.wire, c.scope(opts.fromHook, opts, "wire type"))
+
 proc defaultExpr*(c: var Bindings; n: NifCursor; opts: Options): NifCursor =
   if n.isProvider: return c.hook(n, opts, "defaultValue")
   if n.kind != TagLit: return n
