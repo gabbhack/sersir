@@ -13,10 +13,33 @@ proc markedRegistration(source: TypeDecl; refs: int; origin, direction: string):
   # fields. Only `ref object` has a reference in the declaration itself.
   refs == ord(source.innerObject) and source.marked(origin, direction)
 
-proc registerModels(input, defs: NifCursor; op: string): NifBuilder {.raises: SchemaError.} =
-  var models: seq[tuple[typ, name: NifCursor]] = @[]
+proc registration(input: NifCursor; op: string): NifBuilder =
+  # Nimony erases Link[int] = ref Payload[int] to (ref Payload[int]).
+  # Ask sem for both the actual overload type and the named declaration.
+  var bindings = default(Bindings)
+  var call = createTree()
+  call.withTree CallS, input.info:
+    call.withTree CchoiceX, input.info:
+      bindings.protect(call, input.info)
+      call.bindSym "ssRegister"
+    call.addStrLit op
+    var arg = callArgs(input)
+    while arg.hasMore:
+      call.addSubtree arg
+      let model = arg.ungroup
+      if model.exprKind == AtX: call.addSubtree model.firstChild
+      else: call.addStrLit ""
+      skip arg
+  result = createTree()
+  result.bindBody(bindings, snapshot(call))
+
+proc registerModels(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
+  var models: seq[tuple[typ, name, head: NifCursor]] = @[]
   var missing: seq[SymId] = @[]
   var arg = callArgs(input)
+  let op = arg.stringValue
+  let origin = markerModule()
+  skip arg
   while arg.hasMore:
     # A specialized ref object arrives as (ref Instance (notnil)), not
     # as a symbol. Keep the original argument for the emitted signature.
@@ -24,8 +47,15 @@ proc registerModels(input, defs: NifCursor; op: string): NifBuilder {.raises: Sc
     if name.kind != Symbol: bad(arg, "expected a named object type")
     for m in models:
       if m.typ.kind == arg.kind and m.name.symId == name.symId: bad(arg, "duplicate model " & spelling(name))
-    models.add (typ: arg, name: name)
+    let typ = arg
+    skip arg
+    # For a bare `ref T` the target is not an alias declaration.
+    let head = if typ.typeKind == RefT: arg else: name
+    models.add (typ: typ, name: name, head: head)
     if not findDecl(defs, name.symId).hasMore and name.symId notin missing: missing.add name.symId
+    if head.kind == Symbol and head.symId != name.symId and head.symId notin missing and
+        not findDecl(defs, head.symId).hasMore:
+      missing.add head.symId
     skip arg
   if models.len == 0: bad(input, "expected at least one model")
   if missing.len != 0: return needTypes(missing)
@@ -61,14 +91,18 @@ proc registerModels(input, defs: NifCursor; op: string): NifBuilder {.raises: Sc
         let definition = findTypeDecl(defs, head)
         if not definition.hasMore: return needTypes(head)
         source = definition.asTypeDecl
-      # A generic alias could fix or constrain some arguments. Binding the
-      # whole target family would register unrelated specializations.
-      if refs > 0 and decl.isGeneric and (source.name.symId.symBasename != model.symId.symBasename & ".Obj" or
-          source.sourceModule != decl.sourceModule):
-        bad(model, "generic ref alias " & spelling(model) & "; register a concrete specialization")
+      if refs > 0 and entry.head.kind == Symbol:
+        let named = findTypeDecl(defs, entry.head.symId)
+        if not named.hasMore: bad(entry.head, "expected a named object type")
+        let owner = named.asTypeDecl
+        if source.name.symId.symBasename != owner.name.symId.symBasename & ".Obj" or
+            source.sourceModule != owner.sourceModule:
+          owner.checkRefAlias(origin)
+          # Registering a narrowed alias as a family would cover unrelated arguments.
+          if decl.isGeneric:
+            bad(model, "generic ref alias " & spelling(model) & "; register a concrete specialization")
       let writing = op != "deriveDeserialize"
       let reading = op != "deriveSerialize"
-      let origin = markerModule()
       if writing and source.markedRegistration(refs, origin, "serialize"):
         bad(model, "duplicate serialize registration for " & spelling(model))
       if reading and source.markedRegistration(refs, origin, "deserialize"):
@@ -98,7 +132,7 @@ proc requestFields(node, defs, generic: NifCursor; origin: string; visited, miss
       arg = decl.body
       if arg.typeKind == ObjectT:
         requestFields(arg, defs, head, origin, visited, missing)
-        arg = arg.firstChild
+        arg = decl.recordBase
   # An else arm needs the enum members not mentioned in the explicit arms.
   if node.stmtKind == CaseS:
     let tag = node.firstChild.asLocal.typ
@@ -115,7 +149,8 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   if op == "ssCheckBinding": return checkBinding(input, defs)
   if op == "ssBindExpr": return resolveExpr(input, defs)
   if op in ["deriveSerde", "deriveSerialize", "deriveDeserialize"]:
-    return registerModels(input, defs, op)
+    return registration(input, op)
+  if op == "ssRegister": return registerModels(input, defs)
   # A structural tuple has no nominal owner to contribute attached
   # overloads. Direct requests can also pass the model type itself.
   let request = callArgs(input)
@@ -131,7 +166,7 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   var refs = 0
   while arg.kind != DotToken:
     if arg.typeKind == RefT:
-      inc refs
+      if hierarchy.len == 0: inc refs
       arg = arg.firstChild
     if arg.kind != Symbol: bad(arg, "expected a nominal type")
     if arg.symId in seen: bad(arg, "cyclic base type")
@@ -160,7 +195,7 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
     hierarchy.add decl
     let head = decl.requestGeneric(defs, missing)
     requestFields(decl.body, defs, head, origin, visited, missing)
-    arg = decl.body.firstChild
+    arg = decl.recordBase
   if missing.len != 0: return needTypes(missing)
   if anchor.kind != StrLit: bad(input, "expected registration site")
   let schema = analyze(model, defs, hierarchy, origin, direction, anchor.stringValue)

@@ -393,6 +393,22 @@ type
   Alias = Link
 deriveSerialize(Alias)
 NIM
+reject transparentRefAlias 'transparent on ref alias Link; annotate the target object or use a ref object' <<'NIM'
+import sersir
+type
+  Payload = object
+    x: int
+  Link {.transparent.} = ref Payload
+deriveSerde(Link)
+NIM
+reject specializedRefAlias 'transparent on ref alias Link' <<'NIM'
+import sersir
+type
+  Payload[T] = object
+    x: T
+  Link[T] {.serdeOptions(transparent).} = ref Payload[T]
+deriveDeserialize(Payload[int], Link[int])
+NIM
 reject narrowAlias 'generic ref alias Narrow; register a concrete specialization' <<'NIM'
 import sersir
 type
@@ -676,6 +692,19 @@ type
 var d = reader([])
 discard decode(d, Row)
 NIM
+reject flattenRefBase 'duplicate read name: old' <<'NIM'
+import sersir, packed
+type
+  Base = ref object of RootObj
+    x {.aliases("old").}: int
+  Data = object of Base
+    y: int
+  Row {.serde.} = object
+    old: int
+    data {.flatten.}: Data
+var d = reader([])
+discard decode(d, Row)
+NIM
 reject flattenValue 'flatten requires a value record on Row.part' <<'NIM'
 import sersir, packed
 type Row {.serde.} = object
@@ -752,6 +781,26 @@ type Loop {.serde(transparent).} = ref object
   next: Loop
 var d = reader([])
 discard decode(d, Loop)
+NIM
+reject inheritedReader 'deserialize cycle' <<'NIM'
+import sersir, packed
+type
+  Base = ref object of RootObj
+  Chain {.serde(transparent).} = ref object of Base
+    child: Chain
+var d = reader([])
+discard decode(d, Chain)
+NIM
+reject inheritedWriter 'serialize cycle' <<'NIM'
+import sersir, packed
+type
+  Base = ref object of RootObj
+  Chain[T] {.transparent.} = ref object of Base
+    child: Chain[T]
+deriveSerialize(Chain)
+proc write(x: Chain[int]) {.raises: SerdeFailure.} =
+  var w = default(PackedWriter)
+  discard encode(w, x)
 NIM
 reject outerUnion 'flatten requires independent fields' <<'NIM'
 import sersir, packed

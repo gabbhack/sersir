@@ -2,7 +2,7 @@
 import sersir/[core, borrow, layout]
 import sersir/plugin/[markers, probes]
 from sersir/codecs import ssForwarder
-export markers except CodecSite, ssWriteBody, ssReadBody, ssCheckBinding, ssBindExpr, ssHasMarker
+export markers except CodecSite, ssRegister, ssWriteBody, ssReadBody, ssCheckBinding, ssBindExpr, ssHasMarker
 export core, borrow
 
 # Structural concept lookup also considers client procedures. A matching
@@ -42,7 +42,7 @@ proc deserialize*[ssAdapter: Deserializer; T: ReadMarked](ssReader: var ssAdapte
   ssReadBody((T, ), "", CodecSite[T])
 
 # Register named types, generic families or individual specializations.
-# Emit only the requested overloads; instantiate bodies on demand.
-template deriveSerde*(models: varargs[typed]) {.plugin: "plugin/derivecodec".}
-template deriveSerialize*(models: varargs[typed]) {.plugin: "plugin/derivecodec".}
-template deriveDeserialize*(models: varargs[typed]) {.plugin: "plugin/derivecodec".}
+# Preserve the name of a specialized ref alias for the typed ssRegister call.
+template deriveSerde*(models: varargs[untyped]) {.plugin: "plugin/derivecodec".}
+template deriveSerialize*(models: varargs[untyped]) {.plugin: "plugin/derivecodec".}
+template deriveDeserialize*(models: varargs[untyped]) {.plugin: "plugin/derivecodec".}

@@ -47,3 +47,4 @@ template ssCheckBinding*(owner, label: static[string]; candidate: typed; head: v
     {.plugin: "derivecodec".}
 template ssBindExpr*(client: static[string]; body: untyped; names: typed; receivers: varargs[typed]): untyped
     {.plugin: "derivecodec".}
+template ssRegister*(op: static[string]; models: varargs[typed]) {.plugin: "derivecodec".}

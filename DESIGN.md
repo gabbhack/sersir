@@ -207,6 +207,13 @@ the plugin emits overloads for the listed types. Both paths instantiate the
 same [schema](src/sersir/plugin/schema.nim) and [generator](src/sersir/plugin/generate.nim)
 for a concrete model, adapter and direction. There is no runtime registry.
 
+For `Link[T] = ref Payload[T]`, sem passes `Link[int]` to a typed plugin as
+`ref Payload[int]`. One syntax pass per explicit `derive*` call preserves the
+family name alongside each specialization. The typed registration checks the
+resolved declaration, not the spelling. A ref alias cannot own `transparent`:
+all names for the same reference share one overload and only the target
+object is visible when following fields in other codecs.
+
 Both paths identify the specializing module by the compiler's `CodecSite[T]`
 instance, not an import name. Internal requests carry the model as a tuple
 typedesc `(T,)` so model routines cannot intercept registration.
@@ -305,6 +312,8 @@ argument directly. Defaults for excluded fields run only after that call.
 
 [Cycle detection](src/sersir/plugin/forwarding.nim) follows the selected
 field for one direction, keyed by concrete type symbol and reference depth.
+Only refs before the first object count. A `ref` on a base denotes inheritance,
+not another indirection at the root or at a flattened field.
 A hook or a framed codec stops the walk. Only a potential cycle needs a
 second check: inspect the signatures Nimony actually selects for the calls.
 A custom overload breaks the chain. No runtime visited set or depth counter.
@@ -323,8 +332,10 @@ options and custom codecs keep their usual dispatch.
 ```nim
 import sersir, packed, std/[assertions, opt]
 
-type Chain {.serde(transparent).} = ref object
-  next: Opt[Chain]
+type
+  Base = ref object of RootObj
+  Chain {.serde(transparent).} = ref object of Base
+    next: Opt[Chain]
 
 var input = reader([1'u8, 0])
 try:

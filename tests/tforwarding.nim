@@ -42,6 +42,24 @@ let tree = must(decode(treeInput, Tree))
 var sink2: PackedWriter
 assert must(encode(sink2, tree)) == @[2'u8, 0, 1, 0]
 
+# The bases supply fields, not another layer of ref around the wrapper.
+type
+  Root = ref object of RootObj
+  Base = ref object of Root
+  Derived {.serde(transparent).} = ref object of Base
+    child: Opt[Derived]
+var absent = script(@[], @[0])
+assert must(decode(absent, Derived)).child.isNone
+var present = script(@[], @[1])
+assert rejected(decode(present, Derived)).kind == unsupportedValue
+var flags = reader([1'u8, 0])
+let linked = must(decode(flags, Derived))
+case linked.child
+of Some(child): assert child.child.isNone
+of None(): panic "missing child"
+var output: PackedWriter
+assert must(encode(output, linked)) == @[1'u8, 0]
+
 type
   Outer {.serde(transparent).} = ref object
     next: Inner

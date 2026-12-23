@@ -37,7 +37,7 @@ proc resolve(typ, defs: NifCursor; missing: var seq[SymId]; refs: var int): seq[
     if arg.kind == Symbol or arg.typeKind == RefT: continue
     if arg.typeKind != ObjectT: return @[]
     result.add decl
-    arg = arg.firstChild
+    arg = decl.recordBase
 
 proc forwarding*(root: Schema; self: SymId; refs: int; defs: NifCursor; origin, direction: string;
                  missing: var seq[SymId]): ForwardPath =
