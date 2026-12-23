@@ -83,8 +83,16 @@ type and call the usual `derive*` routine. Use one custom type pragma.
 - No renames, aliases, conditional omission, flattening, unknown-key policy
   or record naming on the wrapper. Field defaults require an excluded input;
   type defaults supply excluded fields only. Use a non-variant object or
-  non-nil ref object. Forwarding to itself is invalid; recursive codecs must
-  consume input before recurring. Do not build cycles of forwarding wrappers.
+  non-nil ref object.
+- A cycle of transparent calls (such as `A → Box[A] → A`) is a compile-time
+  error in that direction. `Box[Box[int]]` is finite. Records and sequences
+  can consume framing before recurring. A hook or custom codec is responsible
+  for making progress itself.
+- For a cycle through `Opt`, such as `Chain → Opt[Chain] → Chain`, JSON and
+  MessagePack accept null but reject a non-null input with `unsupportedValue`:
+  checking presence would leave the same token unread. A reader that
+  [consumes a presence marker](../DESIGN.md#optional-capabilities) can read
+  finite chains. Ordinary options and finite writes are unchanged.
 
 **`flatten`** is the only Sersir annotation allowed on the container field.
 It inserts a concrete value object's fields at that position, base first,

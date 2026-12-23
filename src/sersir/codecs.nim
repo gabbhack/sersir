@@ -1,5 +1,6 @@
 ## Standard value codecs. No framing or I/O beyond the adapter contract.
 import std/opt
+from sersir/plugin/probes import ssForwarder
 import sersir/[protocol, numbers]
 export numbers
 include dispatch
@@ -54,7 +55,7 @@ proc serialize*[S: Serializer; T: Serializable[S]](s: var S; x: Opt[T]) {.raises
     serialize(s, v)
 
 proc deserialize*[D: Deserializer; T: Deserializable[D]](d: var D; t: typedesc[Opt[T]]): Opt[T]
-    {.untyped, raises: SerdeFailure.} =
+    {.untyped, ssForwarder, raises: SerdeFailure.} =
   if d.readPresence(): result = closed(some[T])(deserialize(d, T))
   else: result = none[T]()
 

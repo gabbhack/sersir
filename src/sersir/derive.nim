@@ -1,7 +1,7 @@
 ## Model annotations and explicit registration share one typed NIF generator.
 import sersir/[core, borrow, layout]
 import sersir/plugin/[markers, probes]
-export markers except CodecSite, ssWriteBody, ssReadBody, ssCheckBinding, ssBindExpr
+export markers except CodecSite, ssWriteBody, ssReadBody, ssCheckBinding, ssBindExpr, ssIsForwarder
 export core, borrow
 
 # Structural concept lookup also considers client procedures. A matching
@@ -33,11 +33,11 @@ type
     proc ssReadFlag(x: Self): Registration
 
 proc serialize*[ssAdapter: Serializer; T: WriteMarked](ssWriter: var ssAdapter; ssObj: T)
-    {.untyped, raises: SerdeFailure.} =
+    {.untyped, ssForwarder, raises: SerdeFailure.} =
   ssWriteBody((T, ), "", CodecSite[T])
 
 proc deserialize*[ssAdapter: Deserializer; T: ReadMarked](ssReader: var ssAdapter; ssType: typedesc[T]): T
-    {.untyped, raises: SerdeFailure.} =
+    {.untyped, ssForwarder, raises: SerdeFailure.} =
   ssReadBody((T, ), "", CodecSite[T])
 
 # Register named types, generic families or individual specializations.

@@ -1,6 +1,6 @@
 ## Typed plugin: register explicit overloads, decide marker constraints, or
 ## instantiate one codec body. All requests use Nimony's declaration cache.
-import plugins, schema, generate, markers, binding
+import plugins, schema, generate, markers, binding, forwarding
 
 proc markerModule(): string =
   # Match our pragmas by symbol owner, not by spelling at the use site.
@@ -111,6 +111,7 @@ proc requestFields(node, defs, generic: NifCursor; origin: string; visited, miss
 
 proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   let op = pluginName(input)
+  if op == "ssIsForwarder": return isForwarder(input)
   if op == "ssCheckBinding": return checkBinding(input, defs)
   if op == "ssBindExpr": return resolveExpr(input, defs)
   if op in ["deriveSerde", "deriveSerialize", "deriveDeserialize"]:
@@ -163,12 +164,14 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   if missing.len != 0: return needTypes(missing)
   if anchor.kind != StrLit: bad(input, "expected registration site")
   let schema = analyze(model, defs, hierarchy, origin, direction, anchor.stringValue)
+  let path = schema.forwarding(hierarchy[0].name.symId, refs, defs, origin, direction, missing)
+  if missing.len != 0: return needTypes(missing)
   result = createTree()
   # The compiler owns the CodecSite[T] instance in the specializing
   # module. Reuse its module suffix; no import-name lookup is needed.
   skip anchor
   if anchor.kind != Symbol: bad(input, "expected instantiation module")
-  result.generate(schema, writing, moduleId(anchor.symText))
+  result.generate(schema, writing, moduleId(anchor.symText), path)
 
 try: saveTree expand(loadPluginInput(), loadTypeDefinitions())
 except SchemaError as e: saveTree errorTree(e.msg, e.where)

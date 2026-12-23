@@ -134,6 +134,7 @@ Detected at specialization time. Omit an operation to select its fallback.
 
 | Operation | Semantics / fallback |
 |---|---|
+| `consumesPresence(d)` | Marker: `readPresence()` consumes framing even for a present value. Absent → do not follow a recursive transparent option on non-null input. |
 | `namedFields(adapter)` | Named layouts, external sum tags and string-keyed tables. Absent → positional. |
 | `skipValue(var d)` | Consume and validate one unknown child. Absent → `unsupportedValue` if a skip is needed. |
 | `nextKnownField(var d, i, names)` | Resolve a spelling without retaining a token. Absent → `nextField`. |
@@ -301,6 +302,19 @@ predicates once.
 The body forwards one value call, not a complete-message boundary or a
 one-entry record. A successful read supplies the selected constructor
 argument directly. Defaults for excluded fields run only after that call.
+
+[Cycle detection](src/sersir/plugin/forwarding.nim) follows the selected
+field for one direction, keyed by concrete type symbol and reference depth.
+A hook or a framed codec stops the walk. Only a potential cycle needs a
+second check: inspect the signatures Nimony actually selects for the calls.
+A custom overload breaks the chain. No runtime visited set or depth counter.
+
+An `Opt` ends a write, but a present value need not advance the reader.
+For a cycle through the standard option reader, guard the wrapper that
+reads the option. Without `consumesPresence`, call `readPresence` once:
+return `none` on absence and fail on presence, before any recursive call.
+Readers with a presence byte, such as [Packed](tests/packed.nim), can opt
+into normal recursion. Non-recursive options use the ordinary codec.
 
 `flatten` is explicit structural access. The plugin batches `needTypes`
 for the next set of annotated declarations, including their bases and generic
