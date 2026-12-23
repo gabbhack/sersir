@@ -13,8 +13,16 @@ proc markedRegistration(source: TypeDecl; refs: int; origin, direction: string):
   # fields. Only `ref object` has a reference in the declaration itself.
   refs == ord(source.innerObject) and source.marked(origin, direction)
 
+proc registrationAlias(decl, source: TypeDecl): bool =
+  if decl.body.typeKind != RefT:
+    # `Alias = Payload` or `Alias[T] = Payload[T]`.
+    return decl.body.kind == Symbol or decl.body.typeKind == AtT
+  # Only `ref object` owns the compiler-generated inner declaration.
+  source.name.symId.symBasename != decl.name.symId.symBasename & ".Obj" or
+    source.sourceModule != decl.sourceModule
+
 proc registration(input: NifCursor; op: string): NifBuilder =
-  # Nimony erases Link[int] = ref Payload[int] to (ref Payload[int]).
+  # Nimony can erase a specialized alias, with or without a ref.
   # Ask sem for both the actual overload type and the named declaration.
   var bindings = default(Bindings)
   var call = createTree()
@@ -49,8 +57,9 @@ proc registerModels(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} 
       if m.typ.kind == arg.kind and m.name.symId == name.symId: bad(arg, "duplicate model " & spelling(name))
     let typ = arg
     skip arg
-    # For a bare `ref T` the target is not an alias declaration.
-    let head = if typ.typeKind == RefT: arg else: name
+    # Prefer the written family for specializations. A bare `ref T` has
+    # no declaration of its own; its target is not an alias.
+    let head = if arg.kind == Symbol or typ.typeKind == RefT: arg else: name
     models.add (typ: typ, name: name, head: head)
     if not findDecl(defs, name.symId).hasMore and name.symId notin missing: missing.add name.symId
     if head.kind == Symbol and head.symId != name.symId and head.symId notin missing and
@@ -83,24 +92,25 @@ proc registerModels(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} 
         let next = findTypeDecl(defs, name.symId)
         if not next.hasMore: return needTypes(name.symId)
         target = next.asTypeDecl
-      if target.body.typeKind != ObjectT:
-        bad(model, "expected an object or ref object: " & spelling(model))
       var source = target
       if target.genericHead.hasMore:
         let head = target.genericHead.symId
         let definition = findTypeDecl(defs, head)
         if not definition.hasMore: return needTypes(head)
         source = definition.asTypeDecl
-      if refs > 0 and entry.head.kind == Symbol:
-        let named = findTypeDecl(defs, entry.head.symId)
-        if not named.hasMore: bad(entry.head, "expected a named object type")
-        let owner = named.asTypeDecl
-        if source.name.symId.symBasename != owner.name.symId.symBasename & ".Obj" or
-            source.sourceModule != owner.sourceModule:
-          owner.checkRefAlias(origin)
+      if entry.head.kind == Symbol:
+        var owner = decl
+        if entry.head.symId != model.symId:
+          let named = findTypeDecl(defs, entry.head.symId)
+          if not named.hasMore: bad(entry.head, "expected a named object type")
+          owner = named.asTypeDecl
+        if owner.registrationAlias(source):
+          owner.checkAlias(origin, refs > 0)
           # Registering a narrowed alias as a family would cover unrelated arguments.
-          if decl.isGeneric:
+          if refs > 0 and decl.isGeneric:
             bad(model, "generic ref alias " & spelling(model) & "; register a concrete specialization")
+      if target.body.typeKind != ObjectT:
+        bad(model, "expected an object or ref object: " & spelling(model))
       let writing = op != "deriveDeserialize"
       let reading = op != "deriveSerialize"
       if writing and source.markedRegistration(refs, origin, "serialize"):

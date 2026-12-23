@@ -232,10 +232,12 @@ proc options(pragmas: NifCursor; name, origin: string; onType: bool; owner = "")
   if result.codec.hasMore and (result.writer.hasMore or result.reader.hasMore):
     invalid(pragmas, "deserWith conflicts with directional hooks")
 
-proc checkRefAlias*(alias: TypeDecl; origin: string) {.raises: SchemaError.} =
+proc checkAlias*(alias: TypeDecl; origin: string; isRef: bool) {.raises: SchemaError.} =
   let name = spelling(alias.name)
   if options(alias.pragmas, name, origin, true).transparent:
-    bad(alias.pragmas, "transparent on ref alias " & name & "; annotate the target object or use a ref object")
+    if isRef:
+      bad(alias.pragmas, "transparent on ref alias " & name & "; annotate the target object or use a ref object")
+    bad(alias.pragmas, "transparent on alias " & name & "; annotate the target object")
 
 proc fieldPragmas(body: NifCursor; name: NifCursor): NifCursor =
   result = default(NifCursor)

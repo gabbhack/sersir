@@ -70,8 +70,21 @@ An error in the ID is at `/id`, or at the root for a top-level `Id[int]`.
 `serialize(transparent)` or `deserialize(transparent)`. For explicit
 registration put `transparent` (or `serdeOptions(transparent)`) on the
 object or `ref object` and call the usual `derive*` routine. Use one custom
-type pragma. For `Link = ref Payload`, annotate `Payload`, not `Link`.
-[Register the reference separately](models.md#registration-and-visibility).
+type pragma. For `Alias = Payload` or `Link = ref Payload`, annotate
+`Payload`, not the alias. Only the reference needs a
+[separate registration](models.md#registration-and-visibility).
+
+```nim
+import sersir
+
+type
+  Payload[T] {.transparent.} = object
+    value: T
+  Alias[T] = Payload[T]
+  Link[T] = ref Payload[T]
+
+deriveSerde(Alias[int], Link[int]) # Also registers Payload[int].
+```
 
 - Exactly one field must participate **per generated direction**, including
   fields from `object` and `ref object` bases. `skipped`, `skipSerializing`
