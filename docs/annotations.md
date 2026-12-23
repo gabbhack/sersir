@@ -237,6 +237,11 @@ callback. Skipping without adapter support fails with `unsupportedValue`.
 A repeated known key or alias gives `duplicateField` at the second spelling,
 even for an excluded field. A missing required field gives `missingField`.
 
+## Validation and conversions
+
+Use [validate, fromWire, tryFrom, into and tryInto](conversions.md) to check
+values or map them to a wire type without touching an adapter.
+
 ## Hooks
 
 | Annotation | Scope | Generated operation |

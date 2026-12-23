@@ -77,6 +77,7 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
     of "compiles": dest.bindSym "compiles"
     of "declared": dest.bindSym "declared"
     of "typeof": dest.bindSym "typeof"
+    of "is": dest.bindSym "is"
     of "typedesc": dest.bindSym "typedesc"
     of "CodecSite": dest.bindSym "CodecSite"
     of "ssWriteBody": dest.bindSym "ssWriteBody"
@@ -86,6 +87,7 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
     of "ssHasMarker": libraryCall("ssHasMarker")
     of "ssForwarderMarker": dest.bindSym "ssForwarder"
     of "framedPresence": dest.bindSym "framedPresence"
+    of "convertValue": libraryCall("convertValue")
     of "absentOnly": libraryCall("absentOnly")
     of "emptySlots": dest.bindSym "emptySlots"
     of "supplied": dest.bindSym "supplied"
@@ -179,11 +181,11 @@ proc hook(c: var Code; n: NifCursor; opts: Options; role: string): string =
 func gate(id: int; prefix = "ssGate"): string =
   if id == 0: "true" else: prefix & $id
 
-proc dot(tree: var NifBuilder; m: Layout; f: Field; base = default(NifCursor)) =
+proc dot(tree: var NifBuilder; m: Layout; f: Field; base = default(NifCursor); root = "ssObj") =
   tree.withTree DotX, f.decl.name.info:
     if base.hasMore: tree.addSubtree base
-    elif f.parent == 0: tree.addIdent "ssObj"
-    else: tree.dot(m, m.records[f.parent].field)
+    elif f.parent == 0: tree.addIdent root
+    else: tree.dot(m, m.records[f.parent].field, root = root)
     if f.opts.owner == "" and not (f.payload and f.decl.exported.kind != DotToken):
       tree.addIdent f.name
     else:
@@ -192,9 +194,9 @@ proc dot(tree: var NifBuilder; m: Layout; f: Field; base = default(NifCursor)) =
       tree.addIntLit f.opts.depth
       if f.opts.owner != "": tree.addStrLit f.opts.owner
 
-proc access(c: var Code; m: Layout; f: Field): string =
+proc access(c: var Code; m: Layout; f: Field; root = "ssObj"): string =
   var tree = createTree()
-  tree.dot(m, f)
+  tree.dot(m, f, root = root)
   result = c.slot(snapshot(tree))
 
 func tagPrefix(m: Layout): bool = m.choices.len != 0 and not m.namedOnly
@@ -216,9 +218,43 @@ proc checkedAt(c: var Code; n: NifCursor; test, message, label: string; indent: 
 proc checked(c: var Code; f: Field; test, message: string; indent: int) =
   c.checkedAt(f.decl.name, test, message, f.opts.label, indent)
 
+proc conversion(c: var Code; opts: Options; value: string; reading: bool): string =
+  let fallible = if reading: opts.tryRead else: opts.tryWrite
+  let role = if reading: (if fallible: "tryFrom" else: "fromWire")
+             else: (if fallible: "tryInto" else: "into")
+  let op = c.hook((if reading: opts.fromHook else: opts.intoHook), opts, role)
+  if fallible: result = op & "(" & value & ")"
+  else: result = "convertValue(" & op & ")(" & value & ")"
+
+proc guardConversion(c: var Code; expr, parent, label: string) =
+  let msg = c.literal("sersir: model conversion cannot use itself as the wire type on " & label)
+  c.line(2, "when typeof(" & expr & ") is typeof(" & parent & "): {.error: " & msg & ".}")
+
+proc convertedInput(c: var Code; opts: Options; unframed: bool): string =
+  let typ = c.slot(c.bindings.wireType(opts))
+  let input = "deserialize(ssReader, " & typ & ")"
+  if unframed: c.guardConversion(input, "result", opts.label)
+  c.conversion(opts, input, true)
+
+proc convertedOutput(c: var Code; opts: Options; value: string; unframed: bool): string =
+  let output = c.conversion(opts, value, false)
+  if unframed: c.guardConversion(output, "ssObj", opts.label)
+  "serialize(ssWriter, " & output & ")"
+
+proc validateValue(c: var Code; opts: Options; value: string; indent: int) =
+  if not opts.validator.hasMore: return
+  let call = c.hook(opts.validator, opts, "validate") & "(" & value & ")"
+  c.checkedAt(opts.validator, call, "invalid validator", opts.label, indent)
+  c.line(indent, call)
+
 proc writeValue(c: var Code; m: Layout; f: Field; indent: int) =
   let v = c.access(m, f)
-  if f.opts.codec.hasMore:
+  c.validateValue(f.opts, v, indent)
+  if f.opts.intoHook.hasMore:
+    let call = c.convertedOutput(f.opts, v, m.transparent)
+    c.checked(f, call, "invalid write conversion", indent)
+    c.line(indent, call)
+  elif f.opts.codec.hasMore:
     let op = c.slot(c.bindings.codecOperation(f, "serialize"))
     let call = op & "(" & c.hook(f.opts.codec, f.opts, "deserWith") & ", " & v & ", ssWriter)"
     c.checked(f, call, "invalid deserWith writer", indent)
@@ -459,7 +495,7 @@ proc plan(m: Layout): ReadPlan =
   for i, f in m.fields:
     result.indexed.add ""
     result.offsets.add "0"
-    if f.opts.reader.hasMore or f.opts.codec.hasMore: continue
+    if f.opts.reader.hasMore or f.opts.codec.hasMore or f.opts.fromHook.hasMore or f.opts.validator.hasMore: continue
     let key = scalarKey(f.decl.typ)
     if key == "": continue
     let j = keys.find(key)
@@ -486,7 +522,11 @@ proc readValue(c: var Code; f: Field; dest: string; indent: int; guard = "") =
   let direct = dest == ""
   let store = if direct: "let ssInner: " & typ & " = " else: dest & " = " & slot
   let close = if direct: "" else: ")"
-  if f.opts.codec.hasMore:
+  if f.opts.fromHook.hasMore:
+    let expr = c.convertedInput(f.opts, direct)
+    c.checked(f, slot & expr & ")", "invalid read conversion", indent)
+    c.line(indent, store & expr & close)
+  elif f.opts.codec.hasMore:
     let op = c.slot(c.bindings.codecOperation(f, "deserialize"))
     let expr = op & "(" & c.hook(f.opts.codec, f.opts, "deserWith") & ", ssReader)"
     c.checked(f, slot & expr & ")", "invalid deserWith reader", indent)
@@ -564,6 +604,8 @@ proc emitRead(c: var Code; schema: Schema; m: Layout; p: ReadPlan) =
     if small: c.line(6, (if i == 0: "if " else: "elif ") & "ssSlot == " & $i & ":")
     else: c.line(6, "of " & $i & ":")
     c.line(8, "if " & present & ": reject(duplicateField, \"duplicate field\")")
+    if f.opts.validator.hasMore and f.inputs.len > 1:
+      c.line(8, "ssSpelling" & $i & " = ssPath")
     if f.opts.noRead:
       c.line(8, ignored(i) & " = true")
       c.line(8, "ignoreValue(ssReader)")
@@ -639,6 +681,15 @@ proc finish(c: var Code; m: Layout; model: string; indent: int; items: seq[strin
   var fields = tags
   c.arguments(m, items, active, 0, fields)
   c.line(indent, "result = " & model & "(" & fields.join(", ") & ")")
+  # Inspect only constructed fields, including absent options and defaults.
+  for i, f in m.fields:
+    if f.gate notin active or not f.opts.validator.hasMore: continue
+    let field = c.access(m, f, "result")
+    if m.transparent: c.validateValue(f.opts, field, indent)
+    else:
+      let key = if f.inputs.len > 1: "ssSpelling" & $i else: c.literal(f.inputs[0])
+      c.line(indent, "atPath(" & key & "):")
+      c.validateValue(f.opts, field, indent+2)
 
 proc construct(c: var Code; m: Layout; model: string; indent, start: int;
                active: seq[int]; tags: seq[string]; prepared: seq[string]) =
@@ -781,6 +832,8 @@ proc readRecord(c: var Code; schema: Schema; m: Layout; model: string) =
   if p.groups.len > 0 and p.groups[0].len != m.fields.len:
     c.line(2, "const ssOffset = [" & p.offsets.join(", ") & "]")
   for i, f in m.fields:
+    if f.opts.validator.hasMore and f.inputs.len > 1:
+      c.line(2, "var ssSpelling" & $i & " = " & c.literal(f.inputs[0]))
     if f.opts.noRead:
       c.line(2, "var " & ignored(i) & " = false")
     else:
@@ -843,8 +896,16 @@ proc emitReader(c: var Code; schema: Schema; path: ForwardPath) =
 proc generate*(dest: var NifBuilder; m: Schema; writing: bool; client: string; path: ForwardPath) =
   # Both entry points instantiate exactly one direction for a concrete model.
   var code = Code(inBody: true, base: -2, bindings: Bindings(client: client), locals: initTable[string, SymId]())
-  if writing: code.emitWriter(m, path)
-  else: code.emitReader(m, path)
+  if writing:
+    for opts in m.validators: code.validateValue(opts, "ssObj", 2)
+    if m.opts.intoHook.hasMore:
+      code.line(2, code.convertedOutput(m.opts, "ssObj", true))
+    else: code.emitWriter(m, path)
+  else:
+    if m.opts.fromHook.hasMore:
+      code.line(2, "result = " & code.convertedInput(m.opts, true))
+    else: code.emitReader(m, path)
+    for opts in m.validators: code.validateValue(opts, "result", 2)
   var body = createTree()
   body.splice(parseStmt(code.text, m.location), code)
   dest.bindBody(code.bindings, snapshot(body))
