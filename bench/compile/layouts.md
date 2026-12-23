@@ -1,17 +1,17 @@
 # Transparent and flat layouts · 0.4c
 
-[Raw evidence and offline replay](https://gist.github.com/gabbhack/0a850ec9e385d1e0e987dd464c2711e5/14b3c686554ecc670ab08f808a916ca043bc07d9) · tar.xz SHA-256:
+[Primary measurements and offline replay](https://gist.github.com/gabbhack/0a850ec9e385d1e0e987dd464c2711e5/14b3c686554ecc670ab08f808a916ca043bc07d9) · tar.xz SHA-256:
 `099016d6f5c8b64e6a046a65cb4dc9b44fb085ccd4f6eedcf5aeaba57a90d854`.
 
 Linux x86-64, Ryzen 7 8845H, Nimony `e5cbbd77`. C and native, no LLVM.
 The host was shared and busy. Keep the paired ranges in the archive in mind.
 
-## What changed
+## Primary comparison · core `1b7fa34`
 
-- **Ordinary:** merged 0.4b → current generator, same manually flat source.
+- **Ordinary:** merged 0.4b → `1b7fa34`, same manually flat source.
   All eight stock release runtime executables and all eight clean consumers
   matched byte for byte. Timing differences here measure noise, not faster code.
-- **Projected:** current manual → equivalent annotated models. `value` flattens
+- **Projected:** manual → equivalent annotated models at `1b7fa34`. `value` flattens
   the ID; `flat` adds a transparent ID; recursive nodes and MessagePack packets
   compose both. All use the same independent Packed, JSON and MessagePack
   bytes. The compile workload instead splits `Customer` in the Order project.
@@ -70,13 +70,41 @@ not machine code. Release executables grew 0.2–2.0% for Order, 0.5–1.9%
 for the runtime harness. This is a compilation and size trade-off, not free
 abstraction.
 
-## Reproduce
+## Review checks · not new timing estimates
 
-From this checkout with both sibling repos fetched and the pinned compiler
-on PATH. Use a fresh output directory and an available CPU. The measurement
-pin predates invalid-storage diagnostics. All 16 ordinary and projected runtime binaries
-matched on the final pins (core `b99f7aa`, JSON `3384f93`, MessagePack
-`334c74f`).
+The primary measurements predate the invalid-storage diagnostics. An
+**earlier validation set** (core `b99f7aa`, JSON `3384f93`, MessagePack
+`334c74f`) matched all 16 ordinary and projected runtime binaries.
+
+Both follow-ups ran one build and one repetition per cell, on the same
+backends and memory managers. All 200 allocation triplets matched all six
+primary repetitions. The 72 check logs and 48 release executable hashes
+also matched. Revisions below are core / JSON / MessagePack.
+
+**[First review](https://gist.github.com/gabbhack/3a1f82c1d70a5d2beaf296b4e892504d/3aaebec02b56ab28fd1e96ae5e94267522f5c063)**
+(`1ff8e97` / `c4326c2` / `3132d09`). The annotated runtime harness added
+seven declaration requests: **119 → 126**, +816 bytes of plugin metadata.
+To check for forwarding through `Opt`, the generator requested `seq` three
+times for `Leases`, and `string` three times and `Span` once for `Box`.
+Body sizes and Order requests stayed unchanged. In a separate C/arc rebuild,
+only nine source locations differed in the decoded NIF bodies: an import
+shifted `ref` by one line. Archive SHA-256:
+`1a0b484e6d5d704493920675afb7db015b5e81ba7fed4d64ee87b773fdd5ef8d`.
+
+**[Reader-bound framing](https://gist.github.com/gabbhack/e6c5b4a8cdf6d201e81ddcb914074e3e/10e7f6367dee8dc1f6a2d2f527a37363bd3065c7)**
+(`ba1b96f` / `15d0215` / `d6fe0ff`). No further requests or size changes.
+All 36 C/arc runtime codec bodies matched the first review byte for byte.
+The main harness has no recursive transparent option, so a separate probe
+compared `55f1c13` without a collision to `ba1b96f` with one. All 104
+allocation counts matched (six readers × null and non-null, plus Packed,
+across eight configurations). No heap remained above baseline after
+collection. Both archives include rebuild and replay commands. Archive SHA-256:
+`aa72cae08aada27cb89079851da850978c398c53ea1a5f468b0015b68db6925a`.
+
+## Reproduce the primary measurements
+
+Fetch both sibling repositories and put the pinned compiler on PATH.
+Use a fresh output directory and an available CPU.
 
 ```sh
 j=7bf3a420a23932ee82590f2f0e1b28e69566c408
