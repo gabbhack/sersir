@@ -20,6 +20,7 @@ complete-message boundaries and [Protocol 2](../DESIGN.md#compatibility-boundary
   See the [three-way comparison](../bench/compile/layouts.md).
 - **0.4d:** [internal, adjacent and untagged native sums](models.md#choose-a-named-sum-layout) in one pass.
 - **0.4e:** [validation and typed conversions](conversions.md) with structured diagnostics.
+- **Compiler audit:** [keep the pin and pragma recovery](compiler.md) until the reader regression is fixed.
 
 ## Planned
 
