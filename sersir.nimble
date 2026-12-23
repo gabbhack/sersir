@@ -1,0 +1,5 @@
+version = "1.0.0-rc"
+author = "Sersir contributors"
+description = "Format-independent serialization for Nimony"
+license = "UNLICENSED"
+srcDir = "src"

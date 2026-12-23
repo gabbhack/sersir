@@ -3,13 +3,27 @@
 Sersir is a serialization library for [Nimony](https://github.com/nim-lang/nimony).
 Define a model once and read or write it in three formats without building an intermediate tree.
 
-**1.0 release candidate** · [Compatibility](docs/release.md) · [Compiler support](docs/compiler.md)
+**[1.0.0-rc](sersir.nimble)** · [Compatibility](docs/release.md) · [Compiler support](docs/compiler.md)
 
 | Adapter | Best for | Fields |
 |---|---|---|
 | [JSON](https://github.com/gabbhack/sersir_json) | UTF-8 messages and blocking streams | Named |
 | [MessagePack](https://github.com/gabbhack/sersir_msgpack) | Binary messages with native byte strings | Named |
 | [Sersir Postcard](https://github.com/gabbhack/sersir_postcard) | Compact messages between peers with the same schema | Positional |
+
+## Install
+
+Use [Pnak](https://nimony.org/tools.html#pnak), bundled with Nimony
+(tested on 0.6.5 at `e5cbbd77`, Linux x86-64). In a new project directory:
+
+```sh
+echo 'requires "https://github.com/gabbhack/sersir"' >> app.nimble
+pnak fetch
+```
+
+In an existing project, add the `requires` line to its `.nimble` file instead.
+`pnak fetch` adds `deps/sersir/src` to `nimony.paths`. If you already have a
+`pnak.nif` lockfile, refresh it with `pnak pin` before fetching.
 
 ## Try JSON
 
@@ -34,12 +48,11 @@ except SerdeFailure as failure:
 
 Output: `{"firstName":"Ada","visits":0}`
 
-With Nimony 0.6.5 (`e5cbbd77`, Linux x86-64), run from the same directory:
+The JSON adapter is separate. From the same project directory:
 
 ```sh
-gh repo clone gabbhack/sersir
-gh repo clone gabbhack/sersir_json
-nimony c -r --path:sersir/src --path:sersir_json/src example.nim
+git clone --depth 1 https://github.com/gabbhack/sersir_json.git
+nimony c -r --path:sersir_json/src example.nim
 ```
 
 For binary output, import the corresponding adapter and call `toMsgPack(user)`
