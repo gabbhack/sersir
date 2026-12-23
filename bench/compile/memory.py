@@ -74,18 +74,48 @@ def metadata(args, compiler, versions):
 def validate_check(lines, manager):
     for n, fmt, failure in itertools.product((1, 8192), range(3), range(3)):
         prefix = f'cleanup {fmt} {failure} {n} '
-        line = next(lines)
+        line = next(lines, "")
         prompt, final = map(int, line.removeprefix(prefix).split())
         if not line.startswith(prefix) or not 0 <= prompt <= final == 2 * n:
             raise ValueError(line)
         if manager != 'yrc' and prompt != final:
             raise ValueError('Expected prompt cleanup: ' + line)
     for case, check in CHECKS.items():
-        line = next(lines)
+        line = next(lines, "")
         if not re.fullmatch(f'sample {case} 4096 {4096 * check} 0 -?[0-9]+ 0', line):
             raise ValueError(line)
     if list(lines):
         raise ValueError('Unexpected check output')
+
+
+def parse_sample(sample, peak, mode, case, ops):
+    prefix = f'sample {case} {ops} {ops * CHECKS[case]} '
+    if not sample.startswith(prefix):
+        raise ValueError(sample)
+    metric, pending, residual = map(int, sample[len(prefix):].split())
+    match = re.fullmatch(r'VmHWM:\s+(\d+) kB', peak)
+    if not match:
+        raise ValueError(peak)
+    rss = int(match[1])
+    if residual or rss <= 0 or metric < 0 or (mode == 'release' and not metric):
+        raise ValueError(sample)
+    if mode == 'counted' and case == 'core/flat' and metric < ops:
+        raise ValueError('Inactive allocation counter')
+    value = dict(elapsed_ns=metric, peak_kib=rss) if mode == 'release' else dict(allocs=metric)
+    return dict(case=case, ops=ops, checksum=ops * CHECKS[case], pending_bytes=pending,
+                residual_bytes=residual, **value)
+
+
+def validate_build(phase, stats, lines):
+    if phase == 'noop':
+        if any(stats.values()):
+            raise ValueError('Unexpected rebuild')
+    elif not stats['nimsem_n'] or (phase != 'clean' and stats['pluginbuild_n']):
+        raise ValueError(f'Unexpected jobs: {phase} {stats}')
+    wires = ['221:2', '149:2'] if phase == 'schema' else ['211:2', '142:2']
+    marker = int(phase in ('client', 'schema'))
+    if list(lines) != ['1', *wires, f'client{marker}']:
+        raise ValueError(f'Wrong consumer output: {phase}')
 
 
 class Build:
@@ -116,6 +146,7 @@ class Build:
             (self.work / mm).write_text(f'include std/system/{self.manager}\n'
                                         'proc allocations*(): int = getMemCounters(allocator)[0]\n')
         src = root / version
+        self.raises = 'SersirProtocolVersion* = 2' in (src / 'sersir/src/sersir/protocol.nim').read_text()
         self.cmd = [str(compiler), '--silentMake', '--profile', '--report', f'--parallelBuild:{args.jobs}',
                     '--nimcache:' + str(self.work / 'build'), '--stdcache:' + str(self.work / 'std'),
                     '--depfile:' + str(self.work / 'deps'), '--mm:' + mm, *flags,
@@ -158,8 +189,7 @@ class Build:
         validate_check(self.execute('check', 'runtime', 'check'), self.key[2])
         if self.mode == 'counted':
             # Low-cost independent sanity check on the counter; no inference about borrowing.
-            if self.sample('control', 'core/flat', 4096)['allocs'] < 4096:
-                raise ValueError(f'Inactive counter: {self.key}')
+            self.sample('control', 'core/flat', 4096)
         if self.mode == 'release':
             # Prime the identical import/model-only consumer. Save its project
             # cache at the same path for each first-codec trial.
@@ -174,7 +204,7 @@ class Build:
             shutil.copy2(self.work / 'domain.nim', self.work / 'original')
 
     def builds(self, rep):
-        domain, app, _ = project('both')
+        domain, app, _ = project('both', raises=self.raises)
         cache = self.work / 'build'
         for phase in PHASES:
             if phase in ('clean', 'first'):
@@ -190,29 +220,13 @@ class Build:
                 (self.work / 'client.nim').write_text('import std/syncio\ninclude identity\n' + app + f'echo "client{marker}"\n')
             name = f'{rep}-{phase}'
             elapsed, stats = self.compile(name, 'client.nim', 'program')
-            if phase == 'noop':
-                if any(stats.values()):
-                    raise ValueError('Unexpected rebuild')
-            elif not stats['nimsem_n'] or (phase != 'clean' and stats['pluginbuild_n']):
-                raise ValueError(f'Unexpected jobs: {name} {stats}')
-            wires = ['221:2', '149:2'] if phase == 'schema' else ['211:2', '142:2']
-            if list(self.execute(name, 'program')) != ['1', *wires, f'client{marker}']:
-                raise ValueError(f'Wrong consumer output: {name}')
+            validate_build(phase, stats, self.execute(name, 'program'))
             yield dict(case='build/' + phase, elapsed_ns=elapsed)
 
     def sample(self, rep, case, ops):
         name = f'{rep}-' + case.replace('/', '-')
         sample, peak = self.execute(name, 'runtime', case, str(ops))
-        prefix = f'sample {case} {ops} {ops * CHECKS[case]} '
-        if not sample.startswith(prefix):
-            raise ValueError(sample)
-        metric, pending, residual = map(int, sample[len(prefix):].split())
-        rss = int(re.fullmatch(r'VmHWM:\s+(\d+) kB', peak)[1])
-        if residual or rss <= 0 or metric < 0 or (self.mode == 'release' and not metric):
-            raise ValueError(sample)
-        value = dict(elapsed_ns=metric, peak_kib=rss) if self.mode == 'release' else dict(allocs=metric)
-        return dict(case=case, ops=ops, checksum=ops * CHECKS[case], pending_bytes=pending,
-                    residual_bytes=residual, **value)
+        return parse_sample(sample, peak, self.mode, case, ops)
 
 
 def study(args, root):

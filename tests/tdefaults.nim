@@ -1,4 +1,5 @@
-import sersir, named, std/[assertions, opt, result]
+import checkcalls
+import sersir, named, std/[assertions, opt]
 from settings import Record, Account, Role, plain
 
 func default(t: typedesc[Role]): Role = Role.admin
@@ -8,10 +9,10 @@ func `+`(a, b: int): int =
   else: system.`+`(a, b)
 
 var empty = script(@[], @[])
-let record = decode(empty, Record).get(default(Record))
+let record = must(decode(empty, Record))
 assert record.member == 7 and record.member == plain()
 assert record.amount == 3 and record.own.cents == 7 and record.named == 4
-let a = decode(empty, Account).get(default(Account))
+let a = must(decode(empty, Account))
 assert a.implicit == Role.user and a.excluded == Role.user
 assert a.explicit == Role.user and a.writeOnly == Role.user
 assert a.count == 0 and a.pair == (0, 0) and a.nums[1] == 0
@@ -35,7 +36,7 @@ type
     option {.defaultValue: opt.some(3).}: Opt[int]
     qualified {.defaultValue: tdefaults.plusOne(4).}: int
 
-let v = decode(empty, Config).get(default(Config))
+let v = must(decode(empty, Config))
 assert v.point == (2, 4) and v.coord.x == 2 and v.coord.y == 4
 assert v.mode == Mode.hard and v.amount == 77
 assert v.explicit == 3 and v.limited == high(int)
@@ -57,7 +58,7 @@ type
     mode {.defaultValue: Choice.hard.}: Choice
     job {.defaultValue: IntTask.Run(n: 4).}: Task[int]
 
-let aliased = decode(empty, Aliased).get(default(Aliased))
+let aliased = must(decode(empty, Aliased))
 assert aliased.mode == Mode.hard
 case aliased.job
 of Run(n): assert n == 4

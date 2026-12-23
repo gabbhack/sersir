@@ -1,6 +1,7 @@
 ## The concrete witness may be supplied by a client, but both the witness
 ## and the operations must still belong to the field's declaring module.
-import sersir, packed, std/[assertions, result]
+import checkcalls
+import sersir, packed, std/assertions
 from handlers import Offset, Parametric, Pair, GenericOffset
 
 # Exact matches in the client must not intercept either form of deserWith.
@@ -35,9 +36,9 @@ let sample = Record(param: Parametric[Offset](n: 5), child: Child(n: 2, extra: 7
     specialized: Specialized[(int, int)](n: 4), explicit: Explicit[Shift[(int, int)]](n: 6))
 let wire = [6'u8, 3, 7, 2, 3, 6, 8]
 var writer: PackedWriter
-assert encode(writer, sample).get(@[]) == @wire
+assert must(encode(writer, sample)) == @wire
 var input = reader(wire)
-let restored = decode(input, Record).get(default(Record))
+let restored = must(decode(input, Record))
 assert restored.param.n == 5 and restored.direct.other == 2
 assert restored.child.n == 2 and restored.child.extra == 7
 assert restored.specialized.n == 4 and restored.explicit.n == 6
@@ -55,9 +56,9 @@ type
   Structural = Parametric[LocalAlias]
 
 var scalarWriter, tupleWriter: PackedWriter
-assert encode(scalarWriter, Scalar(n: 5)).get(@[]) == @[6'u8]
-assert encode(tupleWriter, Structural(n: 7)).get(@[]) == @[8'u8]
+assert must(encode(scalarWriter, Scalar(n: 5))) == @[6'u8]
+assert must(encode(tupleWriter, Structural(n: 7))) == @[8'u8]
 var scalarReader = reader([6'u8])
 var tupleReader = reader([8'u8])
-assert decode(scalarReader, Scalar).get(default(Scalar)).n == 5
-assert decode(tupleReader, Structural).get(default(Structural)).n == 7
+assert must(decode(scalarReader, Scalar)).n == 5
+assert must(decode(tupleReader, Structural)).n == 7

@@ -29,16 +29,16 @@ ROW = re.compile(r'([^\t]+)\t(\d+) ns/op\t(\d+) allocations / (\d+) ops\tchecksu
 
 def reader(case, name, data, check, iterations, no_alloc=True):
     _, app = scale(case)
-    model = app.splitlines()[1:-1]
+    model = app.split('try: discard ', 1)[0].splitlines()[1:]
     model[0] = model[0].replace('Row0', name)
     wire = json.dumps(data, separators=(',', ':'))
     return '\n'.join(model) + f'''
 proc read{name}(): int =
-  case fromJson("""{wire}""", {name})
-  of Ok(row):
+  try:
+    let row = fromJson("""{wire}""", {name})
     if not ({check}): panic "bad {case}"
     result = 1
-  of Err(e): panic e.message
+  except SerdeFailure as e: panic diagnostic(e).message
 measure("{case}", {iterations}, read{name}, noAlloc = {str(no_alloc).lower()})
 '''
 

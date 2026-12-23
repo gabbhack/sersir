@@ -22,12 +22,12 @@ type User {.serde(renameAll(SnakeCase)).} = object
   visits {.defaultValue: 0.}: int
 
 let input = """{"name":"Ada"}"""
-case fromJson(input, User)
-of Ok(user):
-  case toJson(user)
-  of Ok(text): echo text
-  of Err(e): echo e.path, ": ", e.message
-of Err(e): echo e.path, ": ", e.message
+try:
+  let user = fromJson(input, User)
+  echo toJson(user)
+except SerdeFailure as failure:
+  let e = diagnostic(failure)
+  echo e.path, ": ", e.message
 ```
 
 Output: `{"first_name":"Ada","visits":0}`
@@ -74,8 +74,9 @@ deriveSerde(Point, Box)  # all Box[T]; use Box[int] to select just one
 - **Private fields:** included when registered by their owner. Exclude secrets
   with `skipped`, `skipSerializing` or `skipPrivate`. For an imported type,
   register in its own module if the codec needs private access.
-- **Errors:** adapters return `Ok(value)` or `Err(e)`. Inspect `e.kind`,
-  `e.message` and `e.path` (e.g. `/users/2/visits`). No partial model escapes.
+- **Errors:** calls return values directly. Propagate `{.raises: SerdeFailure.}`
+  or catch it and use `diagnostic(failure)` for an owned kind, message and
+  path (e.g. `/users/2/visits`). No partial model escapes.
 
 Import `sersir` where you define **and** use models. The compiler checks a
 schema when you first use that direction. On Nimony 0.6.5 put type options
@@ -83,7 +84,7 @@ inside one marker, as in the example above.
 
 ## Next steps
 
-See the [migration notes](CHANGELOG.md) for upgrades and the
+See the [Protocol 2 migration guide](docs/migration.md) for upgrades and the
 [roadmap](docs/roadmap.md) for planned changes.
 
 | Goal | Start here |
@@ -93,7 +94,7 @@ See the [migration notes](CHANGELOG.md) for upgrades and the
 | Avoid copying text and bytes | [Ownership](docs/ownership.md) |
 | Serialize `Table[K,V]` or process arrays item by item | [Maps and series](DESIGN.md#collections-and-streaming) |
 | Measure build time, latency and allocations | [Benchmarks](bench/compile/README.md) · [Generated readers](DESIGN.md#generated-readers) |
-| Write a format adapter | [Protocol 1](DESIGN.md) · [Conformance tests](docs/conformance.md) |
+| Write a format adapter | [Protocol 2](DESIGN.md) · [Conformance tests](docs/conformance.md) |
 
 Built-in codecs cover booleans, integers, floats on capable adapters, strings,
 ordinal enums, `Opt`, sequences, arrays and tuples. Borrowed documents are

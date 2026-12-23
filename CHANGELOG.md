@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### 0.4b · Protocol 2 (breaking)
+
+- `encode`, `decode` and `decodeBorrowed` return values directly and raise
+  `SerdeFailure`. Conformance helpers expect the same boundary. `diagnostic`
+  still returns an owned `SerdeError`. No `Result`, `Ok` or `Err` exports.
+- Upgrade both adapters together. No wire, codec or ownership changes.
+  Adapters check the protocol on import and bind complete-message helpers
+  before passing model or state arguments. Custom codecs stay open.
+  See [migration](docs/migration.md) and [measurements](bench/compile/propagation.md).
+
+### Earlier changes
+
 - Isolate generated field dispatch, storage, counters, bounds and variant
   checks from client overloads. A client routine named `system` no longer
   breaks registration. Ordinary codecs and adapter operations remain open.

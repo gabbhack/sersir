@@ -3,7 +3,7 @@ import sersir/errors
 export errors
 
 const
-  SersirProtocolVersion* = 1
+  SersirProtocolVersion* = 2
     ## Source contract for model and adapter authors. Not a wire marker.
   UnknownCount* = -1
     ## An open sequence or map with no length prefix. Never a write count.

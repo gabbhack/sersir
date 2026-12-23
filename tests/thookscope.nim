@@ -1,6 +1,7 @@
 ## The module of an argument type is also a source of overloads (ADL),
 ## even on an explicitly specialized qualified call in Nimony 0.6.5.
-import sersir, named, packed, std/[assertions, result]
+import checkcalls
+import sersir, named, packed, std/assertions
 from hookscope import Row
 
 type Id = distinct int
@@ -19,12 +20,11 @@ proc deserialize*[D: Deserializer](d: var D; t: typedesc[Id]): Id {.raises: Serd
 template namedFields*(s: PackedWriter): bool = true
 
 var writer: PackedWriter
-assert encode(writer, Row[Id](c: Id(3))).get(@[]) == @[6'u8, 0, 0, 0]
+assert must(encode(writer, Row[Id](c: Id(3)))) == @[6'u8, 0, 0, 0]
 var d = script(@["a", "b", "c", "d", "e"], @[1, 2, 3, 4, 5])
-let row = decode(d, Row[Id]).get(Row[Id]())
+let row = must(decode(d, Row[Id]))
 assert int(row.a) == 1 and int(row.c) == 3
 assert row.d == 5 and row.e == 7 and row.f == 5
 var unknown = script(@["other"], @[])
-case decode(unknown, Row[Id])
-of Ok(value): assert false
-of Err(e): assert e.kind == unknownField and e.message == "owner:other"
+let e = rejected(decode(unknown, Row[Id]))
+assert e.kind == unknownField and e.message == "owner:other"

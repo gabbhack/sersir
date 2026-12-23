@@ -11,8 +11,8 @@ type
 
 func reader*(data: openArray[byte]): PackedReader = PackedReader(data: data)
 
-proc fromPackedBorrowed*[T: Deserializable[PackedReader]](data: openArray[byte]; t: typedesc[T]):
-    Result[Borrowed[T, byte], SerdeError] {.untyped.} =
+proc fromPackedBorrowed*[T: Deserializable[PackedReader]](data: openArray[byte]; t: typedesc[T]): Borrowed[T,
+    byte] {.untyped, raises: SerdeFailure.} =
   var d = reader(data)
   result = decodeBorrowed(data, d, T)
 

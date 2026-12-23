@@ -1,5 +1,4 @@
 ## One checked borrow per document. Fields store positions, never pointers.
-import std/result
 import sersir/core
 
 type
@@ -35,17 +34,11 @@ proc `[]`*[T, E](doc: Borrowed[T, E]; part: Span[E]): openArray[E] {.readonlyVie
 func source*[T, E](doc: Borrowed[T, E]): openArray[E] {.readonlyView.} = doc.input
 
 proc decodeBorrowed*[E; D: Decoder; T: Deserializable[D]](
-    input: openArray[E]; d: var D; t: typedesc[T]): Result[Borrowed[T, E], SerdeError] =
+    input: openArray[E]; d: var D; t: typedesc[T]): Borrowed[T, E] {.raises: SerdeFailure.} =
   ## `d` must read this exact input. Only the immutable first parameter escapes.
-  try:
-    let value = deserialize(d, T)
-    d.finishRead()
-    result = ok[Borrowed[T, E], SerdeError](Borrowed[T, E](input: input, value: value))
-  except SerdeFailure as e:
-    # 0.6.5 treats err(diagnostic(e)) as a borrow of a temporary.
-    let info = diagnostic(e)
-    result = err[Borrowed[T, E], SerdeError](
-      SerdeError(kind: info.kind, path: info.path, message: info.message))
+  let value = deserialize(d, T)
+  d.finishRead()
+  result = Borrowed[T, E](input: input, value: value)
 
 proc deserialize*[D: Deserializer](d: var D; t: typedesc[TextSpan]): TextSpan {.untyped, raises: SerdeFailure.} =
   when compiles(d.readTextSpan()): result = d.readTextSpan()

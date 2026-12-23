@@ -2,11 +2,11 @@ import sersir
 import sersir/conformance
 from packed import PackedWriter, PackedReader, reader
 
-proc pack[T: Serializable[PackedWriter]](x: T): Result[seq[byte], SerdeError] {.untyped.} =
+proc pack[T: Serializable[PackedWriter]](x: T): seq[byte] {.untyped, raises: SerdeFailure.} =
   var s = default(PackedWriter)
   result = encode(s, x)
-proc unpack[T: Deserializable[PackedReader]](input: openArray[byte]; t: typedesc[T]):
-    Result[T, SerdeError] {.untyped.} =
+proc unpack[T: Deserializable[PackedReader]](input: openArray[byte]; t: typedesc[T]): T {.untyped,
+    raises: SerdeFailure.} =
   var d = reader(input)
   result = decode(d, T)
 
@@ -26,7 +26,7 @@ proc nextKnownField*(d: var Named; index: int; names: openArray[string]): FieldK
   of ByName(name): result = matchField(name, names)
   else: result = NoField()
 
-proc readScript[T: Deserializable[Named]](input: sink Named; t: typedesc[T]): Result[T, SerdeError] {.untyped.} =
+proc readScript[T: Deserializable[Named]](input: sink Named; t: typedesc[T]): T {.untyped, raises: SerdeFailure.} =
   result = decode(input, T)
 
 checkNamedReader(readScript, script(@["b", "a"], @[2, 1]),

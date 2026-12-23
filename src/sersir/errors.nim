@@ -1,4 +1,4 @@
-## The message boundary owns the diagnostic. Build paths only on failure.
+## Checked errors for messages, adapters and codecs. Build paths only on failure.
 type
   ErrorKind* = enum
     invalidSyntax, wrongType, outOfRange, invalidValue, missingField,
@@ -10,7 +10,7 @@ type
     path*, message*: string
 
   SerdeFailure* = ref object of Exception
-    ## Internal propagation channel for adapters and custom codecs. Use `reject`.
+    ## Propagate or catch at a message boundary. Use `reject` in codecs.
     kind: ErrorKind
     path: string
 
@@ -19,7 +19,7 @@ proc reject*(kind: ErrorKind; message: string) {.raises: SerdeFailure, noreturn.
   raise SerdeFailure(kind: kind, msg: message)
 
 func diagnostic*(e: SerdeFailure): SerdeError =
-  ## Detach a diagnostic when calling a checked, single-value reader directly.
+  ## Return an owned diagnostic that outlives the exception.
   SerdeError(kind: e.kind, path: e.path, message: e.msg)
 
 func segment(name: string): string =

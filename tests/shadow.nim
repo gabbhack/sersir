@@ -1,6 +1,7 @@
 ## The file stem is a value, not a way to qualify a model declaration.
 {.feature: "assumeSync".} # Single-threaded proc-variable fixture.
-import sersir, named, std/[assertions, result]
+import checkcalls
+import sersir, named, std/assertions
 
 type
   Point* = object
@@ -43,6 +44,6 @@ proc check*(a: Entry; b: Other) =
 
 proc local*() =
   var empty = script(@[], @[])
-  check(decode(empty, Entry).get(Entry()), decode(empty, Other).get(Other()))
+  check(must(decode(empty, Entry)), must(decode(empty, Other)))
   var keys = KeyWriter()
-  assert encode(keys, Other()).get(@["bad"]) == @[]
+  assert must(encode(keys, Other())) == @[]

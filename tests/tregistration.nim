@@ -1,4 +1,5 @@
-import std/[assertions, result]
+import checkcalls
+import std/assertions
 import sersir, named, packed
 from markedmodels import User, Box, Request, Response, make, Local, Base, first, Unmarked, PublicChild
 from markedmodels import Custom
@@ -16,38 +17,38 @@ when ForeignMarker is Serializable[PackedWriter]: {.error: "foreign write".}
 when ForeignMarker is Deserializable[PackedReader]: {.error: "foreign read".}
 deriveSerialize(ForeignField)
 var unrelated: KeyWriter
-assert encode(unrelated, ForeignField(value: 6)).get(@[]) == @["value"]
+assert must(encode(unrelated, ForeignField(value: 6))) == @["value"]
 
 var keys: KeyWriter
-assert encode(keys, make()).get(@[""]) == @["user_id", "n"]
+assert must(encode(keys, make())) == @["user_id", "n"]
 var fields = script(@["password", "user_id"], @[42, 7])
-let user = decode(fields, User).get(default(User))
+let user = must(decode(fields, User))
 assert user.userId == 7 and user.visits == 3 and user.password == 42
 
 var w: PackedWriter
-let bytes = encode(w, Box[Response](item: Response(id: 5, token: "secret"))).get(@[0'u8])
+let bytes = must(encode(w, Box[Response](item: Response(id: 5, token: "secret"))))
 assert bytes == @[5'u8]
 var d = reader(bytes)
-assert decode(d, Box[Request]).get(default(Box[Request])).item.id == 5
+assert must(decode(d, Box[Request])).item.id == 5
 
 # A type-only import must not require exporting the fields of a registered type.
 var localReader = reader(@[3'u8])
-let local = decode(localReader, Local).get(default(Local))
+let local = must(decode(localReader, Local))
 var localWriter: PackedWriter
-assert encode(localWriter, local).get(@[]) == @[3'u8]
+assert must(encode(localWriter, local)) == @[3'u8]
 
 var inheritedReader = reader(@[1'u8, 2])
-let inherited = decode(inheritedReader, PublicChild).get(default(PublicChild))
+let inherited = must(decode(inheritedReader, PublicChild))
 var inheritedWriter: PackedWriter
-assert encode(inheritedWriter, inherited).get(@[]) == @[1'u8, 2]
+assert must(encode(inheritedWriter, inherited)) == @[1'u8, 2]
 
 type Child {.serde.} = object of Base[int]
   last: int
 var childReader = reader(@[4'u8, 8])
-let child = decode(childReader, Child).get(default(Child))
+let child = must(decode(childReader, Child))
 assert first(child) == 4 and child.last == 8
 var childWriter: PackedWriter
-assert encode(childWriter, child).get(@[]) == @[4'u8, 8]
+assert must(encode(childWriter, child)) == @[4'u8, 8]
 
 type
   Number[T: SomeSignedInt] = object
@@ -78,27 +79,27 @@ when Output is Deserializable[PackedReader]: {.error: "write-only registration".
 when Input is Serializable[PackedWriter]: {.error: "read-only registration".}
 
 var namedOut: KeyWriter
-assert encode(namedOut, Output(publicId: 6, hidden: 7)).get(@[]) == @["public_id"]
+assert must(encode(namedOut, Output(publicId: 6, hidden: 7))) == @["public_id"]
 var namedProfile: KeyWriter
-assert encode(namedProfile, Profile(userId: 7)).get(@[]) == @["user_id"]
+assert must(encode(namedProfile, Profile(userId: 7))) == @["user_id"]
 var profileIn = script(@["user_id"], @[7])
-assert decode(profileIn, Profile).get(default(Profile)).userId == 7
+assert must(decode(profileIn, Profile)).userId == 7
 var namedIn = script(@["n"], @[6])
-assert decode(namedIn, Input).get(default(Input)).x == 6
+assert must(decode(namedIn, Input)).x == 6
 var missing = script(@[], @[])
-assert decode(missing, Input).get(default(Input)).x == 9
+assert must(decode(missing, Input)).x == 9
 
 template roundTrip(value, wire: untyped) {.untyped.} =
   block:
     var writer = default(PackedWriter)
-    let bytes = encode(writer, value).get(@[])
+    let bytes = must(encode(writer, value))
     assert bytes == wire
     var input = reader(bytes)
-    case decode(input, typeof(value))
-    of Ok(item):
+    try:
+      let item = decode(input, typeof(value))
       var again = default(PackedWriter)
-      assert encode(again, item).get(@[]) == wire
-    of Err(e): assert false, e.message
+      assert must(encode(again, item)) == wire
+    except SerdeFailure as failure: panic diagnostic(failure).message
 
 roundTrip(Unmarked(value: 3), @[3'u8])
 roundTrip(Number[int8](n: 7), @[7'u8])
@@ -115,9 +116,9 @@ type
     count: int
 
 var summaryWriter: KeyWriter
-assert encode(summaryWriter, Summary(entryId: 7)).get(@[]) == @["entry_id"]
+assert must(encode(summaryWriter, Summary(entryId: 7))) == @["entry_id"]
 var emptyInput = script(@[], @[])
-assert decode(emptyInput, Incoming).get(default(Incoming)).count == 11
+assert must(decode(emptyInput, Incoming)).count == 11
 
 # Notify the callback before skipping the unknown value.
 var lastKey {.threadvar.}: string
@@ -127,7 +128,7 @@ type OpenRecord {.onUnknownKeys(report).} = object
 
 deriveDeserialize(OpenRecord)
 var extra = script(@["extra", "value"], @[2, 4])
-assert decode(extra, OpenRecord).get(default(OpenRecord)).value == 4
+assert must(decode(extra, OpenRecord)).value == 4
 assert lastKey == "OpenRecord.extra" and extra.skipped == 1
 
 # Registration is per direction, including when a marker supplies one half.
@@ -181,9 +182,9 @@ roundTrip(Pick[int](n: 7), @[7'u8])
 from markedmodels import PublicOnly, PublicWrite, Excluded
 deriveSerialize(PublicOnly, PublicWrite, Excluded)
 var visible, writeOnly, skippedField: KeyWriter
-assert encode(visible, PublicOnly(id: 1)).get(@[]) == @["id"]
-assert encode(writeOnly, PublicWrite(id: 2)).get(@[]) == @["id"]
-assert encode(skippedField, Excluded(id: 3)).get(@[]) == @["id"]
+assert must(encode(visible, PublicOnly(id: 1))) == @["id"]
+assert must(encode(writeOnly, PublicWrite(id: 2))) == @["id"]
+assert must(encode(skippedField, Excluded(id: 3))) == @["id"]
 
 type
   Marked {.serde.} = object
@@ -211,9 +212,10 @@ deriveDeserialize(ValLink[bool])
 roundTrip(Val[int](id: 4), @[4'u8])
 roundTrip(ValLink[int](id: 5), @[5'u8])
 var linkInput = reader([1'u8])
-case decode(linkInput, ValLink[bool])
-of Ok(item): assert item.id
-of Err(e): assert false, e.message
+try:
+  let item = decode(linkInput, ValLink[bool])
+  assert item.id
+except SerdeFailure as failure: panic diagnostic(failure).message
 when ValLink[bool] is Serializable[PackedWriter]: {.error: "read-only reference registered for writing".}
 when ValLink[byte] is Deserializable[PackedReader]: {.error: "unregistered reference accepted".}
 
