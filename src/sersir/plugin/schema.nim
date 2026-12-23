@@ -9,6 +9,8 @@ type
   Options* = object
     writeName, readName, style, origin: string
     owner*, source*, label*: string
+    transparent*: bool
+    flatten: bool
     generic, instance: NifCursor
     depth*: int
     renameWrite, renameRead, privateWrite, privateRead, reading: bool
@@ -20,7 +22,8 @@ type
     opts*: Options
     name*, output*: string
     inputs*: seq[string]
-    gate*: int # 0 = shared, otherwise an Arm.id
+    parent*: int # containing record, 0 at the root
+    gate*: int   # 0 = shared, otherwise an Arm.id
     discriminator*, payload*: bool
   Arm* = object
     id*: int
@@ -29,10 +32,18 @@ type
   Choice* = object
     tag*: int # field index
     arms*: seq[Arm]
+  Member* = object
+    nested*: bool
+    index*: int # into records (nested) or fields (leaf)
+  Record* = object
+    field*: Field # absent at the root
+    members*: seq[Member]
   Layout* = object
-    ctor*: NifCursor # empty for a regular object
+    ctor*: NifCursor      # empty for a regular object
     wire*: string
     fields*: seq[Field]
+    records*: seq[Record] # constructor tree, independent of wire slot order
+    transparent: bool
     choices*: seq[Choice]
     gates*: int
     namedOnly*: bool
@@ -42,6 +53,7 @@ type
     name*: string
     opts*: Options
     layouts*: seq[Layout]
+    participant*: int
 
 proc bad*(n: NifCursor; msg: string) {.raises: SchemaError, noreturn.} =
   raise SchemaError(msg: "sersir: " & msg, where: n.info)
@@ -152,10 +164,10 @@ proc options(pragmas: NifCursor; name, origin: string; onType: bool; owner = "")
     if key in used: invalid(p, "duplicate pragma " & key)
     used.add key
     let needsType = key in ["skipPrivate", "skipPrivateSerializing", "skipPrivateDeserializing",
-                            "renameAll", "onUnknownKeys", "denyUnknownFields"]
+                            "renameAll", "onUnknownKeys", "denyUnknownFields", "transparent"]
     if key != "defaultValue" and needsType != onType: invalid(p, "misplaced pragma " & key)
     case key
-    of "skipped", "skipSerializing", "skipDeserializing", "untagged", "skipPrivate",
+    of "transparent", "flatten", "skipped", "skipSerializing", "skipDeserializing", "untagged", "skipPrivate",
        "skipPrivateSerializing", "skipPrivateDeserializing", "denyUnknownFields":
       if args.len != 0: invalid(p, key & " takes no arguments")
     of "defaultValue":
@@ -165,6 +177,10 @@ proc options(pragmas: NifCursor; name, origin: string; onType: bool; owner = "")
     else:
       if args.len != 1: invalid(p, key & " requires one argument")
     case key
+    of "transparent": result.transparent = true
+    of "flatten":
+      if nodes.len != 1: invalid(p, "flatten excludes other field annotations")
+      result.flatten = true
     of "renameAll": result.style = styleName(args[0])
     of "renamed", "renameSerialize", "renameDeserialize":
       let wire = wireName(args[0], name)
@@ -201,6 +217,8 @@ proc options(pragmas: NifCursor; name, origin: string; onType: bool; owner = "")
       if nodes.len != 1: invalid(p, "untagged excludes other tag annotations")
       result.untagged = true
     else: invalid(p, "unknown pragma " & key)
+  if result.transparent and (result.strict or result.unknown.hasMore or result.style != ""):
+    invalid(pragmas, "transparent has no keys; remove record naming and unknown-key options")
   if result.strict and result.unknown.hasMore:
     bad(pragmas, "conflicting annotations on " & name & ": denyUnknownFields cannot be combined with onUnknownKeys")
   if result.renameRead and result.aliases.len != 0:
@@ -222,6 +240,18 @@ proc fieldPragmas(body: NifCursor; name: NifCursor): NifCursor =
     for child in body.children:
       result = fieldPragmas(child, name)
       if result.hasMore: return
+
+proc annotations(field: Local; generic: NifCursor): NifCursor =
+  result = field.pragmas
+  if generic.hasMore and result.kind != DotToken:
+    let original = fieldPragmas(generic.asTypeDecl.body, field.name)
+    if original.hasMore: result = original
+
+proc flattened*(field: Local; generic: NifCursor; origin: string): bool =
+  if field.pragmas.kind != DotToken:
+    for p in field.annotations(generic).children:
+      if annotation(p, origin) == "flatten": return true
+  result = false
 
 proc specialize(dest: var NifBuilder; n, parameters, arguments: NifCursor) =
   # Nimony preserves parameter symbols in field pragmas but can leave
@@ -267,16 +297,86 @@ proc specialize(opts: var Options; generic, instance: NifCursor) =
   substitute(opts.predicate)
   substitute(opts.codec)
 
-proc addField(m: var Layout; owner: Options; n: NifCursor; gate: int; discriminator: bool) {.raises: SchemaError.} =
+type
+  Part = object
+    owner: Options
+    body: NifCursor
+  Context = object
+    declarations: NifCursor
+    origin, direction, registration: string
+
+proc parts(ctx: Context; hierarchy: seq[TypeDecl]): seq[Part] {.raises: SchemaError.} =
+  result = @[]
+  for i in countdown(hierarchy.high, 0):
+    let decl = hierarchy[i]
+    let owner = decl.sourceModule
+    var opts = options(decl.pragmas, spelling(decl.name), ctx.origin, true)
+    opts.source = owner
+    opts.reading = ctx.direction == "deserialize"
+    if decl.genericHead.hasMore:
+      let head = findTypeDecl(ctx.declarations, decl.genericHead.symId)
+      if head.hasMore:
+        opts.generic = head
+        var instance = decl.genericHead
+        skip instance
+        opts.instance = instance
+        opts.specialize(head, instance)
+    opts.depth = i
+    # The registering module can see its own ancestors' private fields.
+    # An external ancestor must opt in itself for the requested direction.
+    if owner == ctx.registration or decl.marked(ctx.origin, ctx.direction): opts.owner = owner
+    result.add Part(owner: opts, body: decl.body)
+
+proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: int;
+              discriminator: bool; payload = false; parent = 0) {.raises: SchemaError.}
+
+proc expandRecord(m: var Layout; ctx: Context; field: Field) {.raises: SchemaError.} =
+  # The container has no key. Its leaves share the enclosing layout's
+  # slots, gate and collision domain, not its naming or default policy.
+  let label = field.opts.label
+  let loc = field.decl.name
+  var arg = field.decl.typ
+  var hierarchy: seq[TypeDecl] = @[]
+  var seen: seq[SymId] = @[]
+  while arg.kind != DotToken:
+    if arg.kind != Symbol: bad(loc, "flatten requires a value record on " & label)
+    if arg.symId in seen: bad(loc, "cyclic flatten on " & label)
+    seen.add arg.symId
+    let node = findTypeDecl(ctx.declarations, arg.symId)
+    if not node.hasMore: bad(loc, "flatten requires a concrete record on " & label)
+    let decl = node.asTypeDecl
+    if decl.body.kind == Symbol:
+      arg = decl.body
+      continue
+    if decl.body.typeKind != ObjectT: bad(loc, "flatten requires a value record on " & label)
+    hierarchy.add decl
+    arg = decl.body.firstChild
+  var ancestor = field.parent
+  while ancestor != 0:
+    let container = m.records[ancestor].field
+    if container.decl.typ.symId == field.decl.typ.symId: bad(loc, "cyclic flatten on " & label)
+    ancestor = container.parent
+  let parent = m.records.len
+  m.records[field.parent].members.add Member(nested: true, index: parent)
+  m.records.add Record(field: field)
+  let parts = ctx.parts(hierarchy)
+  if parts[^1].owner.transparent: bad(loc, "cannot flatten a transparent wrapper on " & label)
+  for part in parts:
+    var owner = part.owner
+    owner.label = label
+    var item = part.body.firstChild
+    skip item
+    while item.hasMore:
+      if item.stmtKind == CaseS: bad(loc, "cannot flatten an optional or variant record on " & label)
+      m.addField(ctx, owner, item, field.gate, false, parent = parent)
+      skip item
+
+proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: int;
+              discriminator: bool; payload = false; parent = 0) {.raises: SchemaError.} =
   if n.otherKind notin {FldU, GfldU}: bad(n, "expected a field")
   let decl = n.asLocal
   let name = spelling(decl.name)
-  var pragmas = decl.pragmas
-  if owner.generic.hasMore and pragmas.kind != DotToken:
-    let generic = owner.generic.asTypeDecl
-    let original = fieldPragmas(generic.body, decl.name)
-    if original.hasMore: pragmas = original
-  var o = options(pragmas, name, owner.origin, false, owner.label)
+  var o = options(decl.annotations(owner.generic), name, owner.origin, false, owner.label)
   o.specialize(owner.generic, owner.instance)
   o.source = owner.source
   if decl.exported.kind == DotToken:
@@ -286,15 +386,25 @@ proc addField(m: var Layout; owner: Options; n: NifCursor; gate: int; discrimina
     # Reading constructs even excluded fields. Writing only touches emitted
     # fields and selectors (including an untagged selector used for dispatch).
     if o.owner == "" and (owner.reading or discriminator or not o.noWrite):
+      if parent != 0:
+        bad(m.records[parent].field.decl.name, "cannot flatten private field " & o.label &
+            "; use an accessible value record, not opaque storage")
       bad(n, "private field " & o.label & "; register the model in its declaring module or export the field")
   o.depth = owner.depth
+  if o.flatten and (discriminator or o.noRead or o.noWrite):
+    bad(n, "flatten requires a visible, non-discriminator field: " & o.label)
   if o.untagged:
     if not discriminator: bad(n, "untagged requires a discriminator: " & o.label)
     o.noWrite = true
     o.noRead = true
   if discriminator and not o.untagged and (o.noWrite or o.noRead or o.predicate.hasMore):
     bad(n, "cannot skip a discriminator; use untagged on " & o.label)
-  if not o.hasDefault and not discriminator:
+  if m.transparent:
+    if o.flatten or o.renameWrite or o.renameRead or o.aliases.len != 0 or o.predicate.hasMore:
+      bad(n, "transparent has no field keys; remove flatten, renaming, aliases or skipSerializeIf on " & o.label)
+    if o.hasDefault and not o.noRead:
+      bad(n, "transparent input is never missing; defaultValue requires an excluded field on " & o.label)
+  if not o.hasDefault and not discriminator and not o.flatten:
     o.hasDefault = owner.hasDefault
     o.fallback = owner.fallback
   let normal = restyle(name, owner.style)
@@ -305,19 +415,21 @@ proc addField(m: var Layout; owner: Options; n: NifCursor; gate: int; discrimina
     for a in o.aliases:
       if a notin inputs: inputs.add a
   else: inputs.add(if o.renameRead: o.readName else: normal)
-  for other in m.fields:
-    let conflict = " (first field: " & other.opts.label & "; conflicting field: " & o.label & ")"
-    if not other.opts.noWrite and not o.noWrite and output == other.output:
-      bad(n, "duplicate write name: " & output & conflict)
-    for key in inputs:
-      if key in other.inputs: bad(n, "duplicate read name: " & key & conflict)
+  let field = Field(name: name, decl: decl, opts: o, inputs: inputs, output: output,
+    gate: gate, discriminator: discriminator, payload: payload, parent: parent)
+  if o.flatten:
+    m.expandRecord(ctx, field)
+    return
+  if not m.transparent:
+    for other in m.fields:
+      template conflict: string = " (first field: " & other.opts.label & "; conflicting field: " & o.label & ")"
+      if not other.opts.noWrite and not o.noWrite and output == other.output:
+        bad(n, "duplicate write name: " & output & conflict)
+      for key in inputs:
+        if key in other.inputs: bad(n, "duplicate read name: " & key & conflict)
   if o.noRead != o.noWrite or o.predicate.hasMore: m.namedOnly = true
-  m.fields.add Field(name: name, decl: decl, opts: o, inputs: inputs, output: output,
-    gate: gate, discriminator: discriminator)
-
-type Part = object
-  owner: Options
-  body: NifCursor
+  m.records[parent].members.add Member(index: m.fields.len)
+  m.fields.add field
 
 proc ident(name: string): NifCursor =
   var t = createTree()
@@ -346,17 +458,17 @@ proc remaining(tag, declarations: NifCursor; arms: seq[Arm]): seq[NifCursor] {.r
   for name in names:
     if spelling(name) notin used: result.add name
 
-proc addItem(m: var Layout; declarations: NifCursor; owner: Options;
+proc addItem(m: var Layout; ctx: Context; owner: Options;
              n: NifCursor; gate: int; payload: bool) {.raises: SchemaError.}
 
-proc addCase(m: var Layout; declarations: NifCursor; owner: Options;
+proc addCase(m: var Layout; ctx: Context; owner: Options;
              n: NifCursor; gate: int) {.raises: SchemaError.} =
   var part = n.firstChild
   if part.otherKind != FldU or part.asLocal.name.kind == DotToken:
     bad(n, "native sum case must be at object level")
   let idx = m.choices.len
   let tag = m.fields.len
-  m.addField(owner, part, gate, true)
+  m.addField(ctx, owner, part, gate, true)
   m.choices.add Choice(tag: tag)
   let inferred = m.fields[tag].opts.untagged
   let label = m.fields[tag].opts.label
@@ -371,11 +483,11 @@ proc addCase(m: var Layout; declarations: NifCursor; owner: Options;
       for label in body.children: arm.labels.add label
       skip body
     else:
-      arm.labels = remaining(m.fields[tag].decl.typ, declarations, m.choices[idx].arms)
+      arm.labels = remaining(m.fields[tag].decl.typ, ctx.declarations, m.choices[idx].arms)
       if arm.labels.len == 0: bad(part, "else needs a bool or enum selector on " & label)
     if inferred and arm.labels.len != 1: bad(part, "untagged needs one selector per branch on " & label)
     let first = m.fields.len
-    m.addItem(declarations, owner, body, arm.id, false)
+    m.addItem(ctx, owner, body, arm.id, false)
     if inferred:
       var anchored = false
       arm.empty = true
@@ -391,29 +503,28 @@ proc addCase(m: var Layout; declarations: NifCursor; owner: Options;
     skip part
   if emptyCount > 1: bad(n, "untagged has multiple empty branches on " & label)
 
-proc addItem(m: var Layout; declarations: NifCursor; owner: Options;
+proc addItem(m: var Layout; ctx: Context; owner: Options;
              n: NifCursor; gate: int; payload: bool) {.raises: SchemaError.} =
   if n.otherKind in {FldU, GfldU}:
-    m.addField(owner, n, gate, false)
-    m.fields[^1].payload = payload
+    m.addField(ctx, owner, n, gate, false, payload)
   elif n.stmtKind == StmtsS:
-    for item in n.children: m.addItem(declarations, owner, item, gate, payload)
-  elif n.stmtKind == CaseS and not payload: m.addCase(declarations, owner, n, gate)
+    for item in n.children: m.addItem(ctx, owner, item, gate, payload)
+  elif n.stmtKind == CaseS and not payload: m.addCase(ctx, owner, n, gate)
   elif n.kind != TagLit or n.tagText != "nil": bad(n, "expected a field or case")
 
 proc native(n: NifCursor): bool =
   result = n.stmtKind == CaseS and n.firstChild.asLocal.name.symId.symBasename == "`kind"
 
-proc layout(parts: seq[Part]; declarations, ctor, payload: NifCursor): Layout {.raises: SchemaError.} =
-  result = Layout(ctor: ctor)
+proc layout(parts: seq[Part]; ctx: Context; ctor, payload: NifCursor): Layout {.raises: SchemaError.} =
+  result = Layout(ctor: ctor, records: @[Record()], transparent: parts[^1].owner.transparent)
   for part in parts:
     var item = part.body.firstChild
     skip item
     while item.hasMore:
       if native(item):
         result.wire = restyle(spelling(ctor), part.owner.style)
-        result.addItem(declarations, part.owner, payload, 0, true)
-      else: result.addItem(declarations, part.owner, item, 0, false)
+        result.addItem(ctx, part.owner, payload, 0, true)
+      else: result.addItem(ctx, part.owner, item, 0, false)
       skip item
 
 proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
@@ -422,38 +533,31 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
   # static parameters. Visit the base first to preserve positional order.
   let registration = if site == "": hierarchy[0].sourceModule else: site
   result = Schema(model: model, location: hierarchy[0].name.info, name: spelling(hierarchy[0].name))
-  var parts: seq[Part] = @[]
-  for i in countdown(hierarchy.high, 0):
-    let decl = hierarchy[i]
-    let owner = decl.sourceModule
-    var opts = options(decl.pragmas, spelling(decl.name), origin, true)
-    opts.source = owner
-    opts.reading = direction == "deserialize"
-    if decl.genericHead.hasMore:
-      let head = findTypeDecl(declarations, decl.genericHead.symId)
-      if head.hasMore:
-        opts.generic = head
-        var instance = decl.genericHead
-        skip instance
-        opts.instance = instance
-        opts.specialize(head, instance)
-    opts.depth = i
-    # The registering module can see its own ancestors' private fields.
-    # An external ancestor must opt in itself for the requested direction.
-    if owner == registration or decl.marked(origin, direction): opts.owner = owner
-    parts.add Part(owner: opts, body: decl.body)
+  let ctx = Context(declarations: declarations, origin: origin, direction: direction, registration: registration)
+  let parts = ctx.parts(hierarchy)
   result.opts = parts[^1].owner
   var sum = default(NifCursor)
   for part in parts:
     var field = part.body.firstChild
     skip field
     while field.hasMore:
+      if result.opts.transparent and field.stmtKind == CaseS:
+        bad(field, "transparent cannot be a variant: " & result.name)
       if native(field):
         if sum.hasMore: bad(field, "multiple native sum sections")
         sum = field
       skip field
   if not sum.hasMore:
-    result.layouts.add layout(parts, declarations, sum, sum)
+    result.layouts.add layout(parts, ctx, sum, sum)
+    if result.opts.transparent:
+      var count = 0
+      for i, f in result.layouts[0].fields:
+        if (if result.opts.reading: f.opts.noRead else: f.opts.noWrite): continue
+        inc count
+        result.participant = i
+      if count != 1:
+        bad(hierarchy[0].name, "transparent requires exactly one field for " & direction & " on " &
+            result.name & "; found " & $count)
   else:
     var arm = sum.firstChild
     skip arm
@@ -462,7 +566,7 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
       var payload = arm.firstChild
       skip payload
       for ctor in arm.firstChild.children:
-        let branch = layout(parts, declarations, ctor, payload)
+        let branch = layout(parts, ctx, ctor, payload)
         for prev in result.layouts:
           if prev.wire == branch.wire: bad(ctor, "duplicate constructor name: " & branch.wire & " on " & result.name &
               " (" & spelling(prev.ctor) & ", " & spelling(ctor) & ")")
