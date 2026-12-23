@@ -10,8 +10,6 @@ template deserialize*() {.pragma.}
 # needs several options: Nimony 0.6.5 drops subsequent custom type pragmas.
 template serdeOptions*(options: varargs[untyped]) {.pragma.}
 template transparent*() {.pragma.}
-template tag*(name: untyped) {.pragma.}
-template content*(name: untyped) {.pragma.}
 template renameAll*(style: untyped) {.pragma.}
 template skipPrivate*() {.pragma.}
 template skipPrivateSerializing*() {.pragma.}
