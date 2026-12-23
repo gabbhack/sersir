@@ -788,3 +788,38 @@ deriveDeserialize(Row)
 var d = reader([])
 discard decode(d, Row[int])
 NIM
+reject mutualReaders 'deserialize cycle' <<'NIM'
+import sersir, packed
+type
+  A[T] {.transparent.} = ref object
+    b: B[T]
+  B[T] {.transparent.} = ref object
+    a: A[T]
+deriveDeserialize(A, B)
+var d = reader([])
+discard decode(d, A[int])
+NIM
+reject genericForward 'deserialize cycle' <<'NIM'
+import sersir, packed
+type
+  Loop {.serde(transparent).} = ref object
+    item: Box[Loop]
+  Base[T] = object of RootObj
+    when T is int: number: int
+    else: value: T
+  Box[T] {.serde(transparent).} = object of Base[T]
+var d = reader([])
+discard decode(d, Loop)
+NIM
+reject mutualWriters 'serialize cycle' <<'NIM'
+import sersir, packed
+type
+  A {.serde(transparent).} = ref object
+    b: B
+  B {.serde(transparent).} = ref object
+    back {.skipDeserializing.}: A
+    value {.skipSerializing.}: int
+proc write(x: A) {.raises: SerdeFailure.} =
+  var w = default(PackedWriter)
+  discard encode(w, x)
+NIM

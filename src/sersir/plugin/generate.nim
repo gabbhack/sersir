@@ -4,7 +4,7 @@ import plugins, nimparser
 import std/[strutils, parseutils, algorithm, tables]
 import binding
 import schema
-import markers
+import markers, probes, forwarding
 import sersir/[layout, protocol]
 
 type Code = object
@@ -80,6 +80,10 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
     of "CodecSite": dest.bindSym "CodecSite"
     of "ssWriteBody": dest.bindSym "ssWriteBody"
     of "ssReadBody": dest.bindSym "ssReadBody"
+    of "ssForwarder":
+      dest.withTree PragmaP, n.info: dest.bindSym "ssForwarder"
+    of "ssIsForwarder": libraryCall("ssIsForwarder")
+    of "absentOnly": libraryCall("absentOnly")
     of "emptySlots": dest.bindSym "emptySlots"
     of "supplied": dest.bindSym "supplied"
     of "requireFields": dest.bindSym "requireFields"
@@ -168,9 +172,10 @@ proc hook(c: var Code; n: NifCursor; opts: Options; role: string): string =
 func gate(id: int; prefix = "ssGate"): string =
   if id == 0: "true" else: prefix & $id
 
-proc dot(tree: var NifBuilder; m: Layout; f: Field) =
+proc dot(tree: var NifBuilder; m: Layout; f: Field; base = default(NifCursor)) =
   tree.withTree DotX, f.decl.name.info:
-    if f.parent == 0: tree.addIdent "ssObj"
+    if base.hasMore: tree.addSubtree base
+    elif f.parent == 0: tree.addIdent "ssObj"
     else: tree.dot(m, m.records[f.parent].field)
     if f.opts.owner == "" and not (f.payload and f.decl.exported.kind != DotToken):
       tree.addIdent f.name
@@ -274,9 +279,34 @@ proc writeRecord(c: var Code; m: Layout) =
     c.line(4, "inc ssIndex")
   c.line(2, "ssWriter.endRecord()")
 
-proc emitWriter(c: var Code; schema: Schema) =
+proc cycleGuard(c: var Code; path: ForwardPath; m: Layout; writing: bool): string =
+  # Probe only candidate cycles, in order. A custom overload ends the
+  # proof; do not instantiate anything beyond it. No calls run at runtime.
+  if path.steps.len == 0: return ""
+  var receiver = default(NifCursor)
+  var test = ""
+  for f in path.steps:
+    var call: string
+    if writing:
+      var access = createTree()
+      access.dot(m, f, receiver)
+      receiver = snapshot(access)
+      call = "serialize(ssWriter, " & c.slot(receiver) & ")"
+    else:
+      call = "deserialize(ssReader, " & c.slot(f.decl.typ) & ")"
+    test.add "(when ssIsForwarder(" & call & "): "
+  test.add "true" & repeat(" else: false)", path.steps.len)
+  if path.optional: return "(when compiles(ssReader.consumesPresence()): false else: " & test & ")"
+  let first = path.steps[0]
+  let direction = if writing: "serialize" else: "deserialize"
+  let msg = c.literal("sersir: transparent cannot forward to itself on " & first.opts.label & " (" & direction & " cycle)")
+  c.line(2, c.slot(parseStmt("when " & test & ": {.error: " & msg & ".}", first.decl.name.info), skeleton = true))
+  result = ""
+
+proc emitWriter(c: var Code; schema: Schema; path: ForwardPath) =
   if schema.opts.transparent:
     let m = schema.layouts[0]
+    discard c.cycleGuard(path, m, true)
     c.writeValue(m, m.fields[schema.participant], 2)
     return
   if not schema.layouts[0].ctor.hasMore:
@@ -419,7 +449,7 @@ proc plan(m: Layout): ReadPlan =
 func storage(p: ReadPlan; i: int): string =
   if p.batch and p.indexed[i] != "": p.indexed[i] else: value(i)
 
-proc readValue(c: var Code; f: Field; dest: string; indent: int) =
+proc readValue(c: var Code; f: Field; dest: string; indent: int; guard = "") =
   # A transparent value is always present. Read it directly into a typed
   # local, before evaluating defaults for excluded wrapper fields.
   let typ = c.slot(f.decl.typ)
@@ -455,7 +485,9 @@ proc readValue(c: var Code; f: Field; dest: string; indent: int) =
       c.checked(f, call, "cannot deserialize openArray; use string or TextSpan for text, seq[byte] or ByteSpan for bytes", indent)
     else:
       c.checked(f, call, "missing deserialize codec", indent)
-    c.line(indent, store & call & close)
+    if guard != "":
+      c.line(indent, store & "(when " & guard & ": absentOnly(ssReader, " & typ & ") else: " & call & ")")
+    else: c.line(indent, store & call & close)
 
 proc readPrefix(c: var Code; m: Layout; count: int) =
   # Positional adapters need the exact active field count *before* opening
@@ -726,11 +758,12 @@ proc readRecord(c: var Code; schema: Schema; m: Layout; model: string) =
   elif m.shareChecks: c.constructIndependent(m, model)
   else: c.construct(m, model, 2, 0, @[0], @[], @[])
 
-proc emitReader(c: var Code; schema: Schema) =
+proc emitReader(c: var Code; schema: Schema; path: ForwardPath) =
   let model = c.slot(schema.model)
   if schema.opts.transparent:
     let m = schema.layouts[0]
-    c.readValue(m.fields[schema.participant], "", 2)
+    let guard = c.cycleGuard(path, m, false)
+    c.readValue(m.fields[schema.participant], "", 2, guard)
     var items: seq[string] = @[]
     for i, f in m.fields:
       if i == schema.participant: items.add "ssInner"
@@ -753,11 +786,11 @@ proc emitReader(c: var Code; schema: Schema) =
     c.line(4, "finishVariant(ssReader, " & names[index] & ")")
   c.line(2, "else: reject(invalidValue, \"unknown variant\")")
 
-proc generate*(dest: var NifBuilder; m: Schema; writing: bool; client: string) =
+proc generate*(dest: var NifBuilder; m: Schema; writing: bool; client: string; path: ForwardPath) =
   # Both entry points instantiate exactly one direction for a concrete model.
   var code = Code(inBody: true, base: -2, bindings: Bindings(client: client), locals: initTable[string, SymId]())
-  if writing: code.emitWriter(m)
-  else: code.emitReader(m)
+  if writing: code.emitWriter(m, path)
+  else: code.emitReader(m, path)
   var body = createTree()
   body.splice(parseStmt(code.text, m.location), code)
   dest.bindBody(code.bindings, snapshot(body))
@@ -805,7 +838,7 @@ proc register*(dest: var NifBuilder; arg: NifCursor; siteInfo: LineInfo; decl, t
     modelName = c.slot(snapshot(bound))
   let typ = if decl.isGeneric: repeat("ref ", refs) & "ssModel" else: modelName
   let params = if decl.isGeneric: "; ssModel: " & modelName else: ""
-  let body = " {.untyped, raises: SerdeFailure.} ="
+  let body = " {.untyped, ssForwarder, raises: SerdeFailure.} ="
   if writing:
     c.guard(model, target, source, refs, "serialize")
     c.base = 2

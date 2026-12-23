@@ -569,12 +569,6 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
       if count != 1:
         bad(hierarchy[0].name, "transparent requires exactly one field for " & direction & " on " &
             result.name & "; found " & $count)
-      let value = result.layouts[0].fields[result.participant]
-      let hook = if result.opts.reading: value.opts.reader else: value.opts.writer
-      let typ = value.decl.typ
-      if not hook.hasMore and not value.opts.codec.hasMore and typ.typeKind == RefT and
-          typ.firstChild.kind == Symbol and typ.firstChild.symId == hierarchy[0].name.symId:
-        bad(value.decl.name, "transparent cannot forward to itself on " & value.opts.label)
   else:
     var arm = sum.firstChild
     skip arm
@@ -593,3 +587,14 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
     if shape.records.len > 1:
       for decl in hierarchy: decl.requireRecord("flatten")
       break
+
+proc forwardedField*(model, defs: NifCursor; hierarchy: seq[TypeDecl]; origin, direction: string): Field =
+  # This is a potential edge, not a request to derive the next type. A
+  # custom overload can own it instead. Leave diagnostics to its own body.
+  result = Field()
+  let decl = hierarchy[0]
+  try:
+    if not options(decl.pragmas, spelling(decl.name), origin, true).transparent: return
+    let next = analyze(model, defs, hierarchy, origin, direction, "")
+    result = next.layouts[0].fields[next.participant]
+  except SchemaError: discard

@@ -9,6 +9,8 @@
   time. No protocol change; unannotated records keep their wire layouts.
 - Preserve all field annotations in active generic `when` arms, including
   inherited fields and ordinary records.
+- Reject non-progressing transparent cycles per specialization and direction.
+  Recursive options still accept null and consuming presence markers.
 
 ### 0.4b · Protocol 2 (breaking)
 
