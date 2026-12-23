@@ -84,12 +84,17 @@ proc takeField*[T](slot: sink FieldSlot[Opt[T]]; key: string): Opt[T] =
   if slot.ready: result = slot.value
   else: result = none[T]()
 
+# Keep the literal visible to adapters that precompute the wire key.
+template writeSchemaField*(s, index, key: untyped) {.untyped.} =
+  when compiles(s.writeStaticField(index, key)): s.writeStaticField(index, key)
+  else: s.writeField(index, key)
+
 # Externally tagged sums: one constructor key, or a zero-based ordinal for
 # adapters without field names. The payload is always one record.
-proc openVariant*[S: Serializer](s: var S; name: string; index: int) {.untyped, raises: SerdeFailure.} =
+template openVariant*(s, name, index: untyped) {.untyped.} =
   when compiles(s.namedFields()):
     s.beginRecord(1)
-    s.writeField(0, name)
+    writeSchemaField(s, 0, name)
   else: s.writeInt(int64(index))
 
 proc closeVariant*[S: Serializer](s: var S) {.untyped, raises: SerdeFailure.} =
@@ -128,9 +133,9 @@ proc finishVariant*[D: Deserializer](d: var D; name: string) {.untyped, raises: 
     else: reject(invalidValue, "unexpected constructor index")
 
 # A named tag selects the codec before any payload value can be consumed.
-proc writeTag*[S: Serializer](s: var S; tag, name: string) {.untyped, raises: SerdeFailure.} =
+template writeTag*(s, tag, name: untyped) {.untyped.} =
   atPath(tag):
-    s.writeField(0, tag)
+    writeSchemaField(s, 0, tag)
     s.writeString(name)
 
 proc expectKey(field: FieldKey; expected, previous: string) {.raises: SerdeFailure.} =

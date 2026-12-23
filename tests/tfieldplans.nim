@@ -38,9 +38,10 @@ proc nextPlannedField*(d: var Named; index: int; names: openArray[string]; expec
     result = PlanUnknown
   else: panic "unexpected ordinal"
 
-proc writeStaticField*(w: var KeyWriter; index: int; key: static[string]) {.raises: SerdeFailure.} =
+template writeStaticField*(w: var KeyWriter; index: int; key: static[string]) {.untyped.} =
+  const spelling = key
   inc emitted
-  w.writeField(index, key)
+  w.writeField(index, spelling)
 
 func zero(x: int): bool = x == 0
 
@@ -48,6 +49,21 @@ type
   Row {.serde.} = object
     id {.aliases("old/~").}: int
     extra {.skipSerializeIf(zero), defaultValue: 0.}: int
+  Conditional {.serde.} = object
+    first {.skipSerializeIf(zero).}: int
+    required: int
+  External {.serde.} = object
+    case
+    of First: id: int
+    of Empty: discard
+  Internal {.serde(tag("type")).} = object
+    case
+    of Second: id: int
+    of Omitted: extra {.skipSerializeIf(zero).}: int
+  Adjacent {.serde(tag("type"), content("data")).} = object
+    case
+    of Third: id: int
+    of Done: discard
   Strict {.serde(denyUnknownFields).} = object
     id: int
   Wide {.serde(defaultValue).} = object
@@ -58,8 +74,23 @@ type
 var input = script(@["expected", "", "iD", "extra"], @[11, 12, 13, 14])
 let row = must(decode(input, Row))
 assert row.id == 11 and row.extra == 14 and input.skipped == 2 and planned == 5
-var output: KeyWriter
-assert must(encode(output, Row(id: 1))) == @["id"] and emitted == 1
+
+# KeyWriter checks each runtime ordinal and the announced width of every frame.
+template checkKeys(value, expected: untyped) {.untyped.} =
+  block:
+    var output = KeyWriter()
+    emitted = 0
+    let keys = must(encode(output, value))
+    assert keys == expected and emitted == keys.len
+
+checkKeys(Row(id: 1), @["id"])
+checkKeys(Conditional(required: 2), @["required"])
+checkKeys(Conditional(first: 1, required: 2), @["first", "required"])
+checkKeys(First(id: 1), @["First", "id"])
+checkKeys(Second(id: 2), @["type", "id"])
+checkKeys(Omitted(extra: 0), @["type"])
+checkKeys(Third(id: 3), @["type", "data", "id"])
+
 var duplicate = script(@["id", "old/~"], @[1])
 assert rejected(decode(duplicate, Row)).path == "/old~1~0"
 var missingValue = script(@["not/~id"], @[])
