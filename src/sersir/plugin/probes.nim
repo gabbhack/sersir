@@ -1,6 +1,3 @@
-# Signature witness for generated codecs and the standard Opt reader.
-template ssForwarder*() {.pragma.}
-
 ## Compile-time controls for calls spanning the model and system or opt.
 ## Keep them outside both the model and the decoder: scope affects ranking.
 

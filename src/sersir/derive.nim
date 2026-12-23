@@ -1,6 +1,7 @@
 ## Model annotations and explicit registration share one typed NIF generator.
 import sersir/[core, borrow, layout]
 import sersir/plugin/[markers, probes]
+from sersir/codecs import ssForwarder
 export markers except CodecSite, ssWriteBody, ssReadBody, ssCheckBinding, ssBindExpr, ssIsForwarder
 export core, borrow
 
