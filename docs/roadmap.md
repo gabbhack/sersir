@@ -20,12 +20,13 @@ complete-message boundaries and [Protocol 2](../DESIGN.md#compatibility-boundary
   See the [three-way comparison](../bench/compile/layouts.md).
 - **0.4d:** [internal, adjacent and untagged native sums](models.md#choose-a-named-sum-layout) in one pass.
 - **0.4e:** [validation and typed conversions](conversions.md) with structured diagnostics.
+- **Compiler audit:** [keep the pin and pragma recovery](compiler.md) until the reader regression is fixed.
+- **0.5:** [bound input and container work](limits.md) across owned, borrowed, skipped and streamed reads.
 
 ## Planned
 
 | Step | Goal |
 |---|---|
-| 0.5 | Add resource limits and expand adapter tests. |
 | 0.6 | Evaluate runtime, buffer reuse and borrowing against the memory management benchmarks. |
 | 0.7 | Validate extensibility with a third adapter. |
 | 1.0 | Stabilize the public API. |
