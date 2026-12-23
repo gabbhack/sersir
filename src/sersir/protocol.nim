@@ -9,7 +9,8 @@
 ## ```
 ##
 ## Use `serialize` and `deserialize` for one child. Only a complete message
-## calls `finishWrite` or `finishRead`. Framing hooks never consume children.
+## calls `finishWrite` or `finishRead`. Required framing hooks never consume
+## children. An optional planned reader can explicitly report a skipped value.
 ## Adapters own syntax, storage, cursor state and resource accounting.
 ##
 ## ## Optional capabilities
@@ -19,6 +20,8 @@
 ## | Operation | If absent |
 ## |---|---|
 ## | `namedFields` | Use positional records and ordinal constructor tags. |
+## | `writeStaticField` | Emit a schema literal with `writeField`. |
+## | `nextPlannedField` | Try `nextKnownField`; see [key matching](keys.html). |
 ## | `nextKnownField` | Match named keys returned by `nextField`. |
 ## | `skipValue` | Reject a required skip with `unsupportedValue`. |
 ## | `readUInt`, `writeUInt` | Use checked nonnegative `int64`. |

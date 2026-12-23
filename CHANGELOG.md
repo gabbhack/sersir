@@ -2,6 +2,10 @@
 
 ## 1.0 release candidate
 
+- Add optional [schema plans](docs/design.md#optional-schema-plans) for
+  static field writers and fast named readers. Existing Protocol 2 adapters
+  keep their current operations.
+
 - Define [source, protocol and wire compatibility](docs/release.md).
   The public source contract targets Nimony `e5cbbd77` and Protocol 2.
 - Preserve the supplied alias for an inactive field in a variant.
