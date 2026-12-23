@@ -1037,3 +1037,19 @@ type X {.serde(tryFrom(int, make)).} = object
 var d = reader([])
 discard decode(d, X)
 NIM
+reject selfTransparentRead 'sersir: model conversion cannot use itself' <<'NIM'
+import sersir, packed
+type Id {.serde(transparent).} = object
+  n {.fromWire(Id, unwrap).}: int
+func unwrap(x: Id): int = x.n
+var d = reader([1'u8])
+discard decode(d, Id)
+NIM
+reject selfTransparentWrite 'sersir: model conversion cannot use itself' <<'NIM'
+import sersir, packed
+type Id {.serde(transparent).} = object
+  n {.tryInto(wrap).}: int
+func wrap(n: int): Id = Id(n: n)
+var w = PackedWriter()
+discard encode(w, Id(n: 1))
+NIM

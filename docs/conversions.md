@@ -63,7 +63,7 @@ except SerdeFailure as failure:
   the record codec in its direction. Keep field annotations and layout options
   on the wire model. Use a model validator for invariants on the domain value.
   A validated or converted model cannot be flattened.
-- **Recursion.** A model cannot convert directly to itself. Use an acyclic
+- **Recursion.** A model or its transparent field cannot convert directly to the enclosing type. Use an acyclic
   chain of wire types. As with custom codecs, callbacks must make progress
   and must not re-enter the same conversion through another model.
 
