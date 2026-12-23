@@ -212,8 +212,9 @@ typedesc `(T,)` so model routines cannot intercept registration.
 
 The plugin requests semantic type declarations, including specialized
 ancestors and enum selectors. Nimony 0.6.5 can drop a field pragma during
-specialization. Recover annotations from the generic declaration, but keep
-the concrete field symbol, type and visibility. Substitute concrete arguments
+specialization. Match each active field by name and location in the generic
+source, including `when`, `elif` and `else` arms. Recover only its pragmas;
+keep the concrete symbol, type and visibility. Substitute concrete arguments
 in expressions, never in labels.
 
 To inspect the compiler input before changing this workaround, run the
@@ -229,7 +230,9 @@ To inspect the compiler input before changing this workaround, run the
 
 On `e5cbbd77` the [inspection plugin](tests/compiler/nifcheck.nim) prints
 both field pragmas on `Box[T]` but only `first` on `Box[int]`. Both types
-retain just the first type pragma. Group type options in one marker.
+retain just the first type pragma. Group type options in one marker. Both
+losses are fixed upstream in [Nimony #3606](https://github.com/nim-lang/nimony/pull/3606),
+not on the pin.
 
 [Binding](src/sersir/plugin/binding.nim) keeps syntax as NIF. Per body, a
 single uninstantiated template asks Nimony for qualified names, including
