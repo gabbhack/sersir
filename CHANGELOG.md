@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 1.0 release candidate
+
+- Define [source, protocol and wire compatibility](docs/release.md).
+  The public source contract targets Nimony `e5cbbd77` and Protocol 2.
+- Preserve the supplied alias for an inactive field in a variant.
+  Accept distinct wire subtypes and reject recursive conversions through
+  optional wrappers. Custom conversion chains must remain acyclic.
+
+## Changes since the initial API
 
 ### 0.7 · Positional messages
 

@@ -88,6 +88,7 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
     of "ssForwarderMarker": dest.bindSym "ssForwarder"
     of "framedPresence": dest.bindSym "framedPresence"
     of "convertValue": libraryCall("convertValue")
+    of "selfConversion": libraryCall("selfConversion")
     of "absentOnly": libraryCall("absentOnly")
     of "emptySlots": dest.bindSym "emptySlots"
     of "supplied": dest.bindSym "supplied"
@@ -228,7 +229,7 @@ proc conversion(c: var Code; opts: Options; value: string; reading: bool): strin
 
 proc guardConversion(c: var Code; expr, parent, label: string) =
   let msg = c.literal("sersir: model conversion cannot use itself as the wire type on " & label)
-  c.line(2, "when typeof(" & expr & ") is typeof(" & parent & "): {.error: " & msg & ".}")
+  c.line(2, "when selfConversion(typeof(" & expr & "), typeof(" & parent & "), selfConversion): {.error: " & msg & ".}")
 
 proc convertedInput(c: var Code; opts: Options; unframed: bool): string =
   let typ = c.slot(c.bindings.wireType(opts))
@@ -583,6 +584,12 @@ proc readPrefix(c: var Code; m: Layout; count: int) =
       c.line(6, "inc ssCount")
     inc ordinal
 
+func keepSpelling(f: Field): bool =
+  f.inputs.len > 1 and (f.opts.validator.hasMore or f.gate != 0)
+
+proc inputPath(c: var Code; f: Field; i: int): string =
+  if f.keepSpelling: "ssSpelling" & $i else: c.literal(f.inputs[0])
+
 proc emitRead(c: var Code; schema: Schema; m: Layout; p: ReadPlan) =
   c.line(4, "atPath(ssPath):")
   # Four dense cases already trigger padded computed jumps on native x64.
@@ -604,7 +611,7 @@ proc emitRead(c: var Code; schema: Schema; m: Layout; p: ReadPlan) =
     if small: c.line(6, (if i == 0: "if " else: "elif ") & "ssSlot == " & $i & ":")
     else: c.line(6, "of " & $i & ":")
     c.line(8, "if " & present & ": reject(duplicateField, \"duplicate field\")")
-    if f.opts.validator.hasMore and f.inputs.len > 1:
+    if f.keepSpelling:
       c.line(8, "ssSpelling" & $i & " = ssPath")
     if f.opts.noRead:
       c.line(8, ignored(i) & " = true")
@@ -687,8 +694,7 @@ proc finish(c: var Code; m: Layout; model: string; indent: int; items: seq[strin
     let field = c.access(m, f, "result")
     if m.transparent: c.validateValue(f.opts, field, indent)
     else:
-      let key = if f.inputs.len > 1: "ssSpelling" & $i else: c.literal(f.inputs[0])
-      c.line(indent, "atPath(" & key & "):")
+      c.line(indent, "atPath(" & c.inputPath(f, i) & "):")
       c.validateValue(f.opts, field, indent+2)
 
 proc construct(c: var Code; m: Layout; model: string; indent, start: int;
@@ -727,7 +733,7 @@ proc construct(c: var Code; m: Layout; model: string; indent, start: int;
     elif f.gate notin active:
       if not f.opts.noRead:
         c.line(indent, "if " & seen(i) & ":")
-        c.line(indent+2, "atPath(" & c.literal(f.inputs[0]) & "): reject(invalidValue, \"inactive field\")")
+        c.line(indent+2, "atPath(" & c.inputPath(f, i) & "): reject(invalidValue, \"inactive field\")")
     elif not f.discriminator:
       items[i] = c.fieldValue(f, i, indent)
   c.finish(m, model, indent, items, active, tags)
@@ -783,7 +789,7 @@ proc constructIndependent(c: var Code; m: Layout; model: string) =
     let key = c.literal(f.inputs[0])
     if f.gate != 0:
       c.line(2, "if not " & active & " and " & seen(i) & ":")
-      c.line(4, "atPath(" & key & "): reject(invalidValue, \"inactive field\")")
+      c.line(4, "atPath(" & c.inputPath(f, i) & "): reject(invalidValue, \"inactive field\")")
     let conditional = f.gate != 0 and f.opts.hasDefault
     if conditional: c.line(2, "if " & active & ":")
     items[i] = c.fieldValue(f, i, (if conditional: 4 else: 2), value(i))
@@ -832,7 +838,7 @@ proc readRecord(c: var Code; schema: Schema; m: Layout; model: string) =
   if p.groups.len > 0 and p.groups[0].len != m.fields.len:
     c.line(2, "const ssOffset = [" & p.offsets.join(", ") & "]")
   for i, f in m.fields:
-    if f.opts.validator.hasMore and f.inputs.len > 1:
+    if f.keepSpelling:
       c.line(2, "var ssSpelling" & $i & " = " & c.literal(f.inputs[0]))
     if f.opts.noRead:
       c.line(2, "var " & ignored(i) & " = false")

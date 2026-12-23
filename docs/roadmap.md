@@ -1,6 +1,6 @@
 # Sersir roadmap
 
-Sersir is experimental. The [current API](../README.md) uses `SerdeFailure` at
+The [current API](../README.md) uses `SerdeFailure` at
 complete-message boundaries and [Protocol 2](../DESIGN.md#compatibility-boundary).
 
 ## Completed
@@ -26,11 +26,13 @@ complete-message boundaries and [Protocol 2](../DESIGN.md#compatibility-boundary
 - **0.7:** verify [positional messages](https://github.com/gabbhack/sersir_postcard)
   using [a single model across three adapters](../tests/integration/positional/reading.nim).
 
-## Planned
+## 1.0 release candidate
 
-| Step | Goal |
-|---|---|
-| 1.0 | Stabilize the public API. |
+The [compatibility guide](release.md) defines the stable source surface,
+Protocol 2 obligations, schema evolution and the release checks. Borrowed
+documents retain the [compiler restrictions](ownership.md#borrow-a-document).
+Revisit pragma recovery only after the [reader regression](compiler.md)
+clears on an unpatched compiler.
 
 ## Backend matrix
 

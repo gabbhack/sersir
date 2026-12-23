@@ -1,8 +1,7 @@
 # Sersir
 
-> [!WARNING]
-> This is an experimental library for testing ideas in Nimony.
-> It is under active development and **not production-ready**.
+**1.0 release candidate** · [Compatibility and upgrades](docs/release.md) ·
+[Compiler support](docs/compiler.md)
 
 Define a Nimony model once. Read and write it in three separate
 adapters without building an intermediate tree.
@@ -49,7 +48,7 @@ nimony c -r --path:sersir/src --path:sersir_json/src example.nim
 Already have the checkouts? Point `--path` at each `src` directory.
 For binary data use `sersir_msgpack` with `toMsgPack(user)` or
 `sersir_postcard` with `toPostcard(user)`. Sersir Postcard defines its own
-dialect. It cannot exchange messages with Rust Postcard. See the
+dialect. It makes no wire compatibility guarantee with Rust Postcard. See the
 [three-format example](tests/integration/positional/reading.nim).
 
 ## Register a model
@@ -75,16 +74,19 @@ type
 deriveSerde(Point, Box)  # all Box[T]; use Box[int] to select just one
 ```
 
-- **Unknown keys:** both forms skip extras by default. To reject them use
-  `{.serde(denyUnknownFields).}` or `{.denyUnknownFields.}` with `deriveSerde`.
-- **Missing fields:** required unless optional, skipped or given a default.
-  A default never hides malformed input. Repeated fields are errors.
-- **Private fields:** included when registered by their owner. Exclude secrets
+- **Named records.** Both forms skip unknown fields by default. To reject
+  extras use `{.serde(denyUnknownFields).}` or `{.denyUnknownFields.}` with
+  `deriveSerde`. Fields are required unless optional, skipped or given a
+  default. Defaults never hide malformed input. Repeating a known field,
+  even under another alias, is an error.
+- **Positional records.** Sersir Postcard requires the exact active record
+  width. Defaults cannot replace absent slots.
+- **Private fields.** Registering a model in its own module includes them. Exclude secrets
   with `skipped`, `skipSerializing` or `skipPrivate`. For an imported type,
   register in its own module if the codec needs private access.
-- **Limits:** pass [`DecodeLimits`](docs/limits.md) to bound nested input,
+- **Limits.** Pass [`DecodeLimits`](docs/limits.md) to bound nested input,
   cumulative items, text, binary payloads and the full message.
-- **Errors:** calls return values directly. Propagate `{.raises: SerdeFailure.}`
+- **Errors.** Calls return values directly. Propagate `{.raises: SerdeFailure.}`
   or catch it and use `diagnostic(failure)` for an owned kind, message and
   path (e.g. `/users/2/visits`). No partial model escapes.
 
@@ -98,13 +100,15 @@ of the enclosing record. Neither operation creates an extra wire level.
 
 ## Next steps
 
-See the [Protocol 2 migration guide](docs/migration.md) for upgrades and the
-[roadmap](docs/roadmap.md) for planned changes.
+See [upgrading to 1.0](docs/release.md#upgrade-a-service) and the
+[roadmap](docs/roadmap.md) for compiler and backend support.
 
 | Goal | Start here |
 |---|---|
 | Rename keys, omit fields, use custom codecs | [Annotations](docs/annotations.md) |
 | Model variants, generics and inheritance | [Model layouts](docs/models.md) |
+| Validate a model or convert a wire type | [Validation and conversions](docs/conversions.md) |
+| Bound untrusted input | [Decode limits](docs/limits.md) |
 | Avoid copying text and bytes | [Ownership](docs/ownership.md) |
 | Serialize `Table[K,V]` or process arrays item by item | [Maps and series](DESIGN.md#collections-and-streaming) |
 | Measure build time, latency and allocations | [Benchmarks](bench/compile/README.md) · [Generated readers](DESIGN.md#generated-readers) |

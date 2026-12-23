@@ -57,7 +57,7 @@ proc unused(): int =
 type Multiple[T] {.serde.} = object
   case a {.deserializeWith: flag.}: bool
   of true: x {.renamed("a/b~").}: T
-  else: y {.defaultValue: unused().}: int
+  else: y {.aliases("old/~"), defaultValue: unused().}: int
   case b {.deserializeWith: flag.}: bool
   of true: opt: Opt[T]
   else: discard
@@ -80,6 +80,7 @@ proc expect(keys: sink seq[string]; nums: sink seq[int]; kind: ErrorKind; path: 
 
 expect(@["a", "y"], @[1, 2], missingField, "/b")
 expect(@["a", "b", "other", "y"], @[1, 0, 3, 2], invalidValue, "/y")
+expect(@["a", "b", "other", "old/~"], @[1, 0, 3, 2], invalidValue, "/old~1~0")
 expect(@["a", "b", "other"], @[1, 0, 3], missingField, "/a~1b~0")
 expect(@["a", "b", "data", "other"], @[1, 0, 1, 2], invalidValue, "")
 expect(@["a", "b"], @[1, 0], invalidValue, "")
@@ -101,3 +102,12 @@ try:
   let v = decode(input, Payload[seq[byte]])
   assert v.primary == @[1'u8, 2] and v.backup == @[3'u8]
 except SerdeFailure as failure: panic diagnostic(failure).message
+
+type Job {.serde.} = object
+  case active {.deserializeWith: flag.}: bool
+  of false: discard
+  of true: payload {.aliases("old/~").}: int
+
+var inactive = script(@["old/~", "active"], @[3, 0])
+let bad = rejected(decode(inactive, Job))
+assert bad.kind == invalidValue and bad.path == "/old~1~0"

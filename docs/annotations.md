@@ -150,8 +150,12 @@ leaves, including transparent ones, still use open codecs and adapters.
 Field settings override record settings. `aliases` replaces the read side of
 `renameAll`, **not** the write side. Include the output style as an alias when
 round-tripping. `aliases` conflicts with `renamed` and `renameDeserialize`.
-Every accepted spelling shares one presence flag. Read and write collisions
-between fields fail at compile time. Matching is exact and case-sensitive.
+Every accepted spelling shares one presence flag. Matching is exact and
+case-sensitive. The compiler checks duplicate inputs and duplicate outputs
+separately. A one-way rename can write a key that the reader ignores or
+assigns to another field. For example, writing a defaulted `count` as `n`
+without accepting `n` can silently restore the default on the next read.
+Include `aliases("n")` if both versions must round-trip.
 
 Use a string literal or a style for each field name. `renameAll` takes a style.
 The converter splits ASCII capitals, `_` and `-`; it has no acronym dictionary.

@@ -137,3 +137,27 @@ var v = Updated(bytes: @[0'u8, 2])
 var dest: PackedWriter
 assert must(encode(dest, v)) == @[2'u8, 4, 2]
 assert v.bytes == @[0'u8, 2]
+
+# A subtype can supply a distinct wire schema for its base.
+type
+  Item {.serde(fromWire(WireItem, parseItem), into(writeItem)).} = object of RootObj
+    a: int
+  WireItem {.serde.} = object of Item
+    b: int
+
+func parseItem(c: WireItem): Item = Item(a: c.a)
+func writeItem(c: Item): WireItem = WireItem(a: c.a, b: 2)
+var subtype = reader([1'u8, 2])
+let item = must(decode(subtype, Item))
+var output: PackedWriter
+assert item.a == 1 and must(encode(output, item)) == @[1'u8, 2]
+
+type Wrapped {.serde(transparent).} = object
+  n {.fromWire(Opt[Opt[int]], unwrap), into(wrap).}: int
+template selfConversion(wire: typedesc[Opt[int]]; model: typedesc[Wrapped]; recurse: untyped): bool = true
+func unwrap(x: Opt[Opt[int]]): int = get(get(x, none[int]()), 0)
+func wrap(x: int): Opt[Opt[int]] = some(some(x))
+var options = reader([1'u8, 1, 7])
+let wrapped = must(decode(options, Wrapped))
+var projected: PackedWriter
+assert wrapped.n == 7 and must(encode(projected, wrapped)) == @[1'u8, 1, 7]
