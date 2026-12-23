@@ -10,7 +10,9 @@
 - Preserve all field annotations in active generic `when` arms, including
   inherited fields and ordinary records.
 - Reject non-progressing transparent cycles per specialization and direction.
-  Recursive options still accept null and consuming presence markers.
+  Recursive options still accept null. To read finite chains, mark the
+  consuming `readPresence` procedure with `{.framedPresence.}`. Unrelated
+  `consumesPresence` overloads no longer bypass the check.
 
 ### 0.4b · Protocol 2 (breaking)
 

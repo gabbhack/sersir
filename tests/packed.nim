@@ -66,8 +66,7 @@ proc readBool*(d: var PackedReader): bool {.raises: SerdeFailure.} =
   if n > 1: reject(invalidValue, "invalid flag")
   result = n == 1
 
-proc consumesPresence*(d: PackedReader) = discard
-proc readPresence*(d: var PackedReader): bool {.raises: SerdeFailure.} = d.readBool()
+proc readPresence*(d: var PackedReader): bool {.framedPresence, raises: SerdeFailure.} = d.readBool()
 proc readString*(d: var PackedReader): string {.raises: SerdeFailure.} =
   result = ""
   let part = d.readByteSpan()

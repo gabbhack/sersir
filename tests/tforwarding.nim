@@ -1,6 +1,14 @@
 ## Only the selected direction and codec determine whether an edge forwards.
 import checkcalls, std/[assertions, opt]
-import sersir, packed
+import sersir except framedPresence
+import packed, named
+
+# Neither the old open probe nor a private pragma with the same spelling
+# proves progress. This overload even consumes a flag, but only Packed's
+# readPresence bears the library pragma.
+template consumesPresence(args: varargs[untyped]): bool = false
+template framedPresence() {.pragma.}
+proc readPresence(d: var Named): bool {.framedPresence, raises: SerdeFailure.} = d.readInt() == 1
 
 type
   Box[T] {.serde(transparent).} = ref object
@@ -16,6 +24,10 @@ type
 var scalar = reader([7'u8])
 let nested = must(decode(scalar, Box[Box[Box[int]]]))
 assert nested.value.value.value == 7
+var missing = script(@[], @[0])
+assert must(decode(missing, Chain)).next.isNone
+var unmarked = script(@[], @[1, 0])
+assert rejected(decode(unmarked, Chain)).kind == unsupportedValue
 var source = reader([1'u8, 0])
 let chain = must(decode(source, Chain))
 case chain.next

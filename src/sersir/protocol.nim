@@ -2,6 +2,10 @@
 import sersir/errors
 export errors
 
+## An adapter may mark readPresence only if every successful call consumes
+## framing, even when the child is present. Never mark a peek.
+template framedPresence*() {.pragma.}
+
 const
   SersirProtocolVersion* = 2
     ## Source contract for model and adapter authors. Not a wire marker.

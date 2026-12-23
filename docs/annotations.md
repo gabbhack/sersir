@@ -90,9 +90,9 @@ type and call the usual `derive*` routine. Use one custom type pragma.
   for making progress itself.
 - For a cycle through `Opt`, such as `Chain → Opt[Chain] → Chain`, JSON and
   MessagePack accept null but reject a non-null input with `unsupportedValue`:
-  checking presence would leave the same token unread. A reader that
-  [consumes a presence marker](../DESIGN.md#optional-capabilities) can read
-  finite chains. Ordinary options and finite writes are unchanged.
+  checking presence would leave the same token unread. Readers that consume
+  a flag can mark `readPresence` with [`{.framedPresence.}`](../DESIGN.md#structural-annotations)
+  to read finite chains. Ordinary options and finite writes are unchanged.
 
 **`flatten`** is the only Sersir annotation allowed on the container field.
 It inserts a concrete value object's fields at that position, base first,

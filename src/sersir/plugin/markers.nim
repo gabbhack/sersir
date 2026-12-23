@@ -42,7 +42,7 @@ template ssWriteBody*[T](model: typedesc[T]; site: static[string]; context: type
     {.plugin: "derivecodec".}
 template ssReadBody*[T](model: typedesc[T]; site: static[string]; context: typed)
     {.plugin: "derivecodec".}
-template ssIsForwarder*(candidate: typed): untyped {.plugin: "derivecodec".}
+template ssHasMarker*(candidate: typed; marker: untyped): untyped {.plugin: "derivecodec".}
 template ssCheckBinding*(owner, label: static[string]; candidate: typed; head: varargs[typed])
     {.plugin: "derivecodec".}
 template ssBindExpr*(client: static[string]; body: untyped; names: typed; receivers: varargs[typed]): untyped

@@ -134,7 +134,7 @@ Detected at specialization time. Omit an operation to select its fallback.
 
 | Operation | Semantics / fallback |
 |---|---|
-| `consumesPresence(d)` | Marker: `readPresence()` consumes framing even for a present value. Absent → do not follow a recursive transparent option on non-null input. |
+| `{.framedPresence.}` on `readPresence` | Every successful call consumes framing, even for a present child. Never mark a peek. See [recursive options](#structural-annotations). |
 | `namedFields(adapter)` | Named layouts, external sum tags and string-keyed tables. Absent → positional. |
 | `skipValue(var d)` | Consume and validate one unknown child. Absent → `unsupportedValue` if a skip is needed. |
 | `nextKnownField(var d, i, names)` | Resolve a spelling without retaining a token. Absent → `nextField`. |
@@ -310,11 +310,30 @@ second check: inspect the signatures Nimony actually selects for the calls.
 A custom overload breaks the chain. No runtime visited set or depth counter.
 
 An `Opt` ends a write, but a present value need not advance the reader.
-For a cycle through the standard option reader, guard the wrapper that
-reads the option. Without `consumesPresence`, call `readPresence` once:
-return `none` on absence and fail on presence, before any recursive call.
-Readers with a presence byte, such as [Packed](tests/packed.nim), can opt
-into normal recursion. Non-recursive options use the ordinary codec.
+For a cycle through the standard option codec, the plugin inspects the
+selected `readPresence` signature. Only Sersir's `{.framedPresence.}`
+pragma permits recursion. The plugin compares symbols, not names. A
+client overload of `consumesPresence` or a lookalike pragma has no effect.
+Without that guarantee, the wrapper calls `readPresence` once: return
+`none` on absence or raise `unsupportedValue` on presence. Ordinary
+options and custom codecs keep their usual dispatch.
+
+[Packed](tests/packed.nim) marks its reader because both flags consume a byte:
+
+```nim
+import sersir, packed, std/[assertions, opt]
+
+type Chain {.serde(transparent).} = ref object
+  next: Opt[Chain]
+
+var input = reader([1'u8, 0])
+try:
+  let chain = decode(input, Chain)
+  case chain.next
+  of Some(child): assert child.next.isNone
+  of None(): panic "missing link"
+except SerdeFailure as failure: panic diagnostic(failure).message
+```
 
 `flatten` is explicit structural access. The plugin batches `needTypes`
 for the next set of annotated declarations, including their bases and generic
