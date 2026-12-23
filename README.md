@@ -3,7 +3,7 @@
 Sersir is a serialization library for [Nimony](https://github.com/nim-lang/nimony).
 Define a model once and read or write it in three formats without building an intermediate tree.
 
-**[1.0.0-rc](sersir.nimble)** · [Compatibility](docs/release.md) · [Compiler support](docs/compiler.md)
+**[1.0.0-rc](sersir.nimble)** · [MIT](LICENSE) · [Compatibility](docs/release.md) · [Compiler support](docs/compiler.md)
 
 | Adapter | Best for | Fields |
 |---|---|---|
@@ -13,17 +13,18 @@ Define a model once and read or write it in three formats without building an in
 
 ## Install
 
-Use [Pnak](https://nimony.org/tools.html#pnak), bundled with Nimony
-(tested on 0.6.5 at `e5cbbd77`, Linux x86-64). In a new project directory:
+Choose an adapter. [Pnak](https://nimony.org/tools.html#pnak) fetches Sersir
+with it. For the JSON example, run in a new directory with Nimony 0.6.5
+(`e5cbbd77`, Linux x86-64):
 
 ```sh
-echo 'requires "https://github.com/gabbhack/sersir"' >> app.nimble
+echo 'requires "https://github.com/gabbhack/sersir_json"' >> app.nimble
 pnak fetch
 ```
 
-In an existing project, add the `requires` line to its `.nimble` file instead.
-`pnak fetch` adds `deps/sersir/src` to `nimony.paths`. If you already have a
-`pnak.nif` lockfile, refresh it with `pnak pin` before fetching.
+For the core alone use `requires "https://github.com/gabbhack/sersir"` instead.
+In an existing project add the dependency to its `.nimble` file. If you have a
+`pnak.nif` lockfile, refresh it with `pnak pin` before `pnak fetch`.
 
 ## Try JSON
 
@@ -48,11 +49,8 @@ except SerdeFailure as failure:
 
 Output: `{"firstName":"Ada","visits":0}`
 
-The JSON adapter is separate. From the same project directory:
-
 ```sh
-git clone --depth 1 https://github.com/gabbhack/sersir_json.git
-nimony c -r --path:sersir_json/src example.nim
+nimony c -r example.nim
 ```
 
 For binary output, import the corresponding adapter and call `toMsgPack(user)`
