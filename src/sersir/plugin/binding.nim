@@ -359,7 +359,6 @@ type Answers = object
 
 type Candidates = object
   syms: seq[NifCursor]
-  local: int
   key: QueryId
   module: string
 
@@ -389,8 +388,7 @@ proc candidates(a: Answers; n: NifCursor; call: bool): Candidates =
       elif head.kind == Symbol and moduleId(head.symText) == owner: result.syms.add head
       if result.syms.len > start and start == 0: result.module = module
       module = ""
-    if first: result.local = result.syms.len
-    if not call and result.syms.len > 0: break
+    if result.syms.len > 0 and (not call or first): break
     first = false
 
 proc choice(a: var Answers; n: NifCursor; syms: seq[NifCursor]; closed: bool): NifCursor =
@@ -519,8 +517,7 @@ proc bindCall(dest: var NifBuilder; a: var Answers; n, head: NifCursor) =
       return
   # Unqualified calls are resolved in a single namespace. Explicitly
   # qualify system/opt when a local overload hides a library operation.
-  let group = if found.local > 0: found.syms[0 ..< found.local] else: found.syms
-  dest.emit(call, a.choice(name, group, true))
+  dest.emit(call, a.choice(name, found.syms, true))
 
 proc replace(dest: var NifBuilder; a: var Answers; n: NifCursor; call = false) =
   if n.kind != TagLit:

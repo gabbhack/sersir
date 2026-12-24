@@ -63,10 +63,14 @@ proc serialize*[S: Serializer; T: Serializable[S]](s: var S; x: Opt[T]) {.raises
     s.writePresence(true)
     serialize(s, v)
 
+# Resolve some before its argument can contribute model overloads.
+type SomeProc[T] = proc(v: T): Opt[T] {.nimcall.}
+func someCtor[T](): SomeProc[T] {.inline.} = opt.some[T]
+
 proc deserialize*[D: Deserializer; T: Deserializable[D]](d: var D; t: typedesc[Opt[T]]): Opt[T]
     {.ssForwarder, raises: SerdeFailure.} =
   ## Read presence before decoding the child. An explicit null is not a missing field.
-  if d.readPresence(): result = opt.some[T](deserialize(d, T))
+  if d.readPresence(): result = someCtor[T]()(deserialize(d, T))
   else: result = none[T]()
 
 # Keep sequence operations separate from model overloads.

@@ -25,6 +25,12 @@ proc seqView*(xs: seq[Amount]): openArray[Amount] = panic "seqView"
 proc seqLen*(xs: seq[Amount]): int = panic "seqLen"
 proc appendItem*[T](xs: var seq[Amount]; v: Amount) = panic "appendItem"
 proc emptySeq*[T](): seq[T] = panic "emptySeq"
+proc some*[T](v: Amount): Opt[T] = none[T]()
+proc contains*[K, V](t: Table[string, Amount]; key: string): bool = false
+proc mgetOrPut*[K, V](t: var Table[string, Amount]; k: string; v: Amount): var Amount = panic "generic mget"
+proc contains*(t: Table[string, Amount]; key: string): bool = false
+proc hasKeyOrPut*(t: var Table[string, Amount]; key: string; v: Amount): bool = true
+proc `[]=`*[K, V](t: var Table[string, Amount]; k: string; v: Amount) = panic "generic table store"
 proc some*(x: Amount): Opt[Amount] = panic "some"
 proc `[]=`*(t: var Table[string, Amount]; k: string; v: Amount) = panic "table store"
 proc emptySlot*(t: typedesc[Amount]): int = panic "emptySlot"
@@ -42,9 +48,12 @@ var invoice = reader([41'u8])
 assert int(must(decode(invoice, Invoice)).due) == 42
 var present = reader([1'u8, 41])
 assert int(must(decode(present, Opt[Amount])).get(Amount(0))) == 42
-var tableInput = script(@["key"], @[41])
+var tableInput = script(@["key", "other"], @[41, 12])
 let tab = must(decode(tableInput, Table[string, Amount]))
-assert int(tab.getOrDefault("key")) == 42
+assert int(tab.getOrDefault("key")) == 42 and int(tab.getOrDefault("other")) == 13
+var repeated = script(@["key", "key"], @[41])
+let duplicate = rejected(decode(repeated, Table[string, Amount]))
+assert duplicate.kind == duplicateField and duplicate.path == "/key"
 var input = reader([1'u8, 41])
 let values = must(decode(input, seq[Amount]))
 assert int(values[0]) == 42
