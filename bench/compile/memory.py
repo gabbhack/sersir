@@ -64,7 +64,7 @@ def metadata(args, compiler, versions):
     upstream = system / 'upstream'
     if (system / 'upstream.commit').read_text().split()[0] != (upstream / 'upstream.fetched').read_text().strip():
         raise ValueError('Rebuild Nimony with its pinned collectors')
-    sources = [HERE / name for name in ('run.py', 'cases.py', 'domain.nim', 'memory.py')]
+    sources = [HERE / name for name in ('run.py', 'plugin_bif.py', 'cases.py', 'domain.nim', 'memory.py')]
     sources.extend(sorted((HERE / 'mm').glob('*.nim')))
     tools = [p for p in sorted(compiler.parent.iterdir()) if p.is_file()]
     cpu = next(s for s in Path('/proc/cpuinfo').read_text().splitlines() if s.startswith('model name'))
