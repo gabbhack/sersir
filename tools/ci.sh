@@ -21,6 +21,7 @@ case ${1:-} in
       postcard=$(cd "$4" && pwd)
       fixtures+=("$SERSIR"/tests/integration/positional/*.nim)
       paths+=(--path:"$postcard/src")
+      "$SERSIR/tests/guards/check.sh" "$json" "$msgpack" "$postcard"
     fi
     for test in "${fixtures[@]}"; do
       echo "$test"
