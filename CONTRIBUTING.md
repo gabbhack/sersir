@@ -12,9 +12,16 @@ in `tests/t*.nim` or the diagnostic checks in [tests/check.sh](tests/check.sh).
 - Make owning cursors and staging slots non-copyable. Take ownership with
   `sink`, use `ensureMove` where a silent duplicate would change the cost,
   and use `var` or a read-only view for borrowing. Do not forbid copies of
-  simple value descriptors. Check both code generators, not just `check`.
+  simple value descriptors. `ensureMove` proves a last use at the call site,
+  not absence of copies inside the callee. For an indexed slot that must be
+  emptied, swap it with an empty slot.
+- Construct a mutable cursor directly over a read-only input view. Nimony
+  can transfer an input's read-only status to an entire view-returning call.
+  Preserve the borrow: reject escaping or mutating the source, and check that
+  construction evaluates each argument once, in order.
 - Use distinct IDs for different coordinate systems and sums for alternative
   states. Keep conversions next to an external boundary or typed storage.
+  An ID's domain is not proof that it is in range for a given table.
 - Prefer `func` for operations on explicit state. Keep effects visible on
   callbacks, I/O and compiler operations. Never suppress the effect checker.
 - Enable `staticContracts` on implementation modules. State provable bounds
@@ -26,6 +33,9 @@ programs and check specific diagnostics. They also measure `=copy` and `=dup`
 on payloads. Pinned `std/opt.some` and `std/tables.hasKeyOrPut` currently
 allow one duplicate per present value or inserted key/value. These are
 upper bounds, not required costs. Tighten them if the library changes.
+Run `tests/guards/check.sh ../sersir_json ../sersir_msgpack ../sersir_postcard`
+from this checkout with `NIMONY` set to the compiler under test. Run both
+code generators; `check` alone doesn't run all ownership passes.
 
 ## Document the API
 

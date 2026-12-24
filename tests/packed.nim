@@ -9,7 +9,9 @@ type
     data: openArray[byte]
     pos: int
 
-func reader*(data: openArray[byte]): PackedReader = PackedReader(data: data)
+# Construct cursor state here, not as the result of a view-returning call:
+# a read-only input must not make the cursor position read-only too.
+template reader*(source: openArray[byte]): PackedReader = PackedReader(data: source)
 
 proc fromPackedBorrowed*[T: Deserializable[PackedReader]](data: openArray[byte]; t: typedesc[T]): Borrowed[T,
     byte] {.untyped, raises: SerdeFailure.} =
