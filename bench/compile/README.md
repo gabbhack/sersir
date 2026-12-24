@@ -90,8 +90,8 @@ python3 "$b/runtime.py" "$out/scan" --base-ref e13a887 "${rc[@]}" \
 python3 "$b/compare.py" "$out/scan"
 ```
 
-- Both compile metadata files record the **ordered pair** when adapters change.
-  The comparator rejects unrelated runs, reversed pins and different settings.
+- Both compile metadata files record the **ordered pair**, run ID and arm.
+  The comparator rejects unrelated runs, reversed or repeated arms and different settings.
   Keep adapter commits fixed to attribute changes to one core commit.
 - `runtime.py` checks hashes of the benchmark sources, timer and counter on both
   sides. The format implementation and test adapter may differ. Use
@@ -117,8 +117,8 @@ Use the variables above. For a single revision, omit `--paired` and
 python3 "$b/run.py" scale "$out/scale" --paired "${refs[@]}" --reps "$reps" \
   --cases flat1 flat16 wide16 wideread128 mixed64 choices8
 python3 "$b/compare.py" "$out/scale/before" "$out/scale/after" --phase first --column sem_bytes
-python3 "$b/run.py" cold "$out/cold" --core-ref HEAD --reps "$reps"
-python3 "$b/run.py" probe "$out/probe" --core-ref HEAD --reps "$reps"
+python3 "$b/run.py" cold "$out/cold" --core-ref 0377f7d --reps "$reps"
+python3 "$b/run.py" probe "$out/probe" --core-ref 0377f7d --reps "$reps"
 python3 "$b/summary.py" "$out/cold" "$out/probe"
 ```
 
@@ -196,8 +196,9 @@ control does not measure runtime or link time.
 `run.py` and `runtime.py` write `meta.json` and `raw.csv`. Compile runs include
 tool hashes, command, machine, one row per timed compiler invocation and `logs/` with the
 original profiles. Both halves of a `--paired` compilation must come from the
-same invocation (matching `run_id` and ordered `pair` pins). Regenerate older
-paired metadata without an ID. Two standalone runs still support comparison
+same invocation (matching `run_id` and ordered `pair` pins), in `before`,
+`after` arm order even for identical revisions. Regenerate older paired
+metadata without a run ID or arm. Two standalone runs still support comparison
 with fixed adapters. All three source revisions are required. `summary.py` rejects missing or duplicate compile samples.
 `compare.py` checks compile settings, tools and adapter revisions or, for
 runtime pairs, repetitions, operations, checksums and allocation counts.

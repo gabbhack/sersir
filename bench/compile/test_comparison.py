@@ -32,6 +32,7 @@ class Settings(unittest.TestCase):
         with self.assertRaises(ValueError):
             compare.verify_settings(a, b)
         a['pair'] = b['pair'] = sources
+        a['arm'], b['arm'] = 'before', 'after'
         with self.assertRaises(ValueError):
             compare.verify_settings(a, b)  # legacy metadata cannot prove pairing
         a['run_id'] = b['run_id'] = 'study-1'
@@ -43,6 +44,15 @@ class Settings(unittest.TestCase):
                 compare.verify_settings(a, other)
         with self.assertRaises(ValueError):
             compare.verify_settings(b, a)
+
+    def test_same_revision_arms(self):
+        pair = dict(before=run.PINS, after=run.PINS)
+        meta = dict(date='1', pins=run.PINS, pair=pair, run_id='control')
+        a, b = [dict(meta, arm=side) for side in ('before', 'after')]
+        compare.verify_settings(a, b)
+        for left, right in ((a, a), (b, b), (b, a), (meta, b), (a, meta)):
+            with self.assertRaisesRegex(ValueError, 'arm'):
+                compare.verify_settings(left, right)
 
     def test_shared_adapters(self):
         a = dict(date='1', pins=dict(sersir='old', sersir_json='same', sersir_msgpack='same'))
