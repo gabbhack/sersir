@@ -48,6 +48,10 @@ var invoice = reader([41'u8])
 assert int(must(decode(invoice, Invoice)).due) == 42
 var present = reader([1'u8, 41])
 assert int(must(decode(present, Opt[Amount])).get(Amount(0))) == 42
+# A procedure value with the wrong parameter mode can lose the owned payload.
+var owned = reader([1'u8, 2, 41, 12])
+let payload = must(decode(owned, Opt[seq[Amount]])).get(@[])
+assert payload.len == 2 and int(payload[0]) == 42 and int(payload[1]) == 13
 var tableInput = script(@["key", "other"], @[41, 12])
 let tab = must(decode(tableInput, Table[string, Amount]))
 assert int(tab.getOrDefault("key")) == 42 and int(tab.getOrDefault("other")) == 13
