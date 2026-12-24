@@ -136,7 +136,7 @@ proc serialize*[S: Serializer; E: OrdinalEnum](s: var S; x: E) {.raises: SerdeFa
   ## Write the enum member as its `$` string, not an ordinal.
   s.writeString($x)
 
-proc enumMember[E: OrdinalEnum](name: openArray[char]): E {.raises: SerdeFailure.} =
+func enumMember[E: OrdinalEnum](name: openArray[char]): E {.raises: SerdeFailure.} =
   for member in E:
     if name == $member: return member
   reject(invalidValue, "unknown enum value")
@@ -148,7 +148,7 @@ proc deserialize*[D: Deserializer; E: OrdinalEnum](d: var D; t: typedesc[E]): E 
 
 # Fixed-size products use sequence framing, including named tuples. Require
 # each slot and reject surplus elements before attempting to decode them.
-proc requireItem(more: bool) {.inline, raises: SerdeFailure.} =
+func requireItem(more: bool) {.inline, raises: SerdeFailure.} =
   if not more: reject(invalidValue, "missing element")
 
 proc finishFixed(more: bool; index: int) {.inline, raises: SerdeFailure.} =
@@ -183,7 +183,7 @@ proc deserialize*[D: Deserializer; N: static[int]; T: Deserializable[D] and HasD
 
 # Nimony expands fields() in the instantiating module, even in a checked
 # generic. Only the element codec needs that scope.
-proc countItem(index: var int) {.inline.} = inc index
+func countItem(index: var int) {.inline.} = inc index
 
 proc serialize*[S: Serializer; T: tuple](s: var S; x: T) {.raises: SerdeFailure.} =
   ## Write tuple fields as a sequence in declaration order. Names are not emitted.

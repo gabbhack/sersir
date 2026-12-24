@@ -15,7 +15,7 @@ func convertValue*[A, B](op: proc (value: A): B): proc (value: A): B =
 
 func convertValue*[A, B](op: proc (value: sink A): B): proc (value: sink A): B = op
 
-proc requireNamed*[A](adapter: var A) {.raises: SerdeFailure.} =
+func requireNamed*[A](adapter: var A) {.raises: SerdeFailure.} =
   ## Generated codecs use this guard before a shape-changing operation.
   when A isnot NamedFields: reject(unsupportedValue, "this schema needs a named record format")
 
@@ -23,7 +23,7 @@ proc absentOnly*[D: Deserializer; T](d: var D; t: typedesc[Opt[T]]): Opt[T] {.ra
   if d.readPresence(): reject(unsupportedValue, "recursive transparent option cannot make progress")
   result = none[T]()
 
-proc skipValue[D: Deserializer](reader: var D) {.raises: SerdeFailure.} =
+func skipValue[D: Deserializer](reader: var D) {.raises: SerdeFailure.} =
   reject(unsupportedValue, "format cannot skip an unknown value")
 
 proc ignoreValue*[D: Deserializer](reader: var D) {.raises: SerdeFailure.} =
@@ -57,7 +57,7 @@ proc takeReady*[T](slot: var FieldSlot[T]): T =
   if item.ready: result = item.value
   else: panic "missing validated field"
 
-proc takeReady*[T](slot: var FieldSlot[Opt[T]]): Opt[T] =
+func takeReady*[T](slot: var FieldSlot[Opt[T]]): Opt[T] =
   var item = FieldSlot[Opt[T]](ready: false)
   system.swap(item, slot)
   if item.ready: result = item.value

@@ -20,7 +20,7 @@ type Code = object
 proc `=copy`(dest: var Code; src: Code) {.error.}
 proc `=dup`(src: Code): Code {.error.}
 
-proc slot(c: var Code; n: NifCursor; depth = 0; skeleton = false): string =
+func slot(c: var Code; n: NifCursor; depth = 0; skeleton = false): string =
   result = "ssNif" & $c.slots.nextId
   c.slots.add (node: n, depth: depth, skeleton: skeleton)
 

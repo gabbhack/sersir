@@ -28,7 +28,7 @@ func fits*[E](part: Span[E]; size: int): bool =
   ## Check bounds against an input length without accessing the input.
   part.first >= 0 and part.count >= 0 and part.first <= size and part.count <= size - part.first
 
-proc span*[E](input: openArray[E]; first, count: int): Span[E] {.raises: SerdeFailure.} =
+func span*[E](input: openArray[E]; first, count: int): Span[E] {.raises: SerdeFailure.} =
   ## Create a range or reject with `invalidSyntax`, even without bounds checks.
   result = Span[E](first: first, count: count)
   if not result.fits(input.len): reject(invalidSyntax, "range outside input")
@@ -59,10 +59,10 @@ proc decodeBorrowed*[E; D: Decoder; T: Deserializable[D]](
   d.finishRead()
   result = Borrowed[T, E](input: input, value: ensureMove(value))
 
-proc readTextSpan[D: Deserializer](d: var D): TextSpan {.raises: SerdeFailure.} =
+func readTextSpan[D: Deserializer](d: var D): TextSpan {.raises: SerdeFailure.} =
   reject(unsupportedValue, "format cannot lend text")
 
-proc readByteSpan[D: Deserializer](d: var D): ByteSpan {.raises: SerdeFailure.} =
+func readByteSpan[D: Deserializer](d: var D): ByteSpan {.raises: SerdeFailure.} =
   reject(unsupportedValue, "format cannot lend bytes")
 
 proc deserialize*[D: Deserializer](d: var D; t: typedesc[TextSpan]): TextSpan {.raises: SerdeFailure.} =

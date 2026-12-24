@@ -42,7 +42,7 @@ type
       kind: ErrorKind
       path: string
 
-proc reject*(kind: ErrorKind; message: string) {.raises: SerdeFailure, noreturn.} =
+func reject*(kind: ErrorKind; message: string) {.raises: SerdeFailure, noreturn.} =
   ## Start a new failure with a nonempty message.
   ## The enclosing field or element adds its own path. Do not replace an
   ## existing nested failure.

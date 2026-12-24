@@ -29,7 +29,7 @@ proc systemModule(): string =
 
 func alias(owner: string): string = "ssModule" & owner
 
-proc filename(n: NifCursor): string =
+func filename(n: NifCursor): string =
   let path = n.info.filePath
   path[path.rfind('/') + 1 .. ^1]
 
