@@ -21,3 +21,26 @@ assert must(toMsgPack([42'u8])) == @[0x91'u8, 42]
 assert must(toMsgPack(Items[int](data: @[42]))) == @[0x91'u8, 42]
 assert must(toJson(bytes)) == "[42]"
 assert must(fromJson("[42]", Items[byte])).data == bytes.data
+
+# Digit is a byte subtype but seq[Digit] is not a binary payload. Decode
+# each digit through its own range check, including the failing index.
+type Digit = range[0'u8 .. 9'u8]
+let digits = @[Digit(4), Digit(9)]
+let arrayWire = @[0x92'u8, 4, 9]
+assert must(toJson(digits)) == "[4,9]"
+assert must(fromJson("[4,9]", seq[Digit])) == digits
+assert must(toMsgPack(digits)) == arrayWire
+assert must(fromMsgPack(arrayWire, seq[Digit])) == digits
+assert must(toMsgPack(Items[Digit](data: digits))) == arrayWire
+assert must(fromMsgPack(arrayWire, Items[Digit])).data == digits
+let badJson = rejected(fromJson("[10]", seq[Digit]))
+assert badJson.kind == outOfRange and badJson.path == "/0"
+let badMsg = rejected(fromMsgPack([0x92'u8, 4, 10], seq[Digit]))
+assert badMsg.kind == outOfRange and badMsg.path == "/1"
+
+# A nonzero unsigned lower bound also needs a check before narrowing.
+type Rank = range[1'u8 .. 9'u8]
+let ranks = must(fromJson("[1,9]", seq[Rank]))
+assert ranks == @[Rank(1), Rank(9)]
+let tooLow = rejected(fromJson("[1,0]", seq[Rank]))
+assert tooLow.kind == outOfRange and tooLow.path == "/1"
