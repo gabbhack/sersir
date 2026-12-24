@@ -1,6 +1,6 @@
 ## Structural markers for the optional record layout and key lookup operations.
 ## Accept both a void namedFields procedure and a bool marker template.
-import sersir/protocol
+import sersir/[protocol, keys]
 
 type
   NamedRecord = concept
@@ -11,5 +11,5 @@ type
   KnownFields* = concept
     proc nextKnownField(d: var Self; index: int; names: openArray[string]): FieldKey {.raises: SerdeFailure.}
   PlannedFields* = concept
-    proc nextPlannedField(d: var Self; index: int; names: openArray[string]; expected: int;
-        plan: openArray[int]; canSkip: bool; unknown: var string): int {.raises: SerdeFailure.}
+    proc nextPlannedField(d: var Self; index: int; names: openArray[string]; expected: SpellingHint;
+        plan: openArray[int]; canSkip: bool): PlanMatch {.raises: SerdeFailure.}

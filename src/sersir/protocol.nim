@@ -1,11 +1,11 @@
-## Protocol 2 is the contract between model codecs and format adapters.
+## Protocol 3 is the contract between model codecs and format adapters.
 ## Import `sersir/protocol` for the concepts, limits and diagnostics without
 ## the model generator. Check the version when importing an adapter:
 ##
 ## ```nim
 ## import sersir/protocol
-## when SersirProtocolVersion != 2:
-##   {.error: "This adapter requires Sersir Protocol 2".}
+## when SersirProtocolVersion != 3:
+##   {.error: "This adapter requires Sersir Protocol 3".}
 ## ```
 ##
 ## Use `serialize` and `deserialize` for one child. Only a complete message
@@ -41,7 +41,7 @@ template framedPresence*() {.pragma.}
   ## transparent options: the same token would be read again.
 
 const
-  SersirProtocolVersion* = 2
+  SersirProtocolVersion* = 3
     ## Source contract for model and adapter authors. Not a wire marker.
   UnknownCount* = -1
     ## An open sequence or map with no length prefix. Never a write count.

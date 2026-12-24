@@ -12,8 +12,7 @@ type
   SlotId* = distinct int
   GroupId* = distinct int
   GroupOffset* = distinct int
-  SpellingId* = distinct int
-  Index* = FieldId | RecordId | LayoutId | GateId | ChoiceId | SlotId | GroupId | GroupOffset | SpellingId
+  Index* = FieldId | RecordId | LayoutId | GateId | ChoiceId | SlotId | GroupId | GroupOffset
   Pool*[I: Index; T] = object
     data: seq[T]
 

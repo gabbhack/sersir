@@ -8,11 +8,12 @@ var
   perfect {.threadvar.}: int
   fallback {.threadvar.}: int
 
-proc nextPlannedField*(d: var Named; index: int; names: openArray[string]; expected: int; plan: openArray[int];
-    canSkip: bool; unknown: var string): int {.raises: SerdeFailure.} =
+proc nextPlannedField*(d: var Named; index: int; names: openArray[string]; expected: SpellingHint; plan: openArray[int];
+    canSkip: bool): PlanMatch {.raises: SerdeFailure.} =
   inc planned
   for i, name in names:
-    assert plannedIndex(name, names, plan) == i
+    let match = plannedIndex(name, names, plan)
+    assert match.found and int(match.id) == i
   if names.len == 16:
     assert plan.len > 1
     inc perfect
@@ -20,22 +21,21 @@ proc nextPlannedField*(d: var Named; index: int; names: openArray[string]; expec
     assert plan.len == 1
     inc fallback
   case d.nextField(index, names.len)
-  of NoField(): return PlanEnd
+  of NoField(): return PlanEnd()
   of ByName(key):
-    if key == "extra": assert expected >= 0 and names[expected] == "extra"
-    if key == "past": return names.len
-    if key == "negative": return -4
-    if key == "illegal": return PlanSkipped
+    if key == "extra": assert expected.found and names[int(expected.id)] == "extra"
+    if key == "past": return PlanHit(spelling: SpellingId(names.len))
+    if key == "negative": return PlanHit(spelling: SpellingId(-4))
+    if key == "illegal": return PlanSkipped()
     if key == "expected":
-      assert index == 0 and expected >= 0 and names[expected] == "id"
-      return expected
-    result = plannedIndex(key, names, plan)
-    if result >= 0: return
+      assert index == 0 and expected.found and names[int(expected.id)] == "id"
+      return PlanHit(spelling: expected.id)
+    let match = plannedIndex(key, names, plan)
+    if match.found: return PlanHit(spelling: match.id)
     if canSkip:
       atPath(key): d.skipValue()
-      return PlanSkipped
-    unknown = key
-    result = PlanUnknown
+      return PlanSkipped()
+    result = PlanUnknown(name: key)
   else: panic "unexpected ordinal"
 
 template writeStaticField*(w: var KeyWriter; index: int; key: static[string]) {.untyped.} =

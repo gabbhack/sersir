@@ -125,6 +125,8 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
     of "StaticField": dest.bindSym "StaticField"
     of "NamedFields": dest.bindSym "NamedFields"
     of "KnownFields": dest.bindSym "KnownFields"
+    of "spellingHint": dest.bindSym "spellingHint"
+    of "checkedSpelling": dest.bindSym "checkedSpelling"
     of "PlannedFields": dest.bindSym "PlannedFields"
     of "Serializer": dest.bindSym "Serializer"
     of "Deserializer": dest.bindSym "Deserializer"
@@ -428,21 +430,25 @@ proc emitKeyTable(c: var Code; m: Layout): int =
   entries.sort(compareNames)
   var literals: seq[string] = @[]
   var names: seq[string] = @[]
-  var slots: seq[int] = @[]
+  var slots: seq[string] = @[]
   # The hint is independent of the wire index: resume after any matched
   # slot, even if a field was gated out, aliased or omitted by a predicate.
-  var order = newSeq[int](m.fields.len + 1)
-  for i in 0 ..< order.len: order[i] = -1
+  var order = Pool[FieldId, string]()
+  for f in m.fields: order.add "-1"
   for i, entry in entries:
     literals.add c.literal(entry.name)
     names.add entry.name
-    slots.add int(entry.slot)
+    slots.add $entry.slot
     if entry.name == m.fields[entry.slot].output and plainIdentifier(entry.name):
-      order[int(entry.slot)] = i
+      order[entry.slot] = $int(SpellingId(i))
   c.line(2, "const ssNames = [" & literals.join(", ") & "]")
-  c.intTable("ssSlots", slots)
-  c.intTable("ssOrder", order.toOpenArray(1, order.len - 1))
-  c.line(2, "var ssExpected = " & $order[0])
+  c.line(2, "const ssSlots = [" & slots.join(", ") & "]")
+  var following: seq[string] = @[]
+  for field, hint in order:
+    if int(field) > 0: following.add hint
+  following.add "-1"
+  c.line(2, "const ssOrder = [" & following.join(", ") & "]")
+  c.line(2, "var ssExpected = spellingHint(" & order[FieldId(0)] & ")")
   c.intTable("ssLookup", makePlan(names))
   result = entries.len
 
@@ -451,18 +457,20 @@ proc emitKey(c: var Code; m: Layout; count, spellings: int; canSkip: bool) =
   c.line(4, "var ssSlot = -1")
   c.line(4, "var ssPath = \"\"")
   if spellings != 0:
-    let planned = "ssReader.nextPlannedField(ssIndex, ssNames, ssExpected, ssLookup, " & $canSkip & ", ssPath)"
     c.line(4, "when typeof(ssReader) is PlannedFields:")
-    c.line(6, "let ssMatch = " & planned)
-    c.line(6, "if ssMatch == " & $PlanEnd & ": break")
+    c.line(6, "case ssReader.nextPlannedField(ssIndex, ssNames, ssExpected, ssLookup, " & $canSkip & ")")
+    c.line(6, "of PlanEnd(): break")
+    c.line(6, "of PlanSkipped():")
     if canSkip:
-      c.line(6, "if ssMatch == " & $PlanSkipped & ":")
       c.line(8, "inc ssIndex")
       c.line(8, "continue")
-    c.line(6, "if not (ssMatch == " & $PlanUnknown & "):")
-    c.line(8, "if ssMatch < 0 or " & $spellings & " <= ssMatch: reject(invalidValue, \"invalid schema key index\")")
+    else:
+      c.line(8, "reject(invalidValue, \"invalid schema key index\")")
+    c.line(6, "of PlanUnknown(ssUnknown): ssPath = ssUnknown")
+    c.line(6, "of PlanHit(ssId):")
+    c.line(8, "let ssMatch = checkedSpelling(ssId, " & $spellings & ")")
     c.line(8, "ssSlot = ssSlots[ssMatch]")
-    c.line(8, "ssExpected = ssOrder[ssSlot]")
+    c.line(8, "ssExpected = spellingHint(ssOrder[ssSlot])")
     c.line(8, "ssPath = ssNames[ssMatch]")
     c.line(4, "elif typeof(ssReader) is KnownFields:")
     c.line(6, "case ssReader.nextKnownField(ssIndex, ssNames)")
