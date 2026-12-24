@@ -86,7 +86,7 @@ type
     field*: Field # absent at the root
     members*: seq[Member]
   Layout* = object
-    ctor*: NifCursor      # empty for a regular object
+    ctor*: NifCursor                 # empty for a regular object
     wire*: string
     fields*: Pool[FieldId, Field]
     records*: Pool[RecordId, Record] # constructor tree, independent of wire slot order
