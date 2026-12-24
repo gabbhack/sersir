@@ -63,12 +63,32 @@ traversal and generated reader fixtures. Each time is the median of seven
 batches; operation and allocation counts cover all seven. These are
 [instrumented release builds](#measurements).
 
+## Smoke-test Protocol 3
+
+The pinned integration job uses the commits actually checked out for the core
+and both sibling adapters, not the historical defaults. To repeat it from
+the core root with matching Protocol 3 checkouts:
+
+```bash
+b=bench/compile
+out=$(mktemp -d)
+python3 "$b/run.py" project "$out/project" --backends check --reps 1 \
+  --core-ref HEAD --json-ref HEAD --msgpack-ref HEAD \
+  --cases json mp both test-json test-mp
+python3 "$b/summary.py" "$out/project" --cols new_out need defer binding stdops
+```
+
+This checks the warm-up, plugin answers and sample completeness, not elapsed
+time. The order page exercises `Opt`; `test-mp` also decodes tables. Use C
+and native separately to check the resulting programs.
+
 ## Compare protocol versions
 
-Resolve each source set as a unit. The following example matches the Protocol 3
-candidate against Protocol 2. Use the same `b` and a fresh `out` as above; choose
-an available logical CPU for `taskset`. Postcard requires a sibling clone or
-`--sersir-postcard PATH`. The other fixtures do not need that checkout.
+Resolve each source set as a unit. This historical example matches an early
+Protocol 3 candidate against Protocol 2. Use the same `b` and a fresh `out`
+as above; choose an available logical CPU for `taskset`. Postcard requires a
+sibling clone or `--sersir-postcard PATH`. The other fixtures do not need
+that checkout.
 
 ```bash
 cpu=14
@@ -218,10 +238,13 @@ No trimming. Change = after / before − 1.
 - `new_out` / `out_bytes`: new or rewritten top-level plugin answers, not
   requests, cache hits or an exact process trace. The pinned BIF string pool
   identifies `needtypes` (`need`), `deferexpansion` (`defer`), final `flag`,
-  `marker`, `derive`, `binding`, `key_literal`, `read` and `write` answers. `body_bytes` covers only
-  final read/write answers. `sem_bytes`: main `.s.nif` bytes, **not** total
-  project size or executable size. These counters are specific to these inputs
-  and compiler; paths and source locations can affect byte counts.
+  `marker`, `derive`, `binding`, `key_literal`, `read`, `write` and `stdops`
+  answers. `stdops` counts completed `optSome`, `tableLookup` and `tableStore`
+  calls, not `need` or `defer` replies. `binding` is only `ssBindExpr` and
+  `ssCheckBinding`. `body_bytes` covers only final read/write answers.
+  `sem_bytes`: main `.s.nif` bytes, **not** total project size or executable
+  size. These counters are specific to these inputs and compiler; paths and
+  source locations can affect byte counts.
 
 ## Measurements
 

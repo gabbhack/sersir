@@ -67,4 +67,11 @@ jobs:
       - uses: ./sersir/.github/actions/nimony
         with:
           track: pinned
+      - name: Smoke-test the compile driver with the integration checkouts
+        run: |
+          out="$RUNNER_TEMP/compile-smoke"
+          python3 sersir/bench/compile/run.py project "$out" --backends check --reps 1 \
+            --core-ref HEAD --json-ref HEAD --msgpack-ref HEAD \
+            --cases json mp both test-json test-mp
+          python3 sersir/bench/compile/summary.py "$out" --cols new_out need defer binding stdops
       - run: sersir/tools/ci.sh integration sersir_json sersir_msgpack sersir_postcard
