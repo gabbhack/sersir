@@ -11,10 +11,10 @@ proc writeUInt(s: var Plain; x: uint64) = discard
 proc writeString(s: var Plain; x: string) = discard
 proc writePresence(s: var Plain; x: bool) = discard
 proc beginSeq(s: var Plain; n: int) = discard
-proc writeElement(s: var Plain; i: int) = discard
+proc writeElement(s: var Plain; i: ElementPosition) = discard
 proc endSeq(s: var Plain) = discard
 proc beginRecord(s: var Plain; n: int) = discard
-proc writeField(s: var Plain; i: int; name: string) = discard
+proc writeField(s: var Plain; i: RecordPosition; name: string) = discard
 proc endRecord(s: var Plain) = discard
 proc accept[S: Serializer](s: var S) = s.writeBool(true)
 var plain: Plain

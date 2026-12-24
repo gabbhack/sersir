@@ -1,6 +1,6 @@
 ## Optional fast path for named readers. Implement `nextKnownField` to
 ## consume one key and its separator and match the decoded key before moving
-## the cursor. Return `NoField()` at the end of the record.
+## the cursor. Return `KnownEnd()` at the end of the record.
 ## Alternatively implement `nextPlannedField(index, names, expected, plan,
 ## canSkip): PlanMatch`. A hint is never proof of a match. Only return
 ## `PlanSkipped()` after consuming the value (with its path and budgets)
@@ -55,12 +55,16 @@ func plannedIndex*(key: openArray[char]; names: openArray[string]; plan: openArr
   else: return binarySearch(key, names)
   result = SpellingHint(found: false)
 
-func matchField*(key: openArray[char]; names: openArray[string]): FieldKey =
+func matchField*(key: openArray[char]; names: openArray[string]): KnownKey =
   ## Search a byte-sorted, unique list of accepted names including aliases.
-  ## `ByIndex` is the spelling index, not the field ordinal. `ByName` owns an
+  ## `KnownHit` carries a spelling ID, not a field ordinal. `KnownUnknown` owns an
   ## unknown spelling for diagnostics and hooks. No slice escapes the call.
   let i = plannedIndex(key, names, [])
-  if i.found: return ByIndex(index: int(i.id))
+  if i.found: return KnownHit(spelling: i.id)
   var name = ""
   name.add key
-  result = ByName(name: move(name))
+  result = KnownUnknown(name: ensureMove(name))
+
+func position*(id: RecordPosition): int {.inline.} =
+  ## Convert only at the positional dispatch boundary, before range checking.
+  int(id)

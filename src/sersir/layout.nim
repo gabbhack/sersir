@@ -96,7 +96,7 @@ func takeField*[T](slot: sink FieldSlot[Opt[T]]; key: string): Opt[T] =
 
 # Keep the literal visible to adapters that precompute the wire key.
 type StaticField* = concept
-  proc writeStaticField(s: var Self; index: int; key: static[string]) {.raises: SerdeFailure.}
+  proc writeStaticField(s: var Self; index: RecordPosition; key: static[string]) {.raises: SerdeFailure.}
 
 proc closeVariant*[S: Serializer](s: var S) {.raises: SerdeFailure.} =
   when S is NamedFields: s.endRecord()
@@ -119,7 +119,7 @@ proc extraTag(name, key: string) {.raises: SerdeFailure, noreturn.} =
 proc readVariant*[D: Deserializer](d: var D; names: openArray[string]): int {.raises: SerdeFailure.} =
   when D is NamedFields:
     d.openRecord()
-    case d.nextField(0, 1)
+    case d.nextField(RecordPosition(0), 1)
     of ByName(key):
       atPath(key): result = namedTag(key, names)
     else: reject(missingField, "expected constructor name")
@@ -127,7 +127,7 @@ proc readVariant*[D: Deserializer](d: var D; names: openArray[string]): int {.ra
 
 proc finishVariant*[D: Deserializer](d: var D; name: string) {.raises: SerdeFailure.} =
   when D is NamedFields:
-    case d.nextField(1, 1)
+    case d.nextField(RecordPosition(1), 1)
     of NoField(): d.closeRecord()
     of ByName(key): extraTag(name, key)
     else: reject(invalidValue, "unexpected constructor index")
@@ -146,11 +146,11 @@ proc expectKey(field: FieldKey; expected, previous: string) {.raises: SerdeFailu
 
 proc readTag*[D: Deserializer](d: var D; tag: string; names: openArray[string]): int {.raises: SerdeFailure.} =
   d.openRecord()
-  expectKey(d.nextField(0, 0), tag, "")
+  expectKey(d.nextField(RecordPosition(0), 0), tag, "")
   atPath(tag): result = namedTag(d.readString(), names)
 
 proc readContent*[D: Deserializer](d: var D; tag, content: string) {.raises: SerdeFailure.} =
-  expectKey(d.nextField(1, 2), content, tag)
+  expectKey(d.nextField(RecordPosition(1), 2), content, tag)
 
 proc checkEnd(field: FieldKey; tag, content: string) {.raises: SerdeFailure.} =
   case field
@@ -162,5 +162,5 @@ proc checkEnd(field: FieldKey; tag, content: string) {.raises: SerdeFailure.} =
   of ByIndex(i): reject(invalidValue, "expected a named field")
 
 proc finishContent*[D: Deserializer](d: var D; tag, content: string) {.raises: SerdeFailure.} =
-  checkEnd(d.nextField(2, 2), tag, content)
+  checkEnd(d.nextField(RecordPosition(2), 2), tag, content)
   d.closeRecord()

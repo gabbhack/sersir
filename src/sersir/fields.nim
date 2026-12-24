@@ -10,7 +10,7 @@ type
     proc namedFields(adapter: Self): bool
   NamedFields* = NamedRecord or NamedMarker
   KnownFields* = concept
-    proc nextKnownField(d: var Self; index: int; names: openArray[string]): FieldKey {.raises: SerdeFailure.}
+    proc nextKnownField(d: var Self; index: RecordPosition; names: openArray[string]): KnownKey {.raises: SerdeFailure.}
   PlannedFields* = concept
-    proc nextPlannedField(d: var Self; index: int; names: openArray[string]; expected: SpellingHint;
+    proc nextPlannedField(d: var Self; index: RecordPosition; names: openArray[string]; expected: SpellingHint;
         plan: openArray[int]; canSkip: bool): PlanMatch {.raises: SerdeFailure.}

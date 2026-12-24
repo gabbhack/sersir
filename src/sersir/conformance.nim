@@ -79,7 +79,7 @@ proc field(key: FieldKey; index: int; name: string; named: bool) {.raises: Serde
     if k != name: reject(invalidValue, "expected field " & name)
   of ByIndex(i):
     if named: reject(invalidValue, "unexpected positional field")
-    if i != index: reject(invalidValue, "incorrect field index")
+    if int(i) != index: reject(invalidValue, "incorrect field index")
 
 proc framing[D: Deserializer](d: var D; named: bool): Framing {.raises: SerdeFailure.} =
   # Only pass library data to the oracle, never the adapter itself.
@@ -87,7 +87,7 @@ proc framing[D: Deserializer](d: var D; named: bool): Framing {.raises: SerdeFai
   const expected = [7, 0, 11]
   d.openRecord()
   for index, name in names:
-    field(d.nextField(index, 4), index, name, named)
+    field(d.nextField(RecordPosition(index), 4), index, name, named)
     case index
     of 0:
       if not d.readBool(): reject(invalidValue, "expected true")
@@ -96,16 +96,19 @@ proc framing[D: Deserializer](d: var D; named: bool): Framing {.raises: SerdeFai
     else:
       let size = if index == 2: expected.len else: 0
       let n = d.openSeq()
-      if n != UnknownCount and n != size: reject(invalidValue, "incorrect element count")
+      case n
+      of UnknownCount(): discard
+      of ExactCount(actual):
+        if actual != size: reject(invalidValue, "incorrect element count")
       for i in 0 ..< size:
-        if not d.nextElement(i, n): reject(invalidValue, "early end of sequence")
+        if not d.nextElement(ElementPosition(i), n): reject(invalidValue, "early end of sequence")
         let x = deserialize(d, Opt[int])
         if expected[i] == 0:
           if x.isSome: reject(invalidValue, "expected absent value")
         elif x.get(0) != expected[i]: reject(invalidValue, "incorrect present value")
-      if d.nextElement(size, n): reject(invalidValue, "extra element")
+      if d.nextElement(ElementPosition(size), n): reject(invalidValue, "extra element")
       d.closeSeq()
-  case d.nextField(4, 4)
+  case d.nextField(RecordPosition(4), 4)
   of NoField(): d.closeRecord()
   else: reject(invalidValue, "extra field")
   result = Framing()
@@ -167,16 +170,16 @@ proc deserialize*[D: Deserializer and KnownFields](d: var D; t: typedesc[Lookup]
   # model's field ordinal. The second key is absent from the lookup table.
   const names = ["a", "b", "z"]
   d.openRecord()
-  case d.nextKnownField(0, names)
-  of ByIndex(i):
-    if i != 1 or d.readInt() != 2: reject(invalidValue, "expected spelling 1: 2")
+  case d.nextKnownField(RecordPosition(0), names)
+  of KnownHit(i):
+    if int(i) != 1 or d.readInt() != 2: reject(invalidValue, "expected spelling 1: 2")
   else: reject(invalidValue, "expected spelling index")
-  case d.nextKnownField(1, names)
-  of ByName(key):
+  case d.nextKnownField(RecordPosition(1), names)
+  of KnownUnknown(key):
     if key != "a/~" or d.readInt() != 1: reject(invalidValue, "lost unknown key or value")
   else: reject(invalidValue, "expected unknown spelling")
-  case d.nextKnownField(2, names)
-  of NoField(): d.closeRecord()
+  case d.nextKnownField(RecordPosition(2), names)
+  of KnownEnd(): d.closeRecord()
   else: reject(invalidValue, "extra field after lookup")
   result = Lookup()
 
@@ -190,16 +193,16 @@ type Skippable = concept of Deserializer
 proc deserialize*[D: Skippable](d: var D; t: typedesc[AfterSkip]): AfterSkip {.raises: SerdeFailure.} =
   d.openRecord()
   # The width is the number of known fields, not the incoming field count.
-  case d.nextField(0, 1)
+  case d.nextField(RecordPosition(0), 1)
   of ByName(key):
     if key != "extra": reject(invalidValue, "expected extra")
     d.skipValue()
   else: reject(invalidValue, "expected a named field")
-  case d.nextField(1, 1)
+  case d.nextField(RecordPosition(1), 1)
   of ByName(key):
     if key != "a" or d.readInt() != 1: reject(invalidValue, "expected a: 1 after skip")
   else: reject(invalidValue, "lost field after skip")
-  case d.nextField(2, 1)
+  case d.nextField(RecordPosition(2), 1)
   of NoField(): d.closeRecord()
   else: reject(invalidValue, "extra field after skip")
   result = AfterSkip()
@@ -222,11 +225,14 @@ template checkMapWriter*(write, expected: untyped) =
 
 proc deserialize*[D: MapDeserializer](d: var D; t: typedesc[MapProbe]): MapProbe {.raises: SerdeFailure.} =
   let n = d.openMap()
-  if n != UnknownCount and n != 1: reject(invalidValue, "expected one map pair")
-  if not d.nextKey(0, n) or d.readInt() != 5: reject(invalidValue, "expected key 5")
-  d.nextValue(0)
+  case n
+  of UnknownCount(): discard
+  of ExactCount(actual):
+    if actual != 1: reject(invalidValue, "expected one map pair")
+  if not d.nextKey(PairPosition(0), n) or d.readInt() != 5: reject(invalidValue, "expected key 5")
+  d.nextValue(PairPosition(0))
   if deserialize(d, seq[int]) != @[1, 2]: reject(invalidValue, "incorrect map value")
-  if d.nextKey(1, n): reject(invalidValue, "extra key")
+  if d.nextKey(PairPosition(1), n): reject(invalidValue, "extra key")
   d.closeMap()
   result = MapProbe()
 

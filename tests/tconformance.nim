@@ -21,10 +21,10 @@ checkBytesReader(unpack, rawBytes)
 include named
 from sersir/keys import matchField
 
-proc nextKnownField*(d: var Named; index: int; names: openArray[string]): FieldKey =
+proc nextKnownField*(d: var Named; index: RecordPosition; names: openArray[string]): KnownKey =
   case d.nextField(index, names.len)
   of ByName(name): result = matchField(name, names)
-  else: result = NoField()
+  else: result = KnownEnd()
 
 proc readScript[T: Deserializable[Named]](input: sink Named; t: typedesc[T]): T {.untyped, raises: SerdeFailure.} =
   result = decode(input, T)
