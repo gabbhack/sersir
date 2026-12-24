@@ -13,6 +13,12 @@ proc expand(input: NifCursor): NifBuilder =
     if not decl.hasMore: return needTypes(inst.symId)
     if isTypevarDecl(decl): return deferExpansion()
   skip arg
+  # Only tuples reach the plugin entry point: model types would otherwise
+  # attach overloads before the closed choice even exists. Splice the typed
+  # operands, not a runtime tuple: keep the table lvalue and fresh sinks.
+  if arg.exprKind != TupconstrX: return errorTree("expected standard operation arguments", arg)
+  arg = arg.firstChild
+  skip arg # tuple type
   var ops = createTree()
   case pluginName(input)
   of "optSome": ops.bindSym "some"
