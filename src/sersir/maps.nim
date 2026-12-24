@@ -2,6 +2,7 @@
 ## String keys prefer named records. All other keys require native map
 ## support; they are never converted to strings. Missing capabilities raise
 ## `unsupportedValue`.
+{.feature: "staticContracts".}
 import std/tables
 import sersir/[protocol, codecs]
 from sersir/fields import NamedFields

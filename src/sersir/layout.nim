@@ -1,3 +1,4 @@
+{.feature: "staticContracts".}
 ## Runtime operations used by generated record and variant codecs.
 import std/opt
 import sersir/[protocol, codecs, fields]
@@ -67,10 +68,12 @@ proc missing(key: string) {.raises: SerdeFailure, noreturn.} =
   atPath(key): reject(missingField, "missing required field")
 
 proc requireFields*(ready: openArray[bool]; keys: openArray[string]) {.raises: SerdeFailure.} =
+  if keys.len != ready.len: reject(invalidValue, "inconsistent field metadata")
   for i in 0 ..< ready.len:
     if not ready[i]: missing(keys[i])
 
 proc requireFields*[T](slots: openArray[FieldSlot[T]]; keys: openArray[string]) {.raises: SerdeFailure.} =
+  if keys.len != slots.len: reject(invalidValue, "inconsistent field metadata")
   var i = 0
   while i < slots.len:
     if not slots[i].ready: missing(keys[i])
@@ -87,7 +90,7 @@ proc takeField*[T](slot: sink FieldSlot[T]; key: string): T {.raises: SerdeFailu
   else:
     atPath(key): reject(missingField, "missing required field")
 
-proc takeField*[T](slot: sink FieldSlot[Opt[T]]; key: string): Opt[T] =
+func takeField*[T](slot: sink FieldSlot[Opt[T]]; key: string): Opt[T] =
   if slot.ready: result = slot.value
   else: result = none[T]()
 
@@ -99,12 +102,12 @@ proc closeVariant*[S: Serializer](s: var S) {.raises: SerdeFailure.} =
   when S is NamedFields: s.endRecord()
 
 # Keep tag matching and validation outside the caller's overload sets.
-proc namedTag(key: string; names: openArray[string]): int {.raises: SerdeFailure.} =
+func namedTag(key: string; names: openArray[string]): int {.raises: SerdeFailure.} =
   for i in 0 ..< names.len:
     if names[i] == key: return i
   reject(invalidValue, "unknown constructor")
 
-proc ordinalTag(tag: int64; names: openArray[string]): int {.raises: SerdeFailure, inline.} =
+func ordinalTag(tag: int64; names: openArray[string]): int {.raises: SerdeFailure, inline.} =
   if tag < 0 or tag >= int64(names.len): reject(invalidValue, "unknown constructor index")
   result = int(tag)
 

@@ -1,3 +1,4 @@
+{.feature: "staticContracts".}
 ## Only the code skeleton goes through `parseStmt`. User identifiers, wire
 ## names, types and expressions are spliced as nodes, never as source text.
 import plugins, nimparser
@@ -20,6 +21,12 @@ type Code = object
 proc `=copy`(dest: var Code; src: Code) {.error.}
 proc `=dup`(src: Code): Code {.error.}
 
+# Every readable field has at least one spelling. Inferred choices also
+# have a first branch and each branch exactly one selector (schema.nim).
+proc head[T](xs: seq[T]): var T =
+  if xs.len == 0: panic "empty schema list"
+  result = xs[0]
+
 func slot(c: var Code; n: NifCursor; depth = 0; skeleton = false): string =
   result = "ssNif" & $c.slots.nextId
   c.slots.add (node: n, depth: depth, skeleton: skeleton)
@@ -36,7 +43,7 @@ template indented(c: var Code; by: int; body: void) =
     defer: c.base = previous
     body
 
-proc line(c: var Code; indent: int; text: string) =
+func line(c: var Code; indent: int; text: string) =
   c.text.add repeat(' ', c.base + indent)
   c.text.add text
   c.text.add '\n'
@@ -289,7 +296,7 @@ proc openVariant(c: var Code; index: LayoutId; name: string) =
 
 proc writeRecord(c: var Code; m: Layout; tag = "") =
   if m.namedOnly: c.line(2, "requireNamed(ssWriter)")
-  for i in 1 .. m.gates: c.line(2, "var " & gate(GateId(i)) & " = false")
+  for i in 0 ..< m.gates: c.line(2, "var " & gate(GateId(i+1)) & " = false")
   for choice in m.choices:
     if choice.native:
       c.select(choice, "ssObj", 2)
@@ -417,7 +424,7 @@ proc emitWriter(c: var Code; schema: Schema; path: ForwardPath) =
 type Spelling = tuple[name: string, slot: FieldId]
 func compareNames(a, b: Spelling): int = cmp(a.name, b.name)
 
-proc intTable(c: var Code; name: string; values: openArray[int]) =
+func intTable(c: var Code; name: string; values: openArray[int]) =
   var items: seq[string] = @[]
   for x in values: items.add $x
   c.line(2, "const " & name & " = [" & items.join(", ") & "]")
@@ -516,7 +523,7 @@ proc emitKey(c: var Code; m: Layout; count, spellings: int; canSkip: bool) =
         if f.opts.noRead: continue
         c.line(6, "of " & $index & ":")
         c.line(8, "ssSlot = " & $i)
-        c.line(8, "ssPath = " & c.literal(f.inputs[0]))
+        c.line(8, "ssPath = " & c.literal(head(f.inputs)))
         inc index
       c.line(6, "else: reject(unknownField, \"unknown field index\")")
 
@@ -562,30 +569,30 @@ proc plan(m: Layout): ReadPlan =
   for f in m.fields:
     if f.opts.noRead or f.opts.depth > 1: return
   result = ReadPlan(batch: true)
-  var keys: seq[string] = @[]
-  var groups: seq[Pool[GroupOffset, FieldId]] = @[]
+  var groups: seq[tuple[key: string, fields: Pool[GroupOffset, FieldId]]] = @[]
   for i, f in m.fields:
     result.locations.add Storage(grouped: false)
     if f.opts.reader.hasMore or f.opts.codec.hasMore or f.opts.input.enabled or f.opts.validator.hasMore: continue
     let key = scalarKey(f.decl.typ)
     if key == "": continue
-    let j = keys.find(key)
-    if j >= 0: groups[j].add i
-    else:
-      keys.add key
-      var group = default(Pool[GroupOffset, FieldId])
-      group.add i
-      groups.add ensureMove(group)
-  for i in 0 ..< groups.len:
-    if groups[i].len < 8: continue
+    block assignGroup:
+      for group in groups:
+        if group.key == key:
+          group.fields.add i
+          break assignGroup
+      var fields = default(Pool[GroupOffset, FieldId])
+      fields.add i
+      groups.add (key: key, fields: ensureMove(fields))
+  for group in groups:
+    if group.fields.len < 8: continue
     let id = result.groups.nextId
-    for pos, index in groups[i]:
+    for pos, index in group.fields:
       result.locations[index] = Storage(grouped: true, group: id, offset: pos)
-    result.groups.add move(groups[i])
+    result.groups.add move(group.fields)
 
-func grouped(p: ReadPlan; i: FieldId): bool = p.batch and p.locations[i].grouped
+proc grouped(p: ReadPlan; i: FieldId): bool = p.batch and p.locations[i].grouped
 
-func storage(p: ReadPlan; i: FieldId): string =
+proc storage(p: ReadPlan; i: FieldId): string =
   if not p.grouped(i): return value(i)
   let loc = p.locations[i]
   result = "ssGroup" & $loc.group & "[" & $loc.offset & "]"
@@ -624,10 +631,10 @@ proc readPrefix(c: var Code; m: Layout; count: int) =
   # the payload. Prefix only the active selectors, in declaration order.
   c.line(2, "var ssCount = " & $count)
   c.line(2, "when not (typeof(ssReader) is NamedFields):")
-  for i in 1 .. m.gates: c.line(4, "var " & gate(GateId(i)) & " = false")
+  for i in 0 ..< m.gates: c.line(4, "var " & gate(GateId(i+1)) & " = false")
   for choice in m.choices:
     template f: Field = m.fields[choice.tag]
-    let key = c.literal(f.inputs[0])
+    let key = c.literal(head(f.inputs))
     c.line(4, "if " & gate(f.gate) & ":")
     c.line(6, "atPath(" & key & "):")
     c.readValue(f, value(choice.tag), 8)
@@ -648,7 +655,7 @@ func keepSpelling(f: Field): bool =
   f.inputs.len > 1 and (f.opts.validator.hasMore or f.gate != Shared)
 
 proc inputPath(c: var Code; f: Field; i: FieldId): string =
-  if f.keepSpelling: "ssSpelling" & $i else: c.literal(f.inputs[0])
+  if f.keepSpelling: "ssSpelling" & $i else: c.literal(head(f.inputs))
 
 proc emitRead(c: var Code; schema: Schema; m: Layout; p: ReadPlan) =
   c.line(4, "atPath(ssPath):")
@@ -705,10 +712,10 @@ proc fieldValue(c: var Code; f: Field; i: FieldId; indent: int; staged = ""): st
     if f.opts.noRead: return fallback
     c.line(indent, "if not present(" & v & "): " & v & " = " & slot & fallback & ")")
   if staged != "": return "takeReady(" & v & ")"
-  result = "takeField(" & v & ", " & c.literal(f.inputs[0]) & ")"
+  result = "takeField(" & v & ", " & c.literal(head(f.inputs)) & ")"
 
 proc infer(c: var Code; m: Layout; choice: Choice; indent: int): string =
-  result = "ssBranch" & $choice.arms[0].id
+  result = "ssBranch" & $head(choice.arms).id
   c.line(indent, "var " & result & " = -1")
   var fallback = Shared
   for arm in choice.arms:
@@ -762,7 +769,7 @@ proc construct(c: var Code; m: Layout; model: string; indent: int; start: Choice
       c.line(indent, "case " & selected)
       for arm in choice.arms:
         c.line(indent, "of " & $arm.id & ":")
-        c.construct(m, model & "." & c.slot(arm.labels[0]), indent+2, ChoiceId(i+1), active & @[arm.id], tags, prepared)
+        c.construct(m, model & "." & c.slot(head(arm.labels)), indent+2, ChoiceId(i+1), active & @[arm.id], tags, prepared)
       c.line(indent, "else: reject(invalidValue, \"missing branch evidence\")")
       return
     template f: Field = m.fields[choice.tag]
@@ -793,7 +800,7 @@ proc construct(c: var Code; m: Layout; model: string; indent: int; start: Choice
       items[i] = c.fieldValue(f, i, indent)
   c.finish(m, model, indent, items, active, tags)
 
-func shareChecks(m: Layout): bool =
+proc shareChecks(m: Layout): bool =
   # The direct tree is small for single selectors. Nested selectors may not
   # even exist at run time, so don't try to read them unconditionally.
   if m.choices.len < 2: return false
@@ -842,7 +849,7 @@ proc constructIndependent(c: var Code; m: Layout; model: string) =
   for i, f in m.fields:
     if f.role == Discriminator: continue
     let active = gate(f.gate, "ssActive")
-    let key = c.literal(f.inputs[0])
+    let key = c.literal(head(f.inputs))
     if f.gate != Shared:
       c.line(2, "if not " & active & " and " & seen(i) & ":")
       c.line(4, "atPath(" & c.inputPath(f, i) & "): reject(invalidValue, \"inactive field\")")
@@ -878,7 +885,7 @@ proc constructBatch(c: var Code; m: Layout; model: string; p: ReadPlan) =
   for i, f in m.fields:
     let v = p.storage(i)
     let item = c.fieldValue(f, i, 2, v)
-    names.add c.literal(f.inputs[0])
+    names.add c.literal(head(f.inputs))
     if not uniform: present.add "supplied(" & v & ")"
     fields.add item
   let checks = if uniform: "ssGroup0" else: "[" & present.join(", ") & "]"
@@ -898,7 +905,7 @@ proc readRecord(c: var Code; schema: Schema; m: Layout; model: string) =
     c.line(2, "const ssOffset = [" & p.offsets() & "]")
   for i, f in m.fields:
     if f.keepSpelling:
-      c.line(2, "var ssSpelling" & $i & " = " & c.literal(f.inputs[0]))
+      c.line(2, "var ssSpelling" & $i & " = " & c.literal(head(f.inputs)))
     if f.opts.noRead:
       c.line(2, "var " & ignored(i) & " = false")
     else:

@@ -32,6 +32,7 @@
 ## | `readTextSpan`, `readByteSpan` | Reject an unavailable borrow with `unsupportedValue`. |
 ##
 ## See [error kinds](errors.html) and [complete messages](core.html).
+{.feature: "staticContracts".}
 import sersir/errors
 export errors
 
@@ -45,6 +46,19 @@ const
     ## Source contract for model and adapter authors. Not a wire marker.
   UnknownCount* = -1
     ## An open sequence or map with no length prefix. Never a write count.
+
+type
+  SpellingId* = distinct int ## Index into sorted names, not a record slot.
+  SpellingHint* = object
+    case found*: bool
+    of true: id*: SpellingId
+    else: discard
+  PlanMatch* = object
+    case
+    of PlanEnd: discard
+    of PlanSkipped: discard
+    of PlanUnknown: name*: string
+    of PlanHit: spelling*: SpellingId
 
 type
   FieldKey* = ## Identify a record slot or the end of a record.

@@ -1,5 +1,6 @@
 ## Import `sersir/binary` in byte-oriented adapters to resolve text without
 ## copying. The source must stay alive and unchanged for the whole borrow.
+{.feature: "staticContracts".}
 import std/unicode
 import sersir/[borrow, errors]
 

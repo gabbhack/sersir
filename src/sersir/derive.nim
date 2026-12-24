@@ -17,6 +17,7 @@
 ## instead of `deriveSerde(Box)` to register just one. Aliases of the same type
 ## share a registration, but the value and its `ref` can register separately.
 ## See [annotations](plugin/markers.html) for naming, defaults and field hooks.
+{.feature: "staticContracts".}
 import sersir/[core, borrow, layout]
 import sersir/plugin/markers
 from sersir/codecs import ssForwarder

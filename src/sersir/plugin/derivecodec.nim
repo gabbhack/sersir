@@ -1,3 +1,4 @@
+{.feature: "staticContracts".}
 ## Typed plugin: register explicit overloads, decide marker constraints, or
 ## instantiate one codec body. All requests use Nimony's declaration cache.
 import plugins, schema, generate, markers, binding, forwarding
@@ -218,6 +219,7 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
     arg = decl.recordBase
   if missing.len != 0: return needTypes(missing)
   if anchor.kind != StrLit: bad(input, "expected registration site")
+  if hierarchy.len == 0: bad(input, "expected a model declaration")
   let schema = analyze(model, defs, hierarchy, origin, direction, anchor.stringValue)
   let path = schema.forwarding(hierarchy[0].name.symId, refs, defs, origin, direction, missing)
   if missing.len != 0: return needTypes(missing)

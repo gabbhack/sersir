@@ -16,6 +16,7 @@
 ##   let e = diagnostic(failure)
 ##   assert e.kind == invalidValue and e.path == "/a~1b/~0id"
 ## ```
+{.feature: "staticContracts".}
 type
   ErrorKind* = ## Classify a failure independently of its message.
     ##

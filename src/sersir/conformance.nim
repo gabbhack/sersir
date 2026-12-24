@@ -13,6 +13,7 @@
 ## | `text` | `string` | ASCII A followed by LF |
 ## | `items` | `seq[Opt[int]]` | present 7, absent, present 11 |
 ## | `empty` | `seq[int]` | empty |
+{.feature: "staticContracts".}
 import std/[assertions, opt, tables]
 import sersir, sersir/maps
 export sersir, maps
@@ -51,6 +52,7 @@ type
     items: seq[Opt[int]]
     empty: seq[int]
   Refusal = object
+    marker: bool = false
   Framing = object
 
 deriveSerde(Sample)

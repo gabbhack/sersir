@@ -12,7 +12,9 @@ type
   SlotId* = distinct int
   GroupId* = distinct int
   GroupOffset* = distinct int
-  Index* = FieldId | RecordId | LayoutId | GateId | ChoiceId | SlotId | GroupId | GroupOffset
+  QueryId* = distinct int
+  ReceiverId* = distinct int
+  Index* = QueryId | ReceiverId | FieldId | RecordId | LayoutId | GateId | ChoiceId | SlotId | GroupId | GroupOffset
   Pool*[I: Index; T] = object
     data: seq[T]
 
@@ -27,12 +29,20 @@ func len*[I: Index; T](p: Pool[I, T]): int {.inline.} = p.data.len
 func nextId*[I: Index; T](p: Pool[I, T]): I {.inline.} = I(p.len)
 func add*[I: Index; T](p: var Pool[I, T]; value: sink T) {.inline.} =
   p.data.add ensureMove(value)
-func `[]`*[I: Index; T](p: Pool[I, T]; id: I): var T {.inline, requires: int(id) >= 0 and int(id) < p.data.len.} =
-  p.data[int(id)]
+# IDs have a domain but cannot encode a particular pool's dynamic length.
+# Check that boundary once, even in a release build of the compiler plugin.
+proc offset[I: Index](id: I; count: int): int {.inline, ensures: result >= 0 and result < count.} =
+  let i = int(id)
+  if i < 0 or i >= count: panic "invalid schema index"
+  result = i
+proc `[]`*[I: Index; T](p: Pool[I, T]; id: I): var T {.inline.} =
+  p.data[offset(id, p.data.len)]
 iterator items*[I: Index; T](p: Pool[I, T]): var T =
   for item in p.data: yield item
 iterator pairs*[I: Index; T](p: Pool[I, T]): (I, var T) =
   for i, item in p.data: yield (I(i), item)
 func join*[I: Index](p: Pool[I, string]; sep: string): string = p.data.join(sep)
-func `[]=`*[I: Index; T](p: var Pool[I, T]; id: I; value: sink T) {.inline, requires: int(id) >= 0 and int(id) < p.data.len.} =
-  p.data[int(id)] = ensureMove(value)
+proc `[]=`*[I: Index; T](p: var Pool[I, T]; id: I; value: sink T) {.inline.} =
+  let i = int(id)
+  if i < 0 or i >= p.data.len: panic "invalid schema assignment"
+  p.data[i] = ensureMove(value)

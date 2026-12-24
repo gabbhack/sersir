@@ -1,5 +1,6 @@
 ## Bit-preserving IEEE 754 interchange only. No pointers, alignment or
 ## endianness assumptions here: each format assembles its own integer.
+{.feature: "staticContracts".}
 when sizeof(float32) != sizeof(uint32) or sizeof(float64) != sizeof(uint64):
   {.error: "unsupported float width".}
 

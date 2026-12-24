@@ -1,3 +1,4 @@
+{.feature: "staticContracts".}
 ## Validate a specialized, semantic NIF declaration. Keep field types and
 ## constructor symbols intact, including those from other modules.
 import plugins
@@ -207,6 +208,11 @@ proc sourceModule*(decl: TypeDecl): string =
   else:
     result = moduleId(decl.name.symText)
 
+# Arity was checked above; keep indexing local to the validated span.
+proc argument(args: openArray[NifCursor]; i: int; where: NifCursor): NifCursor {.raises: SchemaError.} =
+  if i < 0 or i >= args.len: bad(where, "missing pragma argument")
+  result = args[i]
+
 proc options(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""): Options {.raises: SchemaError.} =
   var tagName = ""
   var contentName = ""
@@ -259,25 +265,26 @@ proc options(pragmas: NifCursor; name, origin: string; onType: bool; owner = "")
       if args.len == 0: invalid(p, "aliases requires at least one name")
     else:
       if args.len != 1: invalid(p, key & " requires one argument")
+    template arg(i: int): NifCursor = argument(args, i, p)
     case key
-    of "validate": result.validator = args[0]
+    of "validate": result.validator = arg(0)
     of "fromWire", "tryFrom":
       if result.input.enabled: invalid(p, "conflicting read conversions")
-      result.input = ReadConversion(enabled: true, wire: args[0], hook: args[1], fallible: key == "tryFrom")
+      result.input = ReadConversion(enabled: true, wire: arg(0), hook: arg(1), fallible: key == "tryFrom")
     of "into", "tryInto":
       if result.output.enabled: invalid(p, "conflicting write conversions")
-      result.output = WriteConversion(enabled: true, hook: args[0], fallible: key == "tryInto")
+      result.output = WriteConversion(enabled: true, hook: arg(0), fallible: key == "tryInto")
     of "transparent": result.transparent = true
     of "tag", "content":
-      if args[0].kind != StrLit or args[0].stringValue == "": invalid(p, key & " requires a nonempty string literal")
-      if key == "tag": tagName = args[0].stringValue
-      else: contentName = args[0].stringValue
+      if arg(0).kind != StrLit or arg(0).stringValue == "": invalid(p, key & " requires a nonempty string literal")
+      if key == "tag": tagName = arg(0).stringValue
+      else: contentName = arg(0).stringValue
     of "flatten":
       if nodes.len != 1: invalid(p, "flatten excludes other field annotations")
       result.flatten = true
-    of "renameAll": result.style = styleName(args[0])
+    of "renameAll": result.style = styleName(arg(0))
     of "renamed", "renameSerialize", "renameDeserialize":
-      let wire = wireName(args[0], name)
+      let wire = wireName(arg(0), name)
       if key != "renameDeserialize":
         if result.renameWrite: invalid(p, "conflicting write names")
         result.renameWrite = true
@@ -298,14 +305,14 @@ proc options(pragmas: NifCursor; name, origin: string; onType: bool; owner = "")
       result.noRead = true
     of "skipSerializing": result.noWrite = true
     of "skipDeserializing": result.noRead = true
-    of "skipSerializeIf": result.predicate = args[0]
-    of "serializeWith": result.writer = args[0]
-    of "deserializeWith": result.reader = args[0]
-    of "deserWith": result.codec = args[0]
+    of "skipSerializeIf": result.predicate = arg(0)
+    of "serializeWith": result.writer = arg(0)
+    of "deserializeWith": result.reader = arg(0)
+    of "deserWith": result.codec = arg(0)
     of "denyUnknownFields": deny = true
-    of "onUnknownKeys": report = args[0]
+    of "onUnknownKeys": report = arg(0)
     of "defaultValue":
-      if args.len == 1: result.missing = MissingPolicy(kind: ExplicitDefault, expression: args[0])
+      if args.len == 1: result.missing = MissingPolicy(kind: ExplicitDefault, expression: arg(0))
       else: result.missing = MissingPolicy(kind: ImplicitDefault)
     of "untagged":
       if not onType and nodes.len != 1: invalid(p, "untagged excludes other tag annotations")
@@ -500,7 +507,8 @@ proc expandRecord(m: var Layout; ctx: Context; field: sink Field) {.raises: Sche
   let gate = field.gate
   m.records.add Record(field: ensureMove(field))
   let parts = ctx.parts(hierarchy)
-  template child: Options = parts[^1].owner
+  if parts.len == 0: bad(loc, "empty flatten hierarchy")
+  template child: Options = parts[parts.len-1].owner
   for part in parts:
     if part.owner.validator.hasMore: bad(loc, "cannot flatten a validated model on " & label)
   if child.input.enabled or child.output.enabled:
@@ -670,14 +678,15 @@ proc native(n: NifCursor): bool =
   result = n.stmtKind == CaseS and n.firstChild.asLocal.name.symId.symBasename == "`kind"
 
 proc layout(parts: seq[Part]; ctx: Context; ctor, payload: NifCursor): Layout {.raises: SchemaError.} =
-  result = Layout(ctor: ctor, transparent: parts[^1].owner.transparent)
+  if parts.len == 0: bad(ctor, "empty model layout")
+  result = Layout(ctor: ctor, transparent: parts[parts.len-1].owner.transparent)
   result.records.add Record()
   for part in parts:
     var item = part.body.firstChild
     skip item
     while item.hasMore:
       if native(item):
-        if parts[^1].owner.untagged:
+        if parts[parts.len-1].owner.untagged:
           result.addCase(ctx, part.owner, item, Shared, true)
         else:
           result.wire = restyle(spelling(ctor), part.owner.style)
@@ -700,11 +709,13 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
               origin, direction, site: string): Schema {.raises: SchemaError.} =
   # The compiler already instantiated each base, including constrained and
   # static parameters. Visit the base first to preserve positional order.
+  if hierarchy.len == 0: bad(model, "empty model hierarchy")
   let registration = if site == "": hierarchy[0].sourceModule else: site
   result = Schema(model: model, location: hierarchy[0].name.info, name: spelling(hierarchy[0].name))
   let ctx = Context(declarations: declarations, origin: origin, direction: direction, registration: registration)
   let parts = ctx.parts(hierarchy)
-  result.opts = parts[^1].owner
+  if parts.len == 0: bad(model, "empty model layout")
+  result.opts = parts[parts.len-1].owner
   let customSum = result.opts.tagging.kind != ExternalTag
   for part in parts:
     if part.owner.validator.hasMore: result.validators.add part.owner
@@ -783,6 +794,7 @@ proc forwardedField*(model, defs: NifCursor; hierarchy: seq[TypeDecl]; origin, d
   # This is a potential edge, not a request to derive the next type. A
   # custom overload can own it instead. Leave diagnostics to its own body.
   result = ForwardStep()
+  if hierarchy.len == 0: return
   let decl = hierarchy[0]
   try:
     if not options(decl.pragmas, spelling(decl.name), origin, true).transparent: return

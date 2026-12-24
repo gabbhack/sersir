@@ -20,6 +20,7 @@
 ##
 ## For complete messages propagate `SerdeFailure` or catch it and inspect
 ## `diagnostic(failure)`. See [diagnostics](errors.html).
+{.feature: "staticContracts".}
 import sersir/[protocol, codecs]
 export protocol
 export codecs except ssForwarder

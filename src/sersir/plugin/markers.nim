@@ -1,3 +1,4 @@
+{.feature: "staticContracts".}
 ## Use these pragmas through `import sersir`. Type options go inside one
 ## marker on Nimony 0.6.5. Field pragmas can be combined independently.
 ##

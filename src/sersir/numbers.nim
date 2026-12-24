@@ -1,5 +1,6 @@
 ## Numeric codecs are available through `sersir` and `sersir/core`.
 ## Conversions check ranges and raise `outOfRange` rather than wrapping.
+{.feature: "staticContracts".}
 import sersir/protocol
 
 proc serialize*[S: Serializer; I: SomeSignedInt](s: var S; x: I) {.raises: SerdeFailure.} =
