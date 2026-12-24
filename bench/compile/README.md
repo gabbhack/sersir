@@ -229,6 +229,8 @@ metadata that lacks a run ID or arm. Two standalone runs still support compariso
 with fixed adapters. All three source revisions are required. `study.sh summary` rejects missing or duplicate compile samples.
 `study.sh compare` checks compile settings, tools and adapter revisions or, for
 runtime pairs, repetitions, operations, checksums and allocation counts.
+Measurements must be finite nonnegative decimals without digit separators.
+Counts (including tool invocations and byte sizes) must be whole decimal integers.
 Statistics: median, median absolute deviation (`mad`), minimum and maximum.
 No trimming. Change = after / before − 1.
 
