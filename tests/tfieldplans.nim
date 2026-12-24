@@ -8,7 +8,7 @@ var
   perfect {.threadvar.}: int
   fallback {.threadvar.}: int
 
-proc nextPlannedField*(d: var Named; index: int; names: openArray[string]; expected: SpellingHint; plan: openArray[int];
+proc nextPlannedField*(d: var Named; index: RecordPosition; names: openArray[string]; expected: SpellingHint; plan: openArray[int];
     canSkip: bool): PlanMatch {.raises: SerdeFailure.} =
   inc planned
   for i, name in names:
@@ -28,7 +28,7 @@ proc nextPlannedField*(d: var Named; index: int; names: openArray[string]; expec
     if key == "negative": return PlanHit(spelling: SpellingId(-4))
     if key == "illegal": return PlanSkipped()
     if key == "expected":
-      assert index == 0 and expected.found and names[int(expected.id)] == "id"
+      assert int(index) == 0 and expected.found and names[int(expected.id)] == "id"
       return PlanHit(spelling: expected.id)
     let match = plannedIndex(key, names, plan)
     if match.found: return PlanHit(spelling: match.id)
@@ -38,7 +38,7 @@ proc nextPlannedField*(d: var Named; index: int; names: openArray[string]; expec
     result = PlanUnknown(name: key)
   else: panic "unexpected ordinal"
 
-template writeStaticField*(w: var KeyWriter; index: int; key: static[string]) {.untyped.} =
+template writeStaticField*(w: var KeyWriter; index: RecordPosition; key: static[string]) {.untyped.} =
   const spelling = key
   inc emitted
   w.writeField(index, spelling)

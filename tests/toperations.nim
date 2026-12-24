@@ -36,7 +36,7 @@ same(must(decode(empty, Local)).a, 15)
 same(must(decode(empty, Explicit[int])).a, 15)
 
 # Adapter extensions and ordinary value codecs are intentionally open.
-proc nextKnownField*(d: var Named; index: int; names: openArray[string]): FieldKey = lookup(d, index, names)
+proc nextKnownField*(d: var Named; index: RecordPosition; names: openArray[string]): KnownKey = lookup(d, index, names)
 type
   Id = distinct int
   Document {.serde.} = object

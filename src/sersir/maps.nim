@@ -14,12 +14,12 @@ proc noMap() {.noreturn, raises: SerdeFailure.} =
   reject(unsupportedValue, "format cannot handle maps")
 
 proc beginMap[S: Serializer](s: var S; n: int) {.raises: SerdeFailure.} = noMap()
-proc writeKey[S: Serializer](s: var S; i: int) {.raises: SerdeFailure.} = noMap()
-proc writeValue[S: Serializer](s: var S; i: int) {.raises: SerdeFailure.} = noMap()
+proc writeKey[S: Serializer](s: var S; i: PairPosition) {.raises: SerdeFailure.} = noMap()
+proc writeValue[S: Serializer](s: var S; i: PairPosition) {.raises: SerdeFailure.} = noMap()
 proc endMap[S: Serializer](s: var S) {.raises: SerdeFailure.} = noMap()
-proc openMap[D: Deserializer](d: var D): int {.raises: SerdeFailure.} = noMap()
-proc nextKey[D: Deserializer](d: var D; i, n: int): bool {.raises: SerdeFailure.} = noMap()
-proc nextValue[D: Deserializer](d: var D; i: int) {.raises: SerdeFailure.} = noMap()
+proc openMap[D: Deserializer](d: var D): ContainerSize {.raises: SerdeFailure.} = noMap()
+proc nextKey[D: Deserializer](d: var D; i: PairPosition; n: ContainerSize): bool {.raises: SerdeFailure.} = noMap()
+proc nextValue[D: Deserializer](d: var D; i: PairPosition) {.raises: SerdeFailure.} = noMap()
 proc closeMap[D: Deserializer](d: var D) {.raises: SerdeFailure.} = noMap()
 
 proc serialize*[S: Serializer; K: Keyable and Serializable[S]; T: Serializable[S]](
@@ -31,7 +31,7 @@ proc serialize*[S: Serializer; K: Keyable and Serializable[S]; T: Serializable[S
     for key, value in x.pairs:
       let name = string(key)
       atPath(name):
-        s.writeField(i, name)
+        s.writeField(RecordPosition(i), name)
         serialize(s, value)
       inc i
     s.endRecord()
@@ -41,10 +41,10 @@ proc serialize*[S: Serializer; K: Keyable and Serializable[S]; T: Serializable[S
     for key, value in x.pairs:
       atPath($i):
         atPath("key"):
-          s.writeKey(i)
+          s.writeKey(PairPosition(i))
           serialize(s, key)
         atPath("value"):
-          s.writeValue(i)
+          s.writeValue(PairPosition(i))
           serialize(s, value)
       inc i
     s.endMap()
@@ -57,7 +57,7 @@ proc deserialize*[D: Deserializer; K: Keyable and Deserializable[D]; T: Deserial
     result = tables.initTable[K, T]()
     d.openRecord()
     while true:
-      case d.nextField(tables.len(result), 0)
+      case d.nextField(RecordPosition(tables.len(result)), 0)
       of NoField(): break
       of ByName(name):
         atPath(name):
@@ -70,14 +70,14 @@ proc deserialize*[D: Deserializer; K: Keyable and Deserializable[D]; T: Deserial
     result = tables.initTable[K, T]()
     let count = d.openMap()
     var i = 0
-    while d.nextKey(i, count):
+    while d.nextKey(PairPosition(i), count):
       atPath(system.`$`(i)):
         var key: K
         atPath("key"):
           key = deserialize(d, K)
           if tables.contains(result, key): reject(duplicateField, "duplicate key")
         atPath("value"):
-          d.nextValue(i)
+          d.nextValue(PairPosition(i))
           discard tables.hasKeyOrPut(result, key, deserialize(d, T))
       system.inc i
     d.closeMap()

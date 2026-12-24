@@ -11,7 +11,7 @@ proc readSeries*[D: Deserializer; T: Deserializable[D]; C](d: var D; t: typedesc
   ## The input need not declare its length.
   result = 0
   let count = d.openSeq()
-  while d.nextElement(result, count):
+  while d.nextElement(ElementPosition(result), count):
     atPath($result): (block: consume)(state, deserialize(d, T))
     inc result
   d.closeSeq()
@@ -25,7 +25,7 @@ proc writeSeries*[S: Serializer; T: Serializable[S]; C](s: var S; count: int; st
   var i = 0
   while i < count:
     atPath($i):
-      s.writeElement(i)
+      s.writeElement(ElementPosition(i))
       serialize(s, (block: produce)(state))
     inc i
   s.endSeq()

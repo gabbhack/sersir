@@ -133,6 +133,8 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
     of "NamedFields": dest.bindSym "NamedFields"
     of "KnownFields": dest.bindSym "KnownFields"
     of "spellingHint": dest.bindSym "spellingHint"
+    of "RecordPosition": dest.bindSym "RecordPosition"
+    of "position": dest.bindSym "position"
     of "checkedSpelling": dest.bindSym "checkedSpelling"
     of "PlannedFields": dest.bindSym "PlannedFields"
     of "Serializer": dest.bindSym "Serializer"
@@ -279,9 +281,9 @@ proc writeValue(c: var Code; m: Layout; f: Field; indent: int) =
 
 proc fieldKey(c: var Code; indent: int; index, key: string) =
   c.line(indent, "when typeof(ssWriter) is StaticField:")
-  c.line(indent + 2, "ssWriter.writeStaticField(" & index & ", " & key & ")")
+  c.line(indent + 2, "ssWriter.writeStaticField(RecordPosition(" & index & "), " & key & ")")
   c.line(indent, "else:")
-  c.line(indent + 2, "ssWriter.writeField(" & index & ", " & key & ")")
+  c.line(indent + 2, "ssWriter.writeField(RecordPosition(" & index & "), " & key & ")")
 
 proc writeTag(c: var Code; indent: int; tag, name: string) =
   c.line(indent, "atPath(" & tag & "):")
@@ -472,7 +474,7 @@ proc emitKey(c: var Code; m: Layout; count, spellings: int; canSkip: bool) =
   c.line(4, "var ssPath = \"\"")
   if spellings != 0:
     c.line(4, "when typeof(ssReader) is PlannedFields:")
-    c.line(6, "case ssReader.nextPlannedField(ssIndex, ssNames, ssExpected, ssLookup, " & $canSkip & ")")
+    c.line(6, "case ssReader.nextPlannedField(RecordPosition(ssIndex), ssNames, ssExpected, ssLookup, " & $canSkip & ")")
     c.line(6, "of PlanEnd(): break")
     c.line(6, "of PlanSkipped():")
     if canSkip:
@@ -487,16 +489,16 @@ proc emitKey(c: var Code; m: Layout; count, spellings: int; canSkip: bool) =
     c.line(8, "ssExpected = spellingHint(ssOrder[ssSlot])")
     c.line(8, "ssPath = ssNames[ssMatch]")
     c.line(4, "elif typeof(ssReader) is KnownFields:")
-    c.line(6, "case ssReader.nextKnownField(ssIndex, ssNames)")
-    c.line(6, "of NoField(): break")
-    c.line(6, "of ByName(ssUnknown): ssPath = ssUnknown")
-    c.line(6, "of ByIndex(ssNumber):")
-    c.line(8, "if ssNumber < 0 or " & $spellings & " <= ssNumber: reject(invalidValue, \"invalid schema key index\")")
-    c.line(8, "ssSlot = ssSlots[ssNumber]")
-    c.line(8, "ssPath = ssNames[ssNumber]")
+    c.line(6, "case ssReader.nextKnownField(RecordPosition(ssIndex), ssNames)")
+    c.line(6, "of KnownEnd(): break")
+    c.line(6, "of KnownUnknown(ssUnknown): ssPath = ssUnknown")
+    c.line(6, "of KnownHit(ssId):")
+    c.line(8, "let ssMatch = checkedSpelling(ssId, " & $spellings & ")")
+    c.line(8, "ssSlot = ssSlots[ssMatch]")
+    c.line(8, "ssPath = ssNames[ssMatch]")
     c.line(4, "else:")
   c.indented(if spellings != 0: 2 else: 0):
-    c.line(4, "let ssKey = ssReader.nextField(ssIndex, " & n & ")")
+    c.line(4, "let ssKey = ssReader.nextField(RecordPosition(ssIndex), " & n & ")")
     c.line(4, "case ssKey")
     c.line(4, "of NoField(): break")
     c.line(4, "of ByName(ssName):")
@@ -508,9 +510,10 @@ proc emitKey(c: var Code; m: Layout; count, spellings: int; canSkip: bool) =
         for key in f.inputs: names.add c.literal(key)
         c.line(6, "of " & names.join(", ") & ": ssSlot = " & $i)
       c.line(6, "else: discard")
-    c.line(4, "of ByIndex(ssNumber):")
+    c.line(4, "of ByIndex(ssPosition):")
     if count == 0: c.line(6, "reject(unknownField, \"unexpected field index\")")
     else:
+      c.line(6, "let ssNumber = position(ssPosition)")
       if m.tagPrefix:
         c.line(6, "var ssOrdinal = ssNumber")
         c.line(6, "when not (typeof(ssReader) is NamedFields):")

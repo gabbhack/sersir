@@ -38,7 +38,7 @@ proc writeBytes[S: Serializer](s: var S; x: openArray[byte]) {.raises: SerdeFail
   s.beginSeq(x.len)
   for i, b in x:
     atPath($i):
-      s.writeElement(i)
+      s.writeElement(ElementPosition(i))
       serialize(s, b)
   s.endSeq()
 
@@ -73,7 +73,7 @@ proc serialize*[S: Serializer; T: Serializable[S]](s: var S; x: seq[T]) {.raises
   s.beginSeq(seqLen(x))
   for i, element in x:
     atPath($i):
-      s.writeElement(i)
+      s.writeElement(ElementPosition(i))
       serialize(s, element)
   s.endSeq()
 
@@ -89,7 +89,7 @@ func indexName(index: int): string = $index
 proc readBytes[D: Deserializer](d: var D): seq[byte] {.raises: SerdeFailure.} =
   result = @[]
   let count = d.openSeq()
-  while d.nextElement(result.len, count):
+  while d.nextElement(ElementPosition(result.len), count):
     atPath($result.len): result.add deserialize(d, byte)
   d.closeSeq()
 
@@ -103,7 +103,7 @@ proc deserialize*[D: Deserializer; T: Deserializable[D]](d: var D; t: typedesc[s
   let append = seqAppender[T]()
   result = emptySeq[T]()
   let count = d.openSeq()
-  while d.nextElement(seqLen(result), count):
+  while d.nextElement(ElementPosition(seqLen(result)), count):
     atPath(indexName(seqLen(result))):
       (block: append)(result, deserialize(d, T))
   d.closeSeq()
@@ -163,7 +163,7 @@ proc serialize*[S: Serializer; N: static[int]; T: Serializable[S]](s: var S; x: 
   var i = 0
   while i < N:
     atPath($i):
-      s.writeElement(i)
+      s.writeElement(ElementPosition(i))
       serialize(s, x[i])
     inc i
   s.endSeq()
@@ -176,10 +176,10 @@ proc deserialize*[D: Deserializer; N: static[int]; T: Deserializable[D] and HasD
   var i = 0
   while i < N:
     atPath($i):
-      requireItem(d.nextElement(i, count))
+      requireItem(d.nextElement(ElementPosition(i), count))
       result[i] = deserialize(d, T)
     inc i
-  finishFixed(d.nextElement(N, count), N)
+  finishFixed(d.nextElement(ElementPosition(N), count), N)
   d.closeSeq()
 
 # Nimony expands fields() in the instantiating module, even in a checked
@@ -194,7 +194,7 @@ proc serialize*[S: Serializer; T: tuple](s: var S; x: T) {.raises: SerdeFailure.
   var i = 0
   for field in fields(x):
     atPath(indexName(i)):
-      s.writeElement(i)
+      s.writeElement(ElementPosition(i))
       serialize(s, field)
     countItem(i)
   s.endSeq()
@@ -207,8 +207,8 @@ proc deserialize*[D: Deserializer; T: tuple and HasDefault](d: var D; t: typedes
   var i = 0
   for field in fields(result):
     atPath(indexName(i)):
-      requireItem(d.nextElement(i, count))
+      requireItem(d.nextElement(ElementPosition(i), count))
       field = deserialize(d, typeof(field))
     countItem(i)
-  finishFixed(d.nextElement(i, count), i)
+  finishFixed(d.nextElement(ElementPosition(i), count), i)
   d.closeSeq()

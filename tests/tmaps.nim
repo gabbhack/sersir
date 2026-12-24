@@ -5,15 +5,15 @@ import std/[tables, assertions]
 include packed
 
 proc beginMap*(s: var PackedWriter; n: int) {.raises: SerdeFailure.} = s.beginSeq(n)
-proc writeKey*(s: var PackedWriter; i: int) = s.data.add 0xfa'u8
-proc writeValue*(s: var PackedWriter; i: int) = s.data.add 0xfb'u8
+proc writeKey*(s: var PackedWriter; i: PairPosition) = s.data.add 0xfa'u8
+proc writeValue*(s: var PackedWriter; i: PairPosition) = s.data.add 0xfb'u8
 proc endMap*(s: var PackedWriter) = s.data.add 0xfc'u8
-proc openMap*(d: var PackedReader): int {.raises: SerdeFailure.} = d.openSeq()
-proc nextKey*(d: var PackedReader; i, n: int): bool {.raises: SerdeFailure.} =
-  if i >= n: return false
+proc openMap*(d: var PackedReader): ContainerSize {.raises: SerdeFailure.} = d.openSeq()
+proc nextKey*(d: var PackedReader; i: PairPosition; n: ContainerSize): bool {.raises: SerdeFailure.} =
+  if int(i) >= n.exactSize(): return false
   if d.readInt() != 0xfa: reject(invalidSyntax, "expected key")
   result = true
-proc nextValue*(d: var PackedReader; i: int) {.raises: SerdeFailure.} =
+proc nextValue*(d: var PackedReader; i: PairPosition) {.raises: SerdeFailure.} =
   if d.readInt() != 0xfb: reject(invalidSyntax, "expected value")
 proc closeMap*(d: var PackedReader) {.raises: SerdeFailure.} =
   if d.readInt() != 0xfc: reject(invalidSyntax, "expected end")
