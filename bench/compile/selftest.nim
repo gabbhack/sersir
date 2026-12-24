@@ -1,0 +1,231 @@
+## Synthetic evidence only. No compiler invocations, repositories or timers.
+import common, evidence, host, memoryreport, metrics, options, reports, runtime
+
+template rejects(body: untyped) {.untyped.} =
+  block:
+    var failed = false
+    try: body
+    except ErrorCode:
+      failed = true
+      problem = ""
+    require failed, "Malformed evidence was accepted: " & astToStr(body)
+
+func le(n, width: int): string =
+  result = ""
+  for i in 0 ..< width: result.add char((n shr (8 * i)) and 255)
+
+func tag(n: int; children = 0): int = 9 or (n shl 4) or (children shl 13)
+func ident(n: int): int = 8 or (n shl 5)
+
+func envelope(body: string): string = "NIFBIN\x00\x05" & le(16 + body.len, 8) & body & "\x00"
+
+func bif(tokens: openArray[int]; tags: Strings; pool: Strings = @[]): string =
+  var body = le(tokens.len, 1) & le(tags.len, 1) & le(pool.len, 1) & repeat('\x00', 5)
+  for token in tokens: body.add le(token, 4)
+  for s in tags & pool: body.add le(s.len, 1) & s
+  result = envelope(body)
+
+func request(name, model: string): string =
+  bif([tag(1, 1), ident(1), tag(2, 2), 11, ident(2), ident(1)], @["unusedname", "stmts"], @[model, name])
+
+proc plugins() {.raises.} =
+  let input = work() / "plugin.in.nif"
+  let output = work() / "plugin.out.nif"
+  for model in ["readFlagValue", "readFlag", "needtypesDemo", "deferexpansionDemo"]:
+    writeFile(input, request("ssReadBody", model))
+    let reply = bif([tag(3, 3), ident(1), tag(1), tag(2)], @["needtypes", "deferexpansion", "stmts"], @[model])
+    writeFile(output, reply)
+    let row = outputs(@[output])
+    require row["read"] == 1 and row["body_bytes"] == float(reply.len), "Wrong plugin operation"
+    for key in ["flag", "need", "defer"]: require row[key] == 0, "Matched a model name or nested tag"
+  for op in ["optSome", "tableLookup", "tableStore"]:
+    writeFile(input, request(op, "readFlag"))
+    for i, root in ["needtypes", "deferexpansion", "stmts"]:
+      writeFile(output, bif([tag(1, 1), ident(1), tag(2)], @["dependency", root], @["needtypesDemo"]))
+      let row = outputs(@[output])
+      for j, key in ["need", "defer", "stdops", "binding", "flag"]:
+        require row[key] == float(ord(j == i)), "Wrong classification: " & key
+  writeFile(output, bif([0], @[]))
+  for i, op in ["keyLiteral", "ssHasMarker", "ssRegister", "ssWriteBody", "ssBindExpr", "ssCheckBinding"]:
+    writeFile(input, request(op, "EntryPayloadX"))
+    let key = ["key_literal", "marker", "derive", "write", "binding", "binding"][i]
+    require outputs(@[output])[key] == 1, "Wrong column for " & op
+  writeFile(input, request("optSomeOther", "tableStore"))
+  rejects: discard operation(output)
+  let wide = envelope("\xf9\0\0\1\1\0\0\0" & le(tag(1, 2287), 4) & le(ident(1), 4) &
+    repeat('\0', 2286 * 4) & "\x05stmts\x07optSome")
+  require header(wide, true) == "optSome", "Multibyte count"
+  for s in ["readFlag", wide[0 .. ^3], bif([tag(1, 1)], @["stmts"]), bif([tag(1), ident(1)], @["stmts"], @[
+      "tableLookup"])]:
+    rejects: discard header(s, true)
+
+proc settings() {.raises.} =
+  const
+    Old = """{"sersir":"old","sersir_json":"j","sersir_msgpack":"m"}"""
+    New = """{"sersir":"new","sersir_json":"j2","sersir_msgpack":"m2"}"""
+    Base = """{"jobs":4,"date":"now","pins":"""
+  let pair = ",\"pair\":{\"before\":" & Old & ",\"after\":" & New & "},\"run_id\":\"id\",\"arm\":"
+  let before = Base & Old & pair & "\"before\"}"
+  let after = Base & New & pair & "\"after\"}"
+  proc verify(left, right: string) {.raises.} =
+    var a = parseJson(left)
+    var b = parseJson(right)
+    require not a.hasError and not b.hasError, "Malformed test input"
+    verifySettings(a.root, b.root)
+  verify(before, after)
+  verify(Base & Old & "}", Base & Old.replace("old", "new") & "}")
+  verify(before.replace(New, Old), after.replace(New, Old))
+  rejects: verify(after, before)
+  rejects: verify(Base & Old & "}", Base & New & "}")
+  for wrong in [after.replace("id\"", "other\""), after.replace(":4", ":1"), after.replace(New, Old), before]:
+    rejects: verify(before, wrong)
+  for key in Repos:
+    let bad = before.replace("\"" & key & "\"", "\"missing\"")
+    rejects: verify(bad, bad)
+  rejects: discard versions(parse(@["run", "project", "path", "--base-ref", "old"]))
+  rejects: discard versions(parse(@["run", "project", "path", "--paired", "--base-json-ref", "j"]))
+  rejects: discard parse(@["run", "project", "path", "--cases", "both", "both"])
+  let text = """--- nifmake profile ---
+    nimsem   0.100s  (1 invocations)  peak 24 MiB (app.s.nif)
+  concurrent RSS: 49 MiB (upper bound, 2 jobs live)
+    nimsem   0.200s  (1 invocations)  peak 1.5 GiB (other.s.nif)
+  concurrent RSS: 2.0 GiB (upper bound, 1 jobs live)
+    nimsem   0.100s  (1 invocations)  peak 999 MiB (last.s.nif)
+  concurrent RSS: 999 MiB (upper bound, 1 jobs live)
+nifmake-report nimsem=3 total=3"""
+  let row = profile(text)
+  require row["nimsem"] == 400 and row["nimsem_mib"] == 1536 and row["rss_bound_mib"] == 2048, "RSS or timing"
+  rejects: discard profile(text.replace("total=3", "total=2"))
+
+proc samples() {.raises.} =
+  let dir = work() / "samples"
+  mkdir(dir)
+  for name in ["sersir", "sersir_postcard"]: mkdir(dir / name / "bench")
+  for name in ["sersir/bench/measure.nim", "sersir/bench/counted.nim", "sersir_postcard/bench/records.nim"]:
+    writeFile(dir / name, "a")
+  let initial = inputs(dir, @["postcard"])
+  require initial.len == 3 and "--mm:../sersir/bench/counted.nim" in flags("sersir_postcard"), "Unexpected timers"
+  writeFile(dir / "sersir/bench/measure.nim", "b")
+  require quoted(initial) != quoted(inputs(dir, @["postcard"])), "Timer hash not checked"
+  var tree = parseJson("""{"fixtures":[["sersir","core","codecs",[]]],"reps":2,"compare_allocations":true}""")
+  var rows = @[RuntimeCols.replace(' ', ',')]
+  var sigs, strict = default(Signatures)
+  for rep in 1 .. 2:
+    for backend in ["c", "n"]:
+      for version in ["before", "after"]:
+        let prefix = [$rep, version, backend, "core"].join(",")
+        let value = if version == "before": "7" else: "0"
+        let line = "read\t80 ns/op\t" & value & " allocations / 7 ops\tchecksum=42"
+        if version == "before": discard strict.sample(line, prefix, false)
+        else:
+          rejects: discard strict.sample(line, prefix, false)
+        rows.add sigs.sample(line, prefix, true)
+  let path = dir / "raw.csv"
+  writeFile(path, rows.join("\n"))
+  compareRuntime(dir, tree.root, true)
+  for bad in ["0,7,43", "0,6,42", "1,7,42"]:
+    writeFile(path, rows.join("\n").replace("2,after,n,core,\"read\",80,0,7,42", "2,after,n,core,\"read\",80," & bad))
+    rejects: compareRuntime(dir, tree.root, true)
+  writeFile(path, rows[0 .. ^2].join("\n"))
+  rejects: compareRuntime(dir, tree.root, true)
+
+proc checks() {.raises.} =
+  require not usesExceptions("const SersirProtocolVersion* = 1"), "Protocol 1"
+  for v in ["2", "3"]: require usesExceptions("const\n  SersirProtocolVersion* = " & v), "Protocol " & v
+  rejects: discard usesExceptions("# SersirProtocolVersion* = 2")
+  require spread(delta(@[10.0, 90.0, 20.0], @[100.0, 80.0, 25.0])) == "5 [-10, 90]", "Paired differences"
+  require spread(delta(@[100.0, 80.0, 25.0], @[101.0, 90.0, 30.0])) == "5 [1, 10]", "Layout differences"
+  let row = @["sample core/flat 100 800 5000 64 0", "VmHWM: 512 kB"]
+  require parseSample(row, "release", "core/flat", 100)["elapsed_ns"] == "5000", "Elapsed time"
+  for bad in ["100 801 5000 64 0", "50 400 5000 64 0", "100 800 5000 0 64"]:
+    rejects: discard parseSample(@["sample core/flat " & bad, row[1]], "release", "core/flat", 100)
+  rejects: discard parseSample(@[row[0].replace("5000", "0"), row[1]], "counted", "core/flat", 100)
+  rejects: discard parseSample(@[row[0], "VmHWM: 0 kB"], "release", "core/flat", 100)
+
+proc synthetic(dir, mode, name, text: string; build = false) {.raises.} =
+  if build:
+    let jobs = if name == "1-noop": "" else: "    nimsem 0.1s (1 invocations)\n"
+    let counter = if mode == "counted": " \"/counter/arc.nim\"" else: ""
+    writeFile(dir / (name & ".build"), "--- nifmake profile ---\n" & jobs & "nifmake-report total=0\n")
+    writeFile(dir / (name & ".deps"), "\"/std/system/arc.nim\"" & counter)
+    appendLine(dir / "commands", name & ".build")
+  appendLine(dir / "commands", name)
+  writeFile(dir / name, "build c arc " & mode & "\n" & text)
+
+proc corrupt(root, file, find, replacement: string) {.raises.} =
+  let original = readFile(root / file)
+  let changed = original.replace(find, replacement)
+  require original != changed, "Incomplete fixture: " & file
+  writeFile(root / file, changed)
+  rejects: memoryReport(root, true)
+  writeFile(root / file, original)
+
+proc offline() {.raises.} =
+  let root = work() / "offline"
+  mkdir(root, true)
+  var meta, pins, ops, checks: Fields = default(Fields)
+  for i, repo in Repos: pins[repo] = escapeJson(Baseline[i])
+  meta["versions"] = "{\"single\":" & objectText(pins) & "}"
+  meta["nimony"] = escapeJson(Revision)
+  meta["phases"] = strings(Phases)
+  meta["managers"] = strings(["arc"])
+  meta["backends"] = strings(["c"])
+  for key in ["jobs", "reps", "build_reps"]: meta[key] = "1"
+  for key in ["date", "command", "system", "cpu", "compiler", "cc"]: meta[key] = escapeJson(key)
+  for key in ["harness", "collectors", "binaries"]: meta[key] = "{\"x\":\"" & repeat('0', 64) & "\"}"
+  var preflight = ""
+  for n in [1, 8192]:
+    for i in 0 .. 2:
+      for j in 0 .. 2:
+        preflight.add ["cleanup", $i, $j, $n, $(2 * n), $(2 * n)].join(" ") & "\n"
+  for i, name in Operations:
+    ops[name] = $iterations(name, 10)
+    checks[name] = $Checks[i]
+    preflight.add "sample " & name & " 4096 " & $(4096 * Checks[i]) & " 0 0 0\n"
+  meta["checks"] = objectText(checks)
+  meta["ops"] = objectText(ops)
+  writeFile(root / "meta.json", objectText(meta))
+  var rows = @[Columns.replace(' ', ',')]
+  for mode in Modes:
+    let dir = root / "logs" / ("single-c-arc-" & mode)
+    mkdir(dir)
+    synthetic(dir, mode, "check", preflight, true)
+    if mode == "debug": continue
+    let prefix = "1,single,c,arc," & mode & ","
+    if mode == "counted":
+      synthetic(dir, mode, "control-core-flat", "sample core/flat 4096 32768 4096 0 0\nVmHWM: 10 kB")
+    else:
+      synthetic(dir, mode, "seed", "1", true)
+      for phase in Phases:
+        let wires = if phase == "schema": "221:2\n149:2" else: "211:2\n142:2"
+        let marker = if phase in ["schema", "client"]: "1" else: "0"
+        synthetic(dir, mode, "1-" & phase, "1\n" & wires & "\nclient" & marker, true)
+        rows.add prefix & "build/" & phase & ",,,100,,,,"
+    for i, name in Operations:
+      let checksum = $(iterations(name, 10) * Checks[i])
+      synthetic(dir, mode, trial("1", name), "sample " & name & " " & ops[name] & " " & checksum & " 100 0 0\nVmHWM: 10 kB")
+      let metrics = if mode == "release": "100,,10" else: ",100,"
+      rows.add prefix & name & "," & ops[name] & "," & checksum & "," & metrics & ",0,0"
+  writeFile(root / "raw.csv", rows.join("\n"))
+  memoryReport(root, true)
+  corrupt(root, "meta.json", "\"reps\":1", "\"reps\":0")
+  corrupt(root, "meta.json", "\"jobs\":1", "\"jobs\":true")
+  corrupt(root, "meta.json", "[\"arc\"]", "[\"arc\",\"arc\"]")
+  corrupt(root, "meta.json", "\"core/flat\":100", "\"core/flat\":10")
+  corrupt(root, "meta.json", Revision, "wrong")
+  let folder = "logs/single-c-arc-counted/"
+  corrupt(root, folder & "control-core-flat", "32768 4096", "32768 0")
+  corrupt(root, folder & "check", "cleanup 0 0 1 2 2", "cleanup 0 0 1 0 2")
+  corrupt(root, folder & "check.deps", "counter", "missing")
+  corrupt(root, folder & "commands", "1-core-write", "1-core-read")
+  corrupt(root, folder & "1-core-write", "100 0 0", "101 0 0")
+  corrupt(root, "raw.csv", rows[^1], "")
+  corrupt(root, "raw.csv", rows[^1], rows[^2])
+
+proc selftest*() {.raises.} =
+  settings()
+  plugins()
+  samples()
+  checks()
+  offline()
+  echo "Synthetic study checks passed"

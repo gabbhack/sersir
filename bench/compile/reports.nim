@@ -1,0 +1,185 @@
+## Validate sample identity and completeness before calculating any statistics.
+import common, compilebench, options, std/parsecsv
+
+type
+  Series* = seq[float]
+  Groups = OrderedTable[string, seq[Fields]]
+  Signatures* = object
+    checks, allocations: Fields
+
+proc readRows*(path: string; expected = ""): seq[Fields] {.raises.} =
+  result = @[]
+  require fileExists(path / "raw.csv"), "No measurements: " & path
+  var csv = default(CsvParser)
+  csv.open(path / "raw.csv")
+  defer: csv.close()
+  csv.readHeaderRow()
+  require csv.headers.len > 0 and unique(csv.headers), "Invalid CSV header"
+  if expected.len > 0: require csv.headers == expected.splitWhitespace(), "Unexpected CSV header"
+  while csv.readRow(csv.headers.len):
+    var row = default(Fields)
+    for i, col in csv.headers: row[col] = csv.row[i]
+    result.add row
+
+proc median*(values: Series): float {.raises.} =
+  require values.len > 0, "Empty sample"
+  var xs = values
+  xs.sort()
+  result = (xs[(xs.len - 1) div 2] + xs[xs.len div 2]) / 2.0
+
+proc deviation(xs: Series; center: float): float {.raises.} =
+  var diffs: Series = @[]
+  for x in xs: diffs.add abs(x - center)
+  result = median(diffs)
+
+proc display(name: string; lhs, rhs: Series) {.raises.} =
+  let a = median(lhs)
+  let b = median(rhs)
+  var pct = "-"
+  if a != 0:
+    pct = (if b >= a: "+" else: "") & formatFloat((b / a - 1.0) * 100.0, ffDecimal, 1) & "%"
+  echo name.alignLeft(36), " ", formatFloat(a, ffDecimal, 1).align(9), " ", formatFloat(deviation(lhs, a), ffDecimal,
+      1).align(7),
+    " ", formatFloat(b, ffDecimal, 1).align(9), " ", formatFloat(deviation(rhs, b), ffDecimal, 1).align(7), " ",
+        pct.align(8)
+
+proc verifySettings*(a, b: JsonNode) {.raises.} =
+  for repo in Repos:
+    require a["pins"][repo].getStr().len > 0 and b["pins"][repo].getStr().len > 0, "Missing revision pin"
+  let paired = a.has("arm") or a.has("run_id") or a.has("pair")
+  if paired:
+    require a["arm"].getStr() == "before" and b["arm"].getStr() == "after", "Expected before and after arms"
+    require a["run_id"].getStr().len > 0, "Missing paired run identifier"
+    let pair = a["pair"]
+    require pair.len == 2 and canonical(pair["before"]) == canonical(a["pins"]) and
+      canonical(pair["after"]) == canonical(b["pins"]), "Wrong revision pair"
+  else:
+    require a["pins"].len == b["pins"].len, "Different revision sets"
+    for repo, pin in a["pins"].pairs:
+      if repo == "sersir": continue
+      require canonical(pin) == canonical(b["pins"][repo]), "Different unpaired adapter pins"
+  require a.has("date") and b.has("date") and a.len == b.len, "Different settings"
+  for name, value in a.pairs:
+    if name notin ["date", "pins"] and not (paired and name == "arm"):
+      require canonical(value) == canonical(b[name]), "Different settings: " & name
+
+proc compileRows(path: string; meta: JsonNode): Groups {.raises.} =
+  let reps = meta["reps"].positive
+  let names = meta["cases"].valuesOf
+  let backends = meta["backends"].valuesOf
+  require unique(backends) and unique(names) and names.len > 0 and backends.len > 0, "Invalid case matrix"
+  result = default(Groups)
+  for backend in backends:
+    for name in names:
+      for phase in phases(meta["suite"].getStr(), name, backend):
+        result[backend & "/" & name & "/" & phase] = @[]
+  var seen = default(Table[string, bool])
+  for row in readRows(path):
+    let key = row["backend"] & "/" & row["case"] & "/" & row["phase"]
+    let rep = integer(row["rep"])
+    let sample = key & "/" & $rep
+    require result.hasKey(key) and rep in 1 .. reps and not seen.hasKey(sample), "Unexpected or duplicate sample: " & sample
+    for col, value in row:
+      if col notin ["backend", "case", "phase", "rep"]: discard number(value)
+    result[key].add row
+    seen[sample] = true
+  for key, rows in result: require rows.len == reps, "Incomplete sample: " & key
+
+proc series(rows: seq[Fields]; col: string): Series {.raises.} =
+  result = @[]
+  for row in rows:
+    require row.hasKey(col), "Unknown metric: " & col
+    result.add number(row[col])
+
+proc summary*(cfg: Options) {.raises.} =
+  let cols = cfg.list("cols", "n ms mad pluginbuild nimsem hexer arkham cc link new_out".splitWhitespace())
+  for path in cfg.paths:
+    var tree = readJson(path / "meta.json")
+    let groups = compileRows(path, tree.root)
+    echo path
+    var heading = "build".alignLeft(27)
+    for col in cols: heading.add col.align(12)
+    echo heading
+    for key, rows in groups:
+      let parts = key.split('/')
+      if cfg.flag("phase") and parts[2] notin cfg.list("phase"): continue
+      if cfg.flag("case") and parts[1] notin cfg.list("case"): continue
+      var times = series(rows, "ms")
+      times.sort()
+      var text = key.alignLeft(27)
+      for col in cols:
+        let value = case col
+          of "n": float(rows.len)
+          of "low": times[0]
+          of "high": times[^1]
+          of "mad": deviation(times, median(times))
+          else: median(series(rows, col))
+        text.add formatFloat(value, ffDecimal, 1).align(12)
+      echo text
+
+proc validateOutput*(sigs: var Signatures; row: Fields; allowChanges: bool): string {.raises.} =
+  result = row["backend"] & "/" & row["fixture"] & "/" & row["case"]
+  let key = if allowChanges: result & "/" & row["version"] else: result
+  let signature = row["ops"] & ":" & row["checksum"]
+  require row["case"].len > 0 and integer(row["ns"]) >= 0 and integer(row["allocs"]) >= 0 and
+    integer(row["ops"]) > 0 and integer(row["checksum"]) >= 0, "Invalid runtime row: " & result
+  require sigs.checks.getOrDefault(result, signature) == signature, "Changed output: " & result
+  require sigs.allocations.getOrDefault(key, row["allocs"]) == row["allocs"], "Allocation count changed: " & result
+  sigs.checks[result] = signature
+  sigs.allocations[key] = row["allocs"]
+
+const RuntimeCols* = "rep version backend fixture case ns allocs ops checksum"
+
+proc compareRuntime*(path: string; meta: JsonNode; validateOnly = false) {.raises.} =
+  let reps = meta["reps"].positive
+  let changes = meta.has("compare_allocations") and meta["compare_allocations"].getBool()
+  var sigs = default(Signatures)
+  var groups = default(OrderedTable[string, Table[string, float]])
+  var fixtures = default(Table[string, bool])
+  for fixture in meta["fixtures"].items:
+    require fixture.kind == JArray and fixture.len == 4, "Invalid fixture"
+    var i = 0
+    for value in fixture.items:
+      if i == 1:
+        for backend in ["c", "n"]: fixtures[backend & "/" & value.getStr()] = false
+      inc i
+  require fixtures.len > 0, "Missing fixtures"
+  for row in readRows(path, RuntimeCols):
+    let label = row["backend"] & "/" & row["fixture"]
+    require fixtures.hasKey(label), "Unexpected fixture: " & label
+    fixtures[label] = true
+    let key = validateOutput(sigs, row, changes)
+    if not groups.hasKey(key): groups[key] = default(Table[string, float])
+    let rep = integer(row["rep"])
+    let id = row["version"] & $rep
+    require row["version"] in ["before", "after"] and rep in 1 .. reps and not groups[key].hasKey(id),
+        "Invalid sample: " & key
+    groups[key][id] = number(row["ns"])
+  for label, seen in fixtures: require seen, "Missing fixture: " & label
+  for key, times in groups:
+    require times.len == 2 * reps, "Incomplete sample: " & key
+    var old, current: Series = @[]
+    for rep in 1 .. reps:
+      old.add times["before" & $rep]
+      current.add times["after" & $rep]
+    if validateOnly: continue
+    display(key, old, current)
+    if changes:
+      let a = sigs.allocations[key & "/before"]
+      let b = sigs.allocations[key & "/after"]
+      if a != b: echo "  allocations per ", sigs.checks[key].split(':')[0], " ops: ", a, " -> ", b
+
+proc compare*(cfg: Options) {.raises.} =
+  let col = if cfg.paths.len == 1: "ns/op" else: cfg.opt("column", "ms")
+  echo col.alignLeft(36), "    before     MAD     after     MAD   change"
+  var a = readJson(cfg.paths[0] / "meta.json")
+  if cfg.paths.len == 1:
+    compareRuntime(cfg.paths[0], a.root)
+  else:
+    var b = readJson(cfg.paths[1] / "meta.json")
+    verifySettings(a.root, b.root)
+    let old = compileRows(cfg.paths[0], a.root)
+    let current = compileRows(cfg.paths[1], b.root)
+    for key, rows in old:
+      if cfg.flag("phase") and key.split('/')[2] notin cfg.list("phase"): continue
+      display(key, series(rows, col), series(current[key], col))

@@ -140,10 +140,10 @@ Use a fresh output directory and an available CPU.
 j=7bf3a420a23932ee82590f2f0e1b28e69566c408
 m=d992d3838028b08f772befb4d5f20206d719f11c
 out=bench/compile/out/layouts
-python3 bench/compile/memory.py "$out" --paired --layouts \
+bench/compile/study.sh memory "$out" --paired --layouts \
   --base-core-ref 1db6c1e01a6c7e75b1b566d41ea4f648a4c6364c \
   --core-ref 1b7fa342a5dd1d7e6510c96a09c8a25e0aa3f7c6 \
   --base-json-ref "$j" --json-ref "$j" --base-msgpack-ref "$m" --msgpack-ref "$m" \
   --jobs 4 --setup-jobs 4 --cpu 8 --seed 404 --ops 30000 --reps 6 --build-reps 3
-python3 bench/compile/memory_report.py "$out"
+bench/compile/study.sh memory-report "$out"
 ```
