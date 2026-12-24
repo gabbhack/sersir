@@ -29,11 +29,14 @@ from packed import PackedWriter, PackedReader, reader
 
 proc pack[T: Serializable[PackedWriter]](x: T): seq[byte] {.raises: SerdeFailure.} =
   var s = default(PackedWriter)
-  result = encode(s, x)
+  serialize(s, x)
+  result = s.finishWrite()
 
 proc unpack[T: Deserializable[PackedReader]](input: openArray[byte]; t: typedesc[T]): T {.raises: SerdeFailure.} =
   var d = reader(input)
-  result = decode(d, T)
+  let value = deserialize(d, T)
+  d.finishRead()
+  result = ensureMove(value)
 
 let sample = @[1'u8, 2, 65, 10, 3, 1, 7, 0, 1, 11, 0]
 checkWriter(pack, sample)
