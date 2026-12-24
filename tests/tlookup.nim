@@ -42,5 +42,5 @@ try:
 except SerdeFailure as failure: panic diagnostic(failure).message
 try:
   let m = decode(empty, RegisteredOps)
-  assert m.product == 78
+  assert m.product == 78 and m.maximum == 78
 except SerdeFailure as failure: panic diagnostic(failure).message
