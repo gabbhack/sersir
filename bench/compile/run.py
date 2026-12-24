@@ -31,7 +31,7 @@ PINS = {
 NIMONY = 'e5cbbd7794d574cfa4be22057ba1f9c851d80b74'
 TOOLS = 'pluginbuild nimsem hexer dceLive dceEmit arkham lengc cc link'.split()
 OPS = ('writeFlag', 'readFlag', 'ssWriteBody', 'ssReadBody', 'ssBindExpr',
-       'ssCheckBinding', 'deriveSerde', 'deriveSerialize', 'deriveDeserialize')
+       'ssCheckBinding', 'ssHasMarker', 'keyLiteral', 'ssRegister', 'deriveSerde', 'deriveSerialize', 'deriveDeserialize')
 PROFILE = re.compile(r'^    (\w+) +(\d+\.\d+)s +\((\d+) invocations\)', re.M)
 
 
@@ -102,7 +102,16 @@ def profile(log, tools=TOOLS):
     total = reported.pop('total', 0)
     if sum(reported.values()) != total or any(stats[t + '_n'] < n for t, n in reported.items()):
         raise ValueError('Profile disagrees with command counts')
-    return {col: stats[col] for tool in tools for col in (tool, tool + '_n')}
+    # Keep peaks across DAGs, not their sum. nifmake's concurrent estimate
+    # adds per-command maxima for overlapping jobs; it isn't a measured peak.
+    result = {col: stats[col] for tool in tools for col in (tool, tool + '_n')}
+    peaks = Counter()
+    for tool, mib in re.findall(r'^    (\w+) +[\d.]+s +\(\d+ invocations\) +peak (\d+) MiB', log, re.M):
+        peaks[tool] = max(peaks[tool], int(mib))
+    result.update({tool + '_mib': peaks[tool] for tool in tools})
+    bounds = re.findall(r'^  concurrent RSS: (\d+) MiB', log, re.M)
+    result['rss_bound_mib'] = max(map(int, bounds), default=0)
+    return result
 
 
 def memos():
@@ -132,11 +141,15 @@ def outputs(paths):
             counts['read' if name == 'ssReadBody' else 'write'] += 1
         elif name.endswith('Flag'):
             counts['flag'] += 1
-        elif name.startswith('derive'):
+        elif name == 'keyLiteral':
+            counts['key_literal'] += 1
+        elif name == 'ssHasMarker':
+            counts['marker'] += 1
+        elif name == 'ssRegister' or name.startswith('derive'):
             counts['derive'] += 1
         else:
             counts['binding'] += 1
-    cols = 'out_bytes need defer flag derive binding write read body_bytes'.split()
+    cols = 'out_bytes need defer flag marker derive binding key_literal write read body_bytes'.split()
     return dict(new_out=len(paths), **{key: counts[key] for key in cols})
 
 
