@@ -1,12 +1,15 @@
 #!/bin/bash
 # Ownership failures are reported after semantic checking. Use both codegens.
 set -euo pipefail
-cd "$(dirname "$0")"
+# Resolve sibling paths from the caller before entering the fixture directory.
 json=$(realpath "$1")
+msgpack=$(realpath "$2")
+postcard=$(realpath "$3")
+cd "$(dirname "$0")"
 compiler=${NIMONY:-nimony}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-paths=(--path:"$PWD/../../src" --path:"$json/src" --path:"$2/src" --path:"$3/src")
+paths=(--path:"$PWD/../../src" --path:"$json/src" --path:"$msgpack/src" --path:"$postcard/src")
 build() { "$compiler" --silentMake "--nimcache:$tmp/cache" "${paths[@]}" "$backend" "$@"; }
 reject() {
   local pattern=$1; shift
