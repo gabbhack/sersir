@@ -63,7 +63,7 @@ def export_sources(work, roots, paths=('src', 'tests'), pins=PINS):
             files.extractall(work / key, filter='data')
 
 
-def setup(args, work, pins, pair=None, run_id=None):
+def setup(args, work, pins, pair=None, run_id=None, arm=None):
     compiler = pinned_compiler()
     export_sources(work, vars(args), pins=pins)
     cmd = [str(compiler), '--silentMake', '--profile', '--report',
@@ -83,7 +83,7 @@ def setup(args, work, pins, pair=None, run_id=None):
                 suite=args.suite, cases=args.cases, backends=args.backends, jobs=args.jobs,
                 seed=args.seed, reps=args.reps)
     if pair:
-        meta.update(pair=pair, run_id=run_id)
+        meta.update(pair=pair, run_id=run_id, arm=arm)
     (args.out / 'meta.json').write_text(json.dumps(meta, indent=2) + '\n')
     return cmd
 
@@ -371,7 +371,7 @@ def run(args):
             config = argparse.Namespace(**dict(vars(args), out=args.out / name))
             config.out.mkdir(parents=True)
             tmp = stack.enter_context(tempfile.TemporaryDirectory(prefix='sersir-'))
-            cmd = setup(config, Path(tmp), pins, pair, run_id)
+            cmd = setup(config, Path(tmp), pins, pair, run_id, arm=name)
             runners.append((tmp, stack.enter_context(closing(trials(config, cmd)))))
         for rep in range(args.reps + 1):  # zero primes both runs
             for tmp, runner in (runners if rep % 2 else reversed(runners)):

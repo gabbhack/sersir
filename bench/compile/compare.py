@@ -34,9 +34,12 @@ def verify_settings(a, b):
         if not isinstance(pins, dict) or not all(isinstance(pins.get(k), str) and pins[k] for k in PINS):
             raise ValueError('Missing revision pin')
     pair = {'before': a['pins'], 'after': b['pins']}
-    for meta in (a, b):
+    for arm, meta in (('before', a), ('after', b)):
         meta.pop('date')
-        if 'pair' in meta or 'run_id' in meta:
+        if 'pair' in meta or 'run_id' in meta or 'arm' in meta:
+            # Identical pins are valid for a control; repeated arms are not.
+            if meta.pop('arm', None) != arm:
+                raise ValueError(f'Expected the {arm} arm of a paired run')
             if not isinstance(meta.get('run_id'), str) or not meta['run_id']:
                 raise ValueError('Missing paired run identifier')
             if meta.get('pair') != pair:
