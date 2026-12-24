@@ -66,13 +66,13 @@ proc serialize*[S: Serializer; T: Serializable[S]](s: var S; x: Opt[T]) {.raises
 # Select only std/opt.some, but keep the installed library's parameter mode:
 # the pinned library takes T and newer revisions take sink T. A fixed proc
 # type can silently select the wrong ownership convention.
-template optSome[T](inst: typed; v: T): Opt[T] {.plugin: "plugin/stdops".}
+template optSome[T](inst: typed; args: (T, )): Opt[T] {.plugin: "plugin/stdops".}
 
 proc deserialize*[D: Deserializer; T: Deserializable[D]](d: var D; t: typedesc[Opt[T]]): Opt[T]
     {.ssForwarder, raises: SerdeFailure.} =
   ## Read presence before decoding the child. An explicit null is not a missing field.
   if d.readPresence():
-    result = optSome((D, ), deserialize(d, T))
+    result = optSome((D, ), (deserialize(d, T), ))
   else: result = none[T]()
 
 # Keep sequence operations separate from model overloads.
@@ -85,9 +85,10 @@ proc serialize*[S: Serializer](s: var S; x: seq[byte]) {.raises: SerdeFailure.} 
 
 proc serialize*[S: Serializer; T: Serializable[S]](s: var S; x: seq[T]) {.raises: SerdeFailure.} =
   ## Write the exact sequence length and elements. A `seq[byte]` prefers native bytes.
-  # Supplying [S, T] explicitly bypasses the single-parameter byte overload.
-  when T is byte:
-    serialize(s, x)
+  # Test the whole sequence: byte subranges still need element codecs.
+  # Explicit delegation must not re-enter a custom seq[byte] overload.
+  when seq[T] is seq[byte]:
+    s.writeBytes(seqView(seq[byte](x)))
   else:
     sequenceWriter[S, T]()(s, seqView(x))
 
@@ -114,8 +115,8 @@ proc deserialize*[D: Deserializer; T: Deserializable[D]](d: var D; t: typedesc[s
     {.raises: SerdeFailure.} =
   ## Build an owned sequence. Do not preallocate from an untrusted count.
   ## Element failures include the zero-based index.
-  when T is byte:
-    result = deserialize(d, seq[T])
+  when seq[T] is seq[byte]:
+    result = seq[T](d.readBytes())
   else:
     let append = seqAppender[T]()
     result = emptySeq[T]()
