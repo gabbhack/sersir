@@ -6,8 +6,11 @@ import std/strutils
 type
   SchemaError* = ref object of Exception
     where*: LineInfo
+  NameStyle = enum
+    Unchanged, CamelCase, CobolCase, KebabCase, PascalCase, PathCase, SnakeCase, PlainCase, TrainCase, UpperSnakeCase
   Options* = object
-    writeName, readName, style, origin: string
+    writeName, readName, origin: string
+    style: NameStyle
     owner*, source*, label*: string
     tag*, content*: string
     transparent*: bool
@@ -36,8 +39,9 @@ type
     tag*: int # field index, or -1 for an inferred native constructor
     arms*: seq[Arm]
   Member* = object
-    nested*: bool
-    index*: int # into records (nested) or fields (leaf)
+    case
+    of NestedRecord: recordIndex*: int
+    of LeafField: fieldIndex*: int
   Record* = object
     field*: Field # absent at the root
     members*: seq[Member]
@@ -83,14 +87,14 @@ proc spelling*(n: NifCursor): string {.raises: SchemaError.} =
     if c.kind == Ident: return c.identText
   bad(n, "expected an identifier")
 
-func restyle(name, style: string): string =
-  if style == "": return name
+func restyle(name: string; style: NameStyle): string =
+  if style == Unchanged: return name
   let delimiter = case style
-    of "SnakeCase", "UpperSnakeCase": "_"
-    of "CobolCase", "KebabCase", "TrainCase": "-"
-    of "PathCase": "/"
-    of "PlainCase": " "
-    else: ""
+    of SnakeCase, UpperSnakeCase: "_"
+    of CobolCase, KebabCase, TrainCase: "-"
+    of PathCase: "/"
+    of PlainCase: " "
+    of CamelCase, PascalCase, Unchanged: ""
   result = ""
   var first = true
   for ch in name:
@@ -99,19 +103,18 @@ func restyle(name, style: string): string =
     else:
       let start = first or ch in {'A'..'Z'}
       if start and result.len != 0: result.add delimiter
-      if style in ["UpperSnakeCase", "CobolCase"] or
-          (start and (style in ["PascalCase", "TrainCase"] or
-           (style == "CamelCase" and result.len != 0))):
+      if style in {UpperSnakeCase, CobolCase} or
+          (start and (style in {PascalCase, TrainCase} or
+           (style == CamelCase and result.len != 0))):
         result.add toUpperAscii(ch)
       else: result.add toLowerAscii(ch)
       first = false
 
-proc styleName(n: NifCursor): string {.raises: SchemaError.} =
-  result = spelling(n)
-  case result
-  of "CamelCase", "CobolCase", "KebabCase", "PascalCase", "PathCase",
-     "SnakeCase", "PlainCase", "TrainCase", "UpperSnakeCase": discard
-  else: bad(n, "unknown name style " & result)
+proc styleName(n: NifCursor): NameStyle {.raises: SchemaError.} =
+  let name = spelling(n)
+  for style in NameStyle:
+    if style != Unchanged and $style == name: return style
+  bad(n, "unknown name style " & name)
 
 proc wireName(n: NifCursor; name: string): string {.raises: SchemaError.} =
   if n.kind == StrLit: return n.stringValue
@@ -265,10 +268,10 @@ proc options(pragmas: NifCursor; name, origin: string; onType: bool; owner = "")
   if result.intoHook.hasMore and (result.noWrite or result.writer.hasMore or result.codec.hasMore):
     invalid(pragmas, "write conversion conflicts with write hook or skip")
   if onType and (result.fromHook.hasMore or result.intoHook.hasMore) and
-      (result.transparent or result.strict or result.unknown.hasMore or result.style != "" or
+      (result.transparent or result.strict or result.unknown.hasMore or result.style != Unchanged or
        result.privateRead or result.privateWrite or result.hasDefault or result.untagged or result.tag != ""):
     invalid(pragmas, "model conversions exclude record options")
-  if result.transparent and (result.strict or result.unknown.hasMore or result.style != ""):
+  if result.transparent and (result.strict or result.unknown.hasMore or result.style != Unchanged):
     invalid(pragmas, "transparent has no keys; remove record naming and unknown-key options")
   if result.strict and result.unknown.hasMore:
     bad(pragmas, "conflicting annotations on " & name & ": denyUnknownFields cannot be combined with onUnknownKeys")
@@ -435,7 +438,7 @@ proc expandRecord(m: var Layout; ctx: Context; field: sink Field) {.raises: Sche
     if container.decl.typ.symId == field.decl.typ.symId: bad(loc, "cyclic flatten on " & label)
     ancestor = container.parent
   let parent = m.records.len
-  m.records[field.parent].members.add Member(nested: true, index: parent)
+  m.records[field.parent].members.add NestedRecord(recordIndex: parent)
   let gate = field.gate
   m.records.add Record(field: ensureMove(field))
   let parts = ctx.parts(hierarchy)
@@ -518,7 +521,7 @@ proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: i
     m.expandRecord(ctx, ensureMove(field))
     return
   if named: m.namedOnly = true
-  m.records[parent].members.add Member(index: m.fields.len)
+  m.records[parent].members.add LeafField(fieldIndex: m.fields.len)
   m.fields.add ensureMove(field)
 
 proc ident(name: string): NifCursor =
