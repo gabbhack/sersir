@@ -167,6 +167,16 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   let model = if request.typeKind == TupleT: request.firstChild else: request
   var anchor = request
   skip anchor
+  if op in ["ssWriteBody", "ssReadBody"]:
+    # The model can be concrete before the adapter. Do not select field
+    # operations until both are known. The final tuple carries the adapter type.
+    var adapterType = anchor
+    for i in 0 ..< 4: skip adapterType
+    let adapter = adapterType.firstChild
+    if adapter.kind == Symbol:
+      let ad = findDecl(defs, adapter.symId)
+      if not ad.hasMore: return needTypes(adapter.symId)
+      if isTypevarDecl(ad): return deferExpansion()
   let origin = markerModule()
   let writing = op in ["writeFlag", "ssWriteBody"]
   let direction = if writing: "serialize" else: "deserialize"
@@ -216,7 +226,12 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   # module. Reuse its module suffix; no import-name lookup is needed.
   skip anchor
   if anchor.kind != Symbol: bad(input, "expected instantiation module")
-  result.generate(schema, writing, moduleId(anchor.symText), path)
+  let client = moduleId(anchor.symText)
+  skip anchor
+  let adapter = anchor
+  skip anchor
+  if adapter.kind != Symbol or anchor.kind != Symbol: bad(input, "expected argument symbols")
+  result.generate(schema, writing, client, path, adapter.symId, anchor.symId)
 
 try: saveTree expand(loadPluginInput(), loadTypeDefinitions())
 except SchemaError as e: saveTree errorTree(e.msg, e.where)

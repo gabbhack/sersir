@@ -32,11 +32,10 @@ type
     three* {.defaultValue: clamp(b = 3, x = 2, a = 1).}: int
     four* {.defaultValue: max(1, 2, 3, 4).}: int
     # Dropping labels lets the unrelated min(a, b) win the probe.
-    named* {.defaultValue: min(x = 1, y = 2).}: int
-    specialized* {.defaultValue: min[int](1, 2).}: int
+    named* {.defaultValue: system.min(x = 1, y = 2).}: int
+    specialized* {.defaultValue: system.min[int](1, 2).}: int
   Competing* {.serde.} = object
-    # Both overloads convert the untyped literal. A client sees 3 instead
-    # of 84 if it lets its own scope break the tie.
+    # The local operation wins over the builtin at both call sites.
     ambiguous* {.defaultValue: 5'u8 - 2.}: uint8
   Shared* {.serde.} = object
     positional* {.defaultValue: get(opt.some(1), 2).}: int

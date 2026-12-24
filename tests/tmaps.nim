@@ -52,3 +52,13 @@ proc unpack[T: Deserializable[PackedReader]](input: openArray[byte]; t: typedesc
 let one = @[1'u8, 250, 5, 251, 2, 1, 2, 252]
 checkMapWriter(pack, one)
 checkMapReader(unpack, one, twice)
+
+# A manual codec knows only the base contract. Map framing must still work.
+type WrappedCounts = distinct Counts
+proc serialize*[S: Serializer](s: var S; x: WrappedCounts) {.raises: SerdeFailure.} = serialize(s, Counts(x))
+proc deserialize*[D: Deserializer](r: var D; t: typedesc[WrappedCounts]): WrappedCounts {.raises: SerdeFailure.} = WrappedCounts(
+    deserialize(r, Counts))
+var wrappedWriter = default(PackedWriter)
+assert must(encode(wrappedWriter, WrappedCounts(counts))) == buf
+var wrappedReader = reader(buf)
+assert Counts(must(decode(wrappedReader, WrappedCounts))).getOrDefault(5, @[]) == @[1, 2]

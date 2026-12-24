@@ -338,7 +338,7 @@ proc specialize(dest: var NifBuilder; n, parameters, arguments: NifCursor) =
 proc specialize(opts: var Options; generic, instance: NifCursor) =
   if not generic.hasMore: return
   let parameters = generic.asTypeDecl.typevars
-  template substitute(expr: untyped) =
+  template substitute(expr: var NifCursor) =
     if expr.hasMore:
       var tree = createTree()
       tree.specialize(expr, parameters, instance)

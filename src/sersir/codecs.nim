@@ -4,7 +4,6 @@
 import std/opt
 import sersir/[protocol, numbers]
 export numbers
-include dispatch
 
 # Signature witness for generated codecs and the standard Opt reader.
 template ssForwarder*() {.pragma.}
@@ -25,36 +24,26 @@ proc deserialize*[D: Deserializer](d: var D; t: typedesc[string]): string {.rais
   ## Return an owned string. Use `readChars` for a call-scoped slice.
   d.readString()
 
-func ownedText(x: openArray[char]): string =
-  result = ""
-  result.add x
+proc writeChars[S: Serializer](s: var S; x: openArray[char]) {.raises: SerdeFailure.} =
+  var text = ""
+  text.add x
+  s.writeString(text)
 
-proc serialize*[S: Serializer](s: var S; x: openArray[char]) {.untyped, raises: SerdeFailure.} =
+proc serialize*[S: Serializer](s: var S; x: openArray[char]) {.raises: SerdeFailure.} =
   ## Borrow for this call. Never assume an arbitrary slice is pre-escaped.
-  when compiles(s.writeChars(x)): s.writeChars(x)
-  else:
-    s.writeString(ownedText(x))
+  s.writeChars(x)
 
-proc writeSequence[S: Serializer; T: Serializable[S]](s: var S; x: openArray[T]) {.raises: SerdeFailure.} =
+proc writeBytes[S: Serializer](s: var S; x: openArray[byte]) {.raises: SerdeFailure.} =
   s.beginSeq(x.len)
-  var i = 0
-  while i < x.len:
+  for i, b in x:
     atPath($i):
       s.writeElement(i)
-      serialize(s, x[i])
-    inc i
+      serialize(s, b)
   s.endSeq()
 
-proc writeItems[S: Serializer; T: Serializable[S]](s: var S; x: openArray[T]) {.untyped, raises: SerdeFailure.} =
-  when T is byte:
-    when compiles(s.writeBytes(x)):
-      s.writeBytes(x)
-      return
-  closed(writeSequence[S, T])(s, x)
-
-proc serialize*[S: Serializer](s: var S; x: openArray[byte]) {.untyped, raises: SerdeFailure.} =
+proc serialize*[S: Serializer](s: var S; x: openArray[byte]) {.raises: SerdeFailure.} =
   ## Borrow bytes for the call. Use native bytes if available, otherwise a sequence.
-  closed(writeItems[S, byte])(s, x)
+  s.writeBytes(x)
 
 proc serialize*[S: Serializer; T: Serializable[S]](s: var S; x: Opt[T]) {.raises: SerdeFailure.} =
   ## Write presence and, for `some`, exactly one nested value.
@@ -65,60 +54,83 @@ proc serialize*[S: Serializer; T: Serializable[S]](s: var S; x: Opt[T]) {.raises
     serialize(s, v)
 
 proc deserialize*[D: Deserializer; T: Deserializable[D]](d: var D; t: typedesc[Opt[T]]): Opt[T]
-    {.untyped, ssForwarder, raises: SerdeFailure.} =
+    {.ssForwarder, raises: SerdeFailure.} =
   ## Read presence before decoding the child. An explicit null is not a missing field.
-  if d.readPresence(): result = closed(some[T])(deserialize(d, T))
+  if d.readPresence(): result = opt.some[T](deserialize(d, T))
   else: result = none[T]()
 
-# These helpers take only a system-owned sequence. Select the append
-# specialization separately, before the model-owned element participates
-# in lookup. A local import in this hot path invalidates the concept cache.
+# Keep sequence operations separate from model overloads.
 func seqView[T](xs: seq[T]): openArray[T] {.inline, readonlyView.} = xs.toOpenArray()
 func seqLen[T](xs: seq[T]): int {.inline.} = xs.len
 func emptySeq[T](): seq[T] {.inline.} = @[]
-template appendItem[T](): untyped = system.add[T]
 
-proc serialize*[S: Serializer; T: Serializable[S]](s: var S; x: seq[T]) {.untyped, raises: SerdeFailure.} =
+proc serialize*[S: Serializer](s: var S; x: seq[byte]) {.raises: SerdeFailure.} =
+  s.writeBytes(seqView(x))
+
+proc serialize*[S: Serializer; T: Serializable[S]](s: var S; x: seq[T]) {.raises: SerdeFailure.} =
   ## Write the exact sequence length and elements. A `seq[byte]` prefers native bytes.
-  closed(writeItems[S, T])(s, seqView(x))
+  s.beginSeq(seqLen(x))
+  for i, element in x:
+    atPath($i):
+      s.writeElement(i)
+      serialize(s, element)
+  s.endSeq()
+
+# Resolve add before a model-owned T participates in overload lookup.
+# A sink takes ownership of the fresh item; grow would duplicate it.
+type SeqAppend[T] = proc(s: var seq[T]; elem: sink T) {.nimcall.}
+func seqAppender[T](): SeqAppend[T] {.inline.} = system.add[T]
 
 func indexName(index: int): string = $index
 
+# Fallback on formats without native bytes. Keep dispatch on the reader
+# operation: an outer checked codec may only know D: Deserializer.
+proc readBytes[D: Deserializer](d: var D): seq[byte] {.raises: SerdeFailure.} =
+  result = @[]
+  let count = d.openSeq()
+  while d.nextElement(result.len, count):
+    atPath($result.len): result.add deserialize(d, byte)
+  d.closeSeq()
+
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[seq[byte]]): seq[byte] {.raises: SerdeFailure.} =
+  result = d.readBytes()
+
 proc deserialize*[D: Deserializer; T: Deserializable[D]](d: var D; t: typedesc[seq[T]]): seq[T]
-    {.untyped, raises: SerdeFailure.} =
+    {.raises: SerdeFailure.} =
   ## Build an owned sequence. Do not preallocate from an untrusted count.
   ## Element failures include the zero-based index.
-  when T is byte:
-    when compiles(d.readBytes()): return d.readBytes()
+  let append = seqAppender[T]()
   result = emptySeq[T]()
   let count = d.openSeq()
   while d.nextElement(seqLen(result), count):
     atPath(indexName(seqLen(result))):
-      appendItem[T]()(result, deserialize(d, T))
+      (block: append)(result, deserialize(d, T))
   d.closeSeq()
 
+proc applyChars[D: Deserializer; R](d: var D;
+    consume: proc (text: openArray[char]): R {.raises: SerdeFailure.}): R {.raises: SerdeFailure.} =
+  let tmp = d.readString()
+  result = (block: consume)(tmp)
+
+proc applyBytes[D: Deserializer; R](d: var D;
+    consume: proc (bytes: openArray[byte]): R {.raises: SerdeFailure.}): R {.raises: SerdeFailure.} =
+  let tmp = deserialize(d, seq[byte])
+  result = (block: consume)(tmp)
+
 proc readChars*[D: Deserializer; R](d: var D;
-    consume: proc (text: openArray[char]): R {.raises: SerdeFailure.}): R {.untyped, raises: SerdeFailure.} =
+    consume: proc (text: openArray[char]): R {.raises: SerdeFailure.}): R {.raises: SerdeFailure.} =
   ## Read one text value and call `consume` synchronously.
   ## Prefer `applyChars`; otherwise hold an owned string for this call. Never
   ## retain the slice or return a result that borrows it: the next read can
   ## invalidate it.
-  when compiles(d.applyChars(consume)):
-    result = d.applyChars(consume)
-  else:
-    let tmp = d.readString()
-    result = closed(consume)(tmp)
+  result = d.applyChars(consume)
 
 proc readByteSlice*[D: Deserializer; R](d: var D;
-    consume: proc (bytes: openArray[byte]): R {.raises: SerdeFailure.}): R {.untyped, raises: SerdeFailure.} =
+    consume: proc (bytes: openArray[byte]): R {.raises: SerdeFailure.}): R {.raises: SerdeFailure.} =
   ## Inspect a byte payload for the duration of `consume`.
   ## Use `applyBytes` when available, otherwise decode a `seq[byte]`. Do not
   ## retain the slice.
-  when compiles(d.applyBytes(consume)):
-    result = d.applyBytes(consume)
-  else:
-    let tmp = deserialize(d, seq[byte])
-    result = closed(consume)(tmp)
+  result = d.applyBytes(consume)
 
 proc serialize*[S: Serializer; E: OrdinalEnum](s: var S; x: E) {.raises: SerdeFailure.} =
   ## Write the enum member as its `$` string, not an ordinal.
@@ -129,9 +141,10 @@ proc enumMember[E: OrdinalEnum](name: openArray[char]): E {.raises: SerdeFailure
     if name == $member: return member
   reject(invalidValue, "unknown enum value")
 
-proc deserialize*[D: Deserializer; E: OrdinalEnum](d: var D; t: typedesc[E]): E {.untyped, raises: SerdeFailure.} =
+proc deserialize*[D: Deserializer; E: OrdinalEnum](d: var D; t: typedesc[E]): E {.raises: SerdeFailure.} =
   ## Match an enum member's `$` string exactly or reject with `invalidValue`.
-  result = closed(readChars[D, E])(d, enumMember[E])
+  proc match(name: openArray[char]): E {.raises: SerdeFailure.} = enumMember[E](name)
+  result = d.applyChars(match)
 
 # Fixed-size products use sequence framing, including named tuples. Require
 # each slot and reject surplus elements before attempting to decode them.

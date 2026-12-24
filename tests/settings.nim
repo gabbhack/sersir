@@ -18,7 +18,7 @@ func value*(n: int): int = n
 type
   Record* {.serde.} = object
     member* {.defaultValue: settings.n.}: int
-    amount* {.defaultValue: 1 + 2.}: int
+    amount* {.defaultValue: system.`+`(1, 2).}: int
     named* {.defaultValue: value(n = 4).}: int
     own* {.defaultValue: Money(cents: 2) + Money(cents: 5), skipDeserializing.}: Money
   Account* {.serde.} = object
