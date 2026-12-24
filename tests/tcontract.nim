@@ -1,6 +1,6 @@
 ## The minimal adapter contract does not load the generator or standard codecs.
 import sersir/protocol
-when SersirProtocolVersion != 2: {.error: "unexpected contract".}
+when SersirProtocolVersion != 3: {.error: "unexpected contract".}
 when declared(serde) or declared(deriveSerde) or declared(encode) or declared(TextSpan) or declared(Result):
   {.error: "non-protocol symbol in adapter contract".}
 
