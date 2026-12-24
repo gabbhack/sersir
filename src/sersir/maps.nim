@@ -50,6 +50,12 @@ proc serialize*[S: Serializer; K: Keyable and Serializable[S]; T: Serializable[S
     s.endMap()
   else: noMap()
 
+# Keep lookup and insertion bound to std/tables while the element codec stays
+# open. Even tables.`[]=`[K, T](...) admits model overloads at instantiation.
+const ssTableAnchor = 0
+template tableLookup(inst, anchor, t, key: typed): bool {.plugin: "plugin/tableops".}
+template tableStore(inst, anchor, t, key, value: typed) {.plugin: "plugin/tableops".}
+
 proc deserialize*[D: Deserializer; K: Keyable and Deserializable[D]; T: Deserializable[D]](
     d: var D; t: typedesc[Table[K, T]]): Table[K, T] {.raises: SerdeFailure.} =
   ## Reject duplicate keys before decoding the repeated value.
@@ -62,8 +68,8 @@ proc deserialize*[D: Deserializer; K: Keyable and Deserializable[D]; T: Deserial
       of ByName(name):
         atPath(name):
           let key = K(name)
-          if tables.contains(result, key): reject(duplicateField, "duplicate key")
-          discard tables.hasKeyOrPut(result, key, deserialize(d, T))
+          if tableLookup((D, ), ssTableAnchor, result, key): reject(duplicateField, "duplicate key")
+          tableStore((D, ), ssTableAnchor, result, key, deserialize(d, T))
       of ByIndex(i): reject(invalidValue, "expected a named field")
     d.closeRecord()
   elif D is MapDeserializer:
@@ -75,10 +81,10 @@ proc deserialize*[D: Deserializer; K: Keyable and Deserializable[D]; T: Deserial
         var key: K
         atPath("key"):
           key = deserialize(d, K)
-          if tables.contains(result, key): reject(duplicateField, "duplicate key")
+          if tableLookup((D, ), ssTableAnchor, result, key): reject(duplicateField, "duplicate key")
         atPath("value"):
           d.nextValue(PairPosition(i))
-          discard tables.hasKeyOrPut(result, key, deserialize(d, T))
+          tableStore((D, ), ssTableAnchor, result, key, deserialize(d, T))
       system.inc i
     d.closeMap()
   else: noMap()
