@@ -156,7 +156,7 @@ const DefaultDecodeLimits* = DecodeLimits()
   ## stricter defaults: start from `DefaultPostcardLimits` to retain its total
   ## item ceiling.
 
-proc checkLimits*(limits: DecodeLimits) {.raises: SerdeFailure.} =
+func checkLimits*(limits: DecodeLimits) {.raises: SerdeFailure.} =
   ## Reject negative limits with `invalidValue`, even on empty input. Zero allows only zero.
   if limits.maxDepth < 0 or limits.maxItems < 0 or limits.maxTotalItems < 0 or
       limits.maxStringBytes < 0 or limits.maxBinaryBytes < 0 or limits.maxInputBytes < 0:

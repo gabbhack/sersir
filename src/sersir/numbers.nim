@@ -20,7 +20,7 @@ proc writeUInt[S: Serializer](s: var S; n: uint64) {.inline, raises: SerdeFailur
   if n > uint64(high(int64)): reject(outOfRange, "integer outside signed wire range")
   s.writeInt(int64(n))
 
-proc unsignedValue[I: SomeUnsignedInt](n: uint64; t: typedesc[I]): I {.inline, raises: SerdeFailure.} =
+func unsignedValue[I: SomeUnsignedInt](n: uint64; t: typedesc[I]): I {.inline, raises: SerdeFailure.} =
   if n > uint64(high(I)): reject(outOfRange, "integer outside destination range")
   result = I(n)
 
@@ -37,10 +37,10 @@ proc deserialize*[D: Deserializer; I: SomeUnsignedInt](d: var D; t: typedesc[I])
   ## Use `readUInt` if available. Reject negative or overflowing values.
   result = unsignedValue(d.readUInt(), I)
 
-proc writeFloat[S: Serializer; F: SomeFloat](s: var S; x: F) {.raises: SerdeFailure.} =
+func writeFloat[S: Serializer; F: SomeFloat](s: var S; x: F) {.raises: SerdeFailure.} =
   reject(unsupportedValue, "format cannot write a float")
 
-proc readFloat[D: Deserializer; F: SomeFloat](d: var D; t: typedesc[F]): F {.raises: SerdeFailure.} =
+func readFloat[D: Deserializer; F: SomeFloat](d: var D; t: typedesc[F]): F {.raises: SerdeFailure.} =
   reject(unsupportedValue, "format cannot read a float")
 
 proc serialize*[S: Serializer; F: SomeFloat](s: var S; x: F) {.raises: SerdeFailure.} =
