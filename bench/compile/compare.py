@@ -8,6 +8,7 @@ from collections import defaultdict
 from pathlib import Path
 from statistics import median
 
+from run import PINS
 from summary import load
 
 
@@ -28,11 +29,17 @@ def display(key, before, after):
 
 def verify_settings(a, b):
     a, b = a.copy(), b.copy()
+    for meta in (a, b):
+        pins = meta.get('pins')
+        if not isinstance(pins, dict) or not all(isinstance(pins.get(k), str) and pins[k] for k in PINS):
+            raise ValueError('Missing revision pin')
     pair = {'before': a['pins'], 'after': b['pins']}
     for meta in (a, b):
         meta.pop('date')
-        if 'pair' in meta:
-            if meta['pair'] != pair:
+        if 'pair' in meta or 'run_id' in meta:
+            if not isinstance(meta.get('run_id'), str) or not meta['run_id']:
+                raise ValueError('Missing paired run identifier')
+            if meta.get('pair') != pair:
                 raise ValueError('Not the configured before/after pair')
             meta.pop('pins')
         else:

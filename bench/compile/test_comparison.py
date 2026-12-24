@@ -32,6 +32,11 @@ class Settings(unittest.TestCase):
         with self.assertRaises(ValueError):
             compare.verify_settings(a, b)
         a['pair'] = b['pair'] = sources
+        with self.assertRaises(ValueError):
+            compare.verify_settings(a, b)  # legacy metadata cannot prove pairing
+        a['run_id'] = b['run_id'] = 'study-1'
+        with self.assertRaises(ValueError):
+            compare.verify_settings(a, dict(b, run_id='study-2'))
         compare.verify_settings(a, b)
         for other in (dict(b, jobs=1), dict(b, pins=a['pins']), dict(b, pair={})):
             with self.assertRaises(ValueError):
@@ -40,10 +45,31 @@ class Settings(unittest.TestCase):
             compare.verify_settings(b, a)
 
     def test_shared_adapters(self):
-        a = dict(date='1', pins=dict(sersir='old', sersir_json='same'))
-        b = dict(date='2', pins=dict(sersir='new', sersir_json='same'))
+        a = dict(date='1', pins=dict(sersir='old', sersir_json='same', sersir_msgpack='same'))
+        b = dict(date='2', pins=dict(sersir='new', sersir_json='same', sersir_msgpack='same'))
         compare.verify_settings(a, b)
         self.assertIn('sersir', a['pins'])
+
+    def test_required_pins(self):
+        meta = dict(date='1', pins=run.PINS)
+        for missing in run.PINS:
+            bad = dict(meta, pins=run.PINS.copy())
+            del bad['pins'][missing]
+            for first, second in ((meta, bad), (bad, meta), (bad, bad)):
+                with self.assertRaisesRegex(ValueError, 'Missing revision'):
+                    compare.verify_settings(first, second)
+
+    def test_mixed_rss_units(self):
+        profile = """--- nifmake profile ---
+    nimsem   0.100s  (1 invocations)  peak 24 MiB (app.s.nif), avg 10 MiB
+  concurrent RSS: 49 MiB (upper bound, 2 jobs live)
+    nimsem   0.200s  (1 invocations)  peak 1.5 GiB (other.s.nif), avg 22 MiB
+  concurrent RSS: 2.0 GiB (upper bound, 1 jobs live)
+    nimsem   0.100s  (1 invocations)  peak 999 MiB (last.s.nif), avg 22 MiB
+  concurrent RSS: 999 MiB (upper bound, 1 jobs live)
+nifmake-report nimsem=3 total=3"""
+        row = run.profile(profile)
+        self.assertEqual((row['nimsem_mib'], row['rss_bound_mib']), (1536, 2048))
 
     def test_profile(self):
         profile = '''--- nifmake profile ---

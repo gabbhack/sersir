@@ -17,6 +17,7 @@ import subprocess as sp
 import tarfile
 import tempfile
 import time
+import uuid
 from collections import Counter
 from pathlib import Path
 
@@ -62,7 +63,7 @@ def export_sources(work, roots, paths=('src', 'tests'), pins=PINS):
             files.extractall(work / key, filter='data')
 
 
-def setup(args, work, pins, pair=None):
+def setup(args, work, pins, pair=None, run_id=None):
     compiler = pinned_compiler()
     export_sources(work, vars(args), pins=pins)
     cmd = [str(compiler), '--silentMake', '--profile', '--report',
@@ -82,9 +83,17 @@ def setup(args, work, pins, pair=None):
                 suite=args.suite, cases=args.cases, backends=args.backends, jobs=args.jobs,
                 seed=args.seed, reps=args.reps)
     if pair:
-        meta['pair'] = pair
+        meta.update(pair=pair, run_id=run_id)
     (args.out / 'meta.json').write_text(json.dumps(meta, indent=2) + '\n')
     return cmd
+
+
+# nifmake switches from integer MiB to one-decimal GiB at 1024 MiB.
+RSS = r'(\d+(?:\.\d+)?) (MiB|GiB)\b'
+
+
+def mib(value, unit):
+    return float(value) * (1024 if unit == 'GiB' else 1)
 
 
 def profile(log, tools=TOOLS):
@@ -109,11 +118,11 @@ def profile(log, tools=TOOLS):
     # adds per-command maxima for overlapping jobs; it isn't a measured peak.
     result = {col: stats[col] for tool in tools for col in (tool, tool + '_n')}
     peaks = Counter()
-    for tool, mib in re.findall(r'^    (\w+) +[\d.]+s +\(\d+ invocations\) +peak (\d+) MiB', log, re.M):
-        peaks[tool] = max(peaks[tool], int(mib))
+    for tool, value, unit in re.findall(r'^    (\w+) +[\d.]+s +\(\d+ invocations\) +peak ' + RSS, log, re.M):
+        peaks[tool] = max(peaks[tool], mib(value, unit))
     result.update({tool + '_mib': peaks[tool] for tool in tools})
-    bounds = re.findall(r'^  concurrent RSS: (\d+) MiB', log, re.M)
-    result['rss_bound_mib'] = max(map(int, bounds), default=0)
+    bounds = re.findall(r'^  concurrent RSS: ' + RSS, log, re.M)
+    result['rss_bound_mib'] = max((mib(*entry) for entry in bounds), default=0)
     return result
 
 
@@ -355,11 +364,14 @@ def run(args):
     with ExitStack() as stack:
         runners = []
         versions = revisions(args, args.paired)
+        # Revision tuples identify the experiment, not the invocation.
+        pair = versions if args.paired else None
+        run_id = uuid.uuid4().hex if args.paired else None
         for name, pins in versions.items():
             config = argparse.Namespace(**dict(vars(args), out=args.out / name))
             config.out.mkdir(parents=True)
             tmp = stack.enter_context(tempfile.TemporaryDirectory(prefix='sersir-'))
-            cmd = setup(config, Path(tmp), pins, versions if args.base_json_ref else None)
+            cmd = setup(config, Path(tmp), pins, pair, run_id)
             runners.append((tmp, stack.enter_context(closing(trials(config, cmd)))))
         for rep in range(args.reps + 1):  # zero primes both runs
             for tmp, runner in (runners if rep % 2 else reversed(runners)):
