@@ -22,19 +22,19 @@ From the harness checkout, not a checkout of the older library:
 ```bash
 # If needed: source tools/nimony.sh pinned
 b=bench/compile
-python3 "$b/test_memory.py"
+"$b/study.sh" test
 # Optional: run only the correctness gate on a subset. Use fresh output names.
-python3 "$b/memory.py" "$b/out/check" --backends n --managers arc yrc --check-only
+"$b/study.sh" memory "$b/out/check" --backends n --managers arc yrc --check-only
 # Reference run. Replace 8 with an available logical CPU, or omit --cpu.
-python3 "$b/memory.py" "$b/out/result" --cpu 8 --setup-jobs 3 --jobs 4 \
+"$b/study.sh" memory "$b/out/result" --cpu 8 --setup-jobs 3 --jobs 4 \
   --ops 100000 --build-reps 3 --reps 5 --seed 403
-python3 "$b/memory_report.py" "$b/out/result" > "$b/out/tables.md"
+"$b/study.sh" memory-report "$b/out/result" > "$b/out/tables.md"
 ```
 
 Defaults cover `c n` × `atomicArc arc orc yrc`. `--setup-jobs` overlaps only
 untimed setup. Use an idle host. Run the package suites separately before
 collecting a baseline; the review archive includes their exact wrapper and
-logs. Do not mix in legacy `runtime.py` samples: those time instrumented
+logs. Do not mix in legacy `study.sh runtime` samples: those time instrumented
 builds, use other pins and report different units of work.
 
 To compare two **complete** revision sets, pass `--paired`. Both sets default
@@ -43,10 +43,10 @@ to the table above. Override either or both with `--[base-]core-ref`,
 (CI-only differences) using shorter batches:
 
 ```bash
-python3 "$b/memory.py" "$b/out/paired" --paired \
+"$b/study.sh" memory "$b/out/paired" --paired \
   --base-core-ref 129a500 --base-json-ref 29bfb01 --base-msgpack-ref 24eaf24 \
   --backends n --managers arc --setup-jobs 3 --cpu 8 --ops 1000 --reps 2 --build-reps 1
-python3 "$b/memory_report.py" "$b/out/paired"
+"$b/study.sh" memory-report "$b/out/paired"
 ```
 
 Each side uses the same harness files, not its own benchmark code. Pairs
@@ -67,7 +67,7 @@ counts. Only the complete call sites differ (`case` or `try`).
   mode, including no-op builds. The host plugin isn't the consumer under test.
 - Build **all** selected debug, stock `-d:release` and counted release apps
   and run `check` before sampling. Nonzero exits, wrong output, unexpected
-  phase jobs or residual occupied heap abort the run. `memory_report.py`
+  phase jobs or residual occupied heap abort the run. `study.sh memory-report`
   checks metadata, counter controls, dependencies, profiles, command coverage,
   preflight and sample transcripts, counts, checksums and metric separation.
 - [Fixtures](mm/fixtures.nim): `core` uses the in-tree Packed test adapter;

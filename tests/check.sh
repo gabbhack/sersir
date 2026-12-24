@@ -8,6 +8,8 @@ case "${1:-}" in
   *) echo "usage: $0 [--check-only]" >&2; exit 2 ;;
 esac
 compiler=${NIMONY:-nimony}
+# Exercise the offline evidence validators on synthetic inputs only.
+if ! "$semantic"; then bench/compile/study.sh test; fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 run() { "$compiler" --silentMake --path:"$PWD/src" --path:"$PWD/tests" --nimcache:"$tmp/cache" "$@"; }
