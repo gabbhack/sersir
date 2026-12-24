@@ -21,6 +21,7 @@ import uuid
 from collections import Counter
 from pathlib import Path
 
+import plugin_bif
 from cases import DIRECTIONS, PROBES, PROJECTS, SCALE, formats, project, scale
 
 HERE = Path(__file__).resolve().parent
@@ -139,10 +140,10 @@ def memos():
 
 def op(f):
     data = f.with_suffix('').with_suffix('.in.nif').read_bytes()
-    for name in OPS:
-        if name.encode() in data:
-            return name
-    raise ValueError(f'Unrecognized plugin input for {f}')
+    name = plugin_bif.header(data, request=True)
+    if name not in OPS:
+        raise ValueError(f'Unrecognized plugin input for {f}: {name!r}')
+    return name
 
 
 def outputs(paths):
@@ -152,9 +153,10 @@ def outputs(paths):
         column = OPS[op(f)]
         payload = f.read_bytes()
         counts['out_bytes'] += len(payload)
-        if b'needtypes' in payload:
+        tag = plugin_bif.header(payload)
+        if tag == b'needtypes':
             counts['need'] += 1
-        elif b'deferexpansion' in payload:
+        elif tag == b'deferexpansion':
             counts['defer'] += 1
         else:
             counts[column] += 1
@@ -254,7 +256,7 @@ def scaling(case, seed, measure, rng, frontend):
             suffix = 'Flag' if phase == 'flags' else 'Body'
             evict = {f for f in new if op(f).endswith(suffix)}
         elif phase == 'need':
-            evict = {f for f in new if b'needtypes' in f.read_bytes()}
+            evict = {f for f in new if plugin_bif.header(f.read_bytes()) == b'needtypes'}
         else:
             evict = new if phase == 'miss' else set()
         for path in evict:
