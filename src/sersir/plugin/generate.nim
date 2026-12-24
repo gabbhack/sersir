@@ -689,14 +689,15 @@ proc arguments(c: var Code; m: Layout; items: seq[string]; active: seq[int]; par
                fields: var seq[string]) =
   # Build only active records, directly in the enclosing constructor.
   for member in m.records[parent].members:
-    let i = member.index
-    if member.nested:
+    case member
+    of NestedRecord(i):
       template f: Field = m.records[i].field
       if f.gate notin active: continue
       var args: seq[string] = @[]
       c.arguments(m, items, active, i, args)
       fields.add c.name(f) & ": " & c.slot(f.decl.typ) & "(" & args.join(", ") & ")"
-    elif items[i] != "": fields.add c.name(m.fields[i]) & ": " & items[i]
+    of LeafField(i):
+      if items[i] != "": fields.add c.name(m.fields[i]) & ": " & items[i]
 
 proc finish(c: var Code; m: Layout; model: string; indent: int; items: seq[string];
             active: seq[int]; tags: seq[string]) =
