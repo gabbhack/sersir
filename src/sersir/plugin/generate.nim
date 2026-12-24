@@ -17,6 +17,9 @@ type Code = object
   scope: seq[tuple[name: string, previous: SymId]]
   inBody: bool
 
+proc `=copy`(dest: var Code; src: Code) {.error.}
+proc `=dup`(src: Code): Code {.error.}
+
 proc slot(c: var Code; n: NifCursor; depth = 0; skeleton = false): string =
   result = "ssNif" & $c.slots.len
   c.slots.add (node: n, depth: depth, skeleton: skeleton)
@@ -89,9 +92,9 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
     of "convertValue": libraryCall("convertValue")
     of "selfConversion": libraryCall("selfConversion")
     of "absentOnly": libraryCall("absentOnly")
-    of "emptySlots": dest.bindSym "emptySlots"
     of "supplied": dest.bindSym "supplied"
     of "requireFields": dest.bindSym "requireFields"
+    of "peekTag": dest.bindSym "peekTag"
     of "takeReady": dest.bindSym "takeReady"
     of "emptySlot": libraryCall("emptySlot")
     of "filled": libraryCall("filled")
@@ -279,13 +282,13 @@ proc writeRecord(c: var Code; m: Layout; tag = "") =
     if choice.tag < 0:
       c.select(choice, "ssObj", 2)
       continue
-    let tag = m.fields[choice.tag]
-    c.line(2, "if " & gate(tag.gate) & ":")
-    c.select(choice, c.access(m, tag), 4)
+    template tagField: Field = m.fields[choice.tag]
+    c.line(2, "if " & gate(tagField.gate) & ":")
+    c.select(choice, c.access(m, tagField), 4)
     if m.tagPrefix:
       c.line(4, "when not (typeof(ssWriter) is NamedFields):")
-      c.line(6, "atPath(" & c.literal(tag.output) & "):")
-      c.writeValue(m, tag, 8)
+      c.line(6, "atPath(" & c.literal(tagField.output) & "):")
+      c.writeValue(m, tagField, 8)
   # Static layouts need neither a counting pass nor runtime inclusion flags.
   var fixed = m.choices.len == 0
   let first = ord(tag != "")
@@ -353,7 +356,7 @@ proc cycleGuard(c: var Code; path: ForwardPath; m: Layout; writing: bool): strin
   else: test.add "true"
   test.add repeat(" else: false)", path.steps.len)
   if path.optional: return test
-  let first = path.steps[0]
+  template first: Field = path.steps[0]
   let direction = if writing: "serialize" else: "deserialize"
   let msg = c.literal("sersir: transparent cannot forward to itself on " & first.opts.label & " (" & direction & " cycle)")
   c.line(2, c.slot(parseStmt("when " & test & ": {.error: " & msg & ".}", first.decl.name.info), skeleton = true))
@@ -361,7 +364,7 @@ proc cycleGuard(c: var Code; path: ForwardPath; m: Layout; writing: bool): strin
 
 proc emitWriter(c: var Code; schema: Schema; path: ForwardPath) =
   if schema.opts.transparent:
-    let m = schema.layouts[0]
+    template m: Layout = schema.layouts[0]
     discard c.cycleGuard(path, m, true)
     c.writeValue(m, m.fields[schema.participant], 2)
     return
@@ -506,6 +509,9 @@ type ReadPlan = object
   indexed: seq[string]
   offsets: seq[string]
 
+proc `=copy`(dest: var ReadPlan; src: ReadPlan) {.error.}
+proc `=dup`(src: ReadPlan): ReadPlan {.error.}
+
 proc scalarKey(t: NifCursor): string =
   # Compare closed builtin types only. Do not equate aliases by spelling,
   # drop foreign attributes, or move managed values out of array elements.
@@ -582,12 +588,12 @@ proc readPrefix(c: var Code; m: Layout; count: int) =
   c.line(2, "when not (typeof(ssReader) is NamedFields):")
   for i in 1 .. m.gates: c.line(4, "var " & gate(i) & " = false")
   for choice in m.choices:
-    let f = m.fields[choice.tag]
+    template f: Field = m.fields[choice.tag]
     let key = c.literal(f.inputs[0])
     c.line(4, "if " & gate(f.gate) & ":")
     c.line(6, "atPath(" & key & "):")
     c.readValue(f, value(choice.tag), 8)
-    c.select(choice, "takeField(" & value(choice.tag) & ", " & key & ")", 6)
+    c.select(choice, "peekTag(" & value(choice.tag) & ", " & key & ")", 6)
   # Even a closed default(array) can call client default(int) for each element.
   c.line(4, "var ssPositions = [" & repeat("0, ", count) & "]")
   c.line(4, "ssCount = 0")
@@ -685,7 +691,7 @@ proc arguments(c: var Code; m: Layout; items: seq[string]; active: seq[int]; par
   for member in m.records[parent].members:
     let i = member.index
     if member.nested:
-      let f = m.records[i].field
+      template f: Field = m.records[i].field
       if f.gate notin active: continue
       var args: seq[string] = @[]
       c.arguments(m, items, active, i, args)
@@ -711,7 +717,7 @@ proc construct(c: var Code; m: Layout; model: string; indent, start: int;
   # Select before constructing. A constant label is required when the
   # constructor also supplies branch members; never switch a live object.
   for i in start ..< m.choices.len:
-    let choice = m.choices[i]
+    template choice: Choice = m.choices[i]
     if choice.tag < 0:
       let selected = c.infer(m, choice, indent)
       c.line(indent, "case " & selected)
@@ -720,7 +726,7 @@ proc construct(c: var Code; m: Layout; model: string; indent, start: int;
         c.construct(m, model & "." & c.slot(arm.labels[0]), indent+2, i+1, active & @[arm.id], tags, prepared)
       c.line(indent, "else: reject(invalidValue, \"missing branch evidence\")")
       return
-    let f = m.fields[choice.tag]
+    template f: Field = m.fields[choice.tag]
     if f.gate notin active: continue
     let selector = if prepared.len != 0: prepared[choice.tag]
                    elif f.opts.untagged: c.infer(m, choice, indent)
@@ -777,7 +783,7 @@ proc constructIndependent(c: var Code; m: Layout; model: string) =
   for f in m.fields: items.add ""
   for choice in m.choices:
     let i = choice.tag
-    let f = m.fields[i]
+    template f: Field = m.fields[i]
     let tag = "ssTag" & $i
     items[i] = tag
     for arm in choice.arms: c.line(2, "var " & gate(arm.id, "ssActive") & " = false")
@@ -843,7 +849,9 @@ proc readRecord(c: var Code; schema: Schema; m: Layout; model: string) =
   let p = plan(m)
   for j, group in p.groups:
     let typ = c.slot(m.fields[group[0]].decl.typ)
-    c.line(2, "var ssGroup" & $j & " = emptySlots[" & $group.len & ", " & typ & "]()")
+    # Do not let default(array) call client default(object) on a slot.
+    let empty = "emptySlot(" & typ & "), "
+    c.line(2, "var ssGroup" & $j & " = [" & repeat(empty, group.len) & "]")
   if p.groups.len > 0 and p.groups[0].len != m.fields.len:
     c.line(2, "const ssOffset = [" & p.offsets.join(", ") & "]")
   for i, f in m.fields:
@@ -874,7 +882,7 @@ proc readRecord(c: var Code; schema: Schema; m: Layout; model: string) =
 proc emitReader(c: var Code; schema: Schema; path: ForwardPath) =
   let model = c.slot(schema.model)
   if schema.opts.transparent:
-    let m = schema.layouts[0]
+    template m: Layout = schema.layouts[0]
     let guard = c.cycleGuard(path, m, false)
     c.readValue(m.fields[schema.participant], "", 2, guard)
     var items: seq[string] = @[]

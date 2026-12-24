@@ -2,6 +2,9 @@
 ## copying. The source must stay alive and unchanged for the whole borrow.
 import sersir/borrow
 
+when sizeof(char) != 1 or sizeof(byte) != 1:
+  {.error: "binary text views require one-byte chars and bytes".}
+
 func chars*(data: openArray[byte]): openArray[char] {.readonlyView, establishesBorrow.} =
   ## View the same bytes as characters. This does not validate UTF-8.
   # Nimony has no byte -> char slice conversion. Both elements are one byte;

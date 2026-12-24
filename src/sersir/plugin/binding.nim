@@ -14,6 +14,9 @@ type
   Scope = object
     module, owner, label, role: string
 
+proc `=copy`(dest: var Bindings; src: Bindings) {.error.}
+proc `=dup`(src: Bindings): Bindings {.error.}
+
 proc optModule(): string =
   var marker = createTree()
   marker.bindSym "Opt"

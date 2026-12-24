@@ -37,4 +37,4 @@ proc decode*[D: Decoder; T: Deserializable[D]](d: var D; t: typedesc[T]): T {.ra
   ## callback effects remain visible.
   let value = deserialize(d, T)
   d.finishRead()
-  result = value
+  result = ensureMove(value)

@@ -38,29 +38,29 @@ type FieldSlot[T] = object
   of false: discard
   of true: value: T
 
+proc `=copy`[T](dest: var FieldSlot[T]; src: FieldSlot[T]) {.error.}
+
 func emptySlot*[T](t: typedesc[T]): FieldSlot[T] = FieldSlot[T](ready: false)
 func filled*[T](v: sink T): FieldSlot[T] = FieldSlot[T](ready: true, value: v)
 func present*[T](slot: FieldSlot[T]): bool = slot.ready
 
 # Wide readers check before moving. No default(T), implicit copy, or
 # unchecked branch access, even if assertions are disabled.
-func emptySlots*[N: static[int]; T](): array[N, FieldSlot[T]] {.inline, noinit, nodestroy.} =
-  # Match system.default(array)'s first-write contract, but do not call
-  # an open default(element). Initialize each slot exactly once without
-  # reading or destroying uninitialized memory or calling model code.
-  var i = 0
-  while i < N:
-    result[i] = FieldSlot[T](ready: false)
-    inc i
 func supplied*[T](slot: FieldSlot[T]): bool = slot.ready
 func supplied*[T](slot: FieldSlot[Opt[T]]): bool = true
 
-proc takeReady*[T](slot: sink FieldSlot[T]): T =
-  if slot.ready: result = slot.value
+# An indexed load is not a last use. Swap with a known empty slot. Unlike
+# move(slot) this cannot dispatch to a client default(object) on reset.
+proc takeReady*[T](slot: var FieldSlot[T]): T =
+  var item = FieldSlot[T](ready: false)
+  system.swap(item, slot)
+  if item.ready: result = item.value
   else: panic "missing validated field"
 
-proc takeReady*[T](slot: sink FieldSlot[Opt[T]]): Opt[T] =
-  if slot.ready: result = slot.value
+proc takeReady*[T](slot: var FieldSlot[Opt[T]]): Opt[T] =
+  var item = FieldSlot[Opt[T]](ready: false)
+  system.swap(item, slot)
+  if item.ready: result = item.value
   else: result = none[T]()
 
 proc missing(key: string) {.raises: SerdeFailure, noreturn.} =
@@ -75,6 +75,12 @@ proc requireFields*[T](slots: openArray[FieldSlot[T]]; keys: openArray[string]) 
   while i < slots.len:
     if not slots[i].ready: missing(keys[i])
     inc i
+
+# Positional input inspects the discriminator twice. Borrow the slot for
+# the first pass, before consuming it in the final constructor.
+proc peekTag*[T](slot: FieldSlot[T]; key: string): T {.raises: SerdeFailure.} =
+  if slot.ready: result = slot.value
+  else: missing(key)
 
 proc takeField*[T](slot: sink FieldSlot[T]; key: string): T {.raises: SerdeFailure.} =
   if slot.ready: result = slot.value

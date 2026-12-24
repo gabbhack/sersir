@@ -48,7 +48,7 @@ func source*[T, E](doc: Borrowed[T, E]): openArray[E] {.readonlyView.} =
 
 func borrowed*[E, T](input: openArray[E]; value: sink T): Borrowed[T, E] =
   ## Tie a decoded model to the original input after validating the tail.
-  Borrowed[T, E](input: input, value: value)
+  Borrowed[T, E](input: input, value: ensureMove(value))
 
 proc decodeBorrowed*[E; D: Decoder; T: Deserializable[D]](
     input: openArray[E]; d: var D; t: typedesc[T]): Borrowed[T, E] {.raises: SerdeFailure.} =
@@ -57,7 +57,7 @@ proc decodeBorrowed*[E; D: Decoder; T: Deserializable[D]](
   ## not the mutable cursor. Discard the cursor after failure.
   let value = deserialize(d, T)
   d.finishRead()
-  result = Borrowed[T, E](input: input, value: value)
+  result = Borrowed[T, E](input: input, value: ensureMove(value))
 
 proc readTextSpan[D: Deserializer](d: var D): TextSpan {.raises: SerdeFailure.} =
   reject(unsupportedValue, "format cannot lend text")
