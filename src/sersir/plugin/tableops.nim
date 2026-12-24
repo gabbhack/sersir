@@ -1,8 +1,7 @@
 ## Select only std/tables operations, even when the key or value contributes
-## attached overloads. A private, non-callable first symbol prevents Nimony
-## from using the operation's name for type-bound lookup (as in binding.nim).
+## attached overloads. Use the same compiler-only anchor as binding.nim.
 {.feature: "staticContracts".}
-import plugins, std/tables
+import plugins, std/tables, anchors
 
 proc expand(input: NifCursor): NifBuilder =
   var arg = callArgs(input)
@@ -14,16 +13,17 @@ proc expand(input: NifCursor): NifBuilder =
     if not decl.hasMore: return needTypes(inst.symId)
     if isTypevarDecl(decl): return deferExpansion()
   skip arg
-  let anchor = arg
-  skip arg
   var ops = createTree()
   if pluginName(input) == "tableStore": ops.bindSym "[]="
   else: ops.bindSym "contains"
   result = createTree()
   result.withTree StmtsS, input.info:
+    var anchor = ""
+    ensureAnchor(anchor)
+    result.declareAnchor(anchor, input.info)
     result.withTree CallS, input.info:
       result.withTree CchoiceX, input.info:
-        result.addSubtree anchor
+        result.addSymUse anchor, input.info
         for sym in snapshot(ops).children: result.addSubtree sym
       while arg.hasMore:
         result.addSubtree arg
