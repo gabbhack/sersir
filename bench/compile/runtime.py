@@ -27,6 +27,7 @@ BENCHES = [  # project, fixture, source, defines
     ('sersir_json', 'records', 'records', []),
     ('sersir_postcard', 'postcard', 'records', []),
     ('sersir', 'sequences', 'sequences', []),
+    ('sersir', 'streamwrite', 'streamwrite', []),
 ]
 FLAGS = ['--parallelBuild:4', '-d:release', '-d:nimTypeNames']
 ROW = re.compile(r'([^\t]+)\t(\d+) ns/op\t(\d+) allocations / (\d+) ops\tchecksum=(\d+)')
@@ -134,7 +135,7 @@ def main():
             # Supply identical fixtures even when the measured checkout predates them.
             if 'json' in args.fixtures:
                 (root / 'sersir/bench/readers.nim').write_text(fixtures())
-            for name in ('traversal', 'sequences'):
+            for name in ('traversal', 'sequences', 'streamwrite'):
                 if name in args.fixtures:
                     shutil.copyfile(Path(__file__).with_name(name + '.nim'), root / 'sersir/bench' / (name + '.nim'))
             digests = inputs(root, benches)
