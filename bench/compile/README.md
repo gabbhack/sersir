@@ -13,10 +13,10 @@ paired deltas and generated sizes.
 
 Use the [memory manager matrix](memory.md) for the **0.4a.3 vs 0.4b**
 [comparison](propagation.md). It pairs complete revision triplets and keeps
-stock timings separate from counters. The single-protocol runners below
-require **one protocol on both sides**. The historical defaults target Protocol 2.
-For Protocol 3 set `--core-ref`, `--json-ref` and `--msgpack-ref` together and
-use a matching `--base-ref` for paired runs. For 0.2–0.4a.3 use the old harness.
+stock timings separate from counters. The runners below keep adapter revisions fixed unless
+you explicitly [pair two compatible sets](#compare-protocol-versions). The historical
+defaults target Protocol 2. For Protocol 3 set `--core-ref`, `--json-ref` and
+`--msgpack-ref` together and use a matching `--base-ref` for paired runs. For 0.2–0.4a.3 use the old harness.
 
 ## Compare revisions
 
@@ -33,7 +33,7 @@ Use a fresh directory under ignored `bench/compile/out/` for each run. Fetch
 b=bench/compile
 mkdir -p "$b/out"
 out=$(mktemp -d "$b/out/run.XXXXXXXX")
-refs=(--base-ref 04bd9c8718e2cd415cfd23434e9f70331131fe33 --core-ref HEAD)
+refs=(--base-ref 04bd9c8718e2cd415cfd23434e9f70331131fe33 --core-ref 0377f7d)
 reps=3
 python3 "$b/run.py" project "$out/build" --paired "${refs[@]}" --cases plain both --reps "$reps"
 python3 "$b/summary.py" "$out/build/after" --cols ms mad low high
@@ -43,7 +43,7 @@ python3 "$b/compare.py" "$out/runtime"
 ```
 
 `--paired` primes independent trees and alternates the order of whole
-repetitions. `runtime.py` always pairs revisions. Both sides use the same
+repetitions. `runtime.py` always pairs revisions. By default both sides use the same
 adapter commits. Replay with the full commit IDs from `meta.json` rather
 than moving refs. Defaults:
 
@@ -63,6 +63,71 @@ traversal and generated reader fixtures. Each time is the median of seven
 batches; operation and allocation counts cover all seven. These are
 [instrumented release builds](#measurements).
 
+## Smoke-test Protocol 3
+
+The pinned integration job uses the commits actually checked out for the core
+and both sibling adapters, not the historical defaults. To repeat it from
+the core root with matching Protocol 3 checkouts:
+
+```bash
+b=bench/compile
+out=$(mktemp -d)
+python3 "$b/run.py" project "$out/project" --backends check --reps 1 \
+  --core-ref HEAD --json-ref HEAD --msgpack-ref HEAD \
+  --cases json mp both test-json test-mp
+python3 "$b/summary.py" "$out/project" --cols new_out need defer binding stdops
+```
+
+This checks the warm-up, plugin answers and sample completeness, not elapsed
+time. The order page exercises `Opt`; `test-mp` also decodes tables. Use C
+and native separately to check the resulting programs.
+
+## Compare protocol versions
+
+Resolve each source set as a unit. This historical example matches an early
+Protocol 3 candidate against Protocol 2. Use the same `b` and a fresh `out`
+as above; choose an available logical CPU for `taskset`. Postcard requires a
+sibling clone or `--sersir-postcard PATH`. The other fixtures do not need
+that checkout.
+
+```bash
+cpu=14
+base=(--base-ref 0377f7d --base-json-ref 43afa65 --base-msgpack-ref f3eee91)
+rc=(--core-ref e13a887 --json-ref fdf7c3f --msgpack-ref 6d0e572)
+post=(--base-postcard-ref eed529c --postcard-ref af44a76)
+python3 "$b/run.py" project "$out/project" --paired "${base[@]}" "${rc[@]}" \
+  --cases plain both --backends c n --jobs 4 --reps 5
+python3 "$b/run.py" scale "$out/scale" --paired "${base[@]}" "${rc[@]}" \
+  --cases flat1 flat16 flat64 wide128 choices8 mixed64 depth8 both16 --backends check --jobs 4 --reps 5
+python3 "$b/compare.py" "$out/project/before" "$out/project/after"
+python3 "$b/compare.py" "$out/scale/before" "$out/scale/after" --phase first --column nimsem_mib
+python3 "$b/runtime.py" "$out/run" "${base[@]}" "${rc[@]}" "${post[@]}" \
+  --cpu "$cpu" --reps 8 --compare-allocations \
+  --fixtures sequences postcard core owned-keys slice-keys mp hotpaths records traversal json streamwrite
+python3 "$b/compare.py" "$out/run"
+python3 "$b/runtime.py" "$out/scan" --base-ref e13a887 "${rc[@]}" \
+  --cpu "$cpu" --reps 8 --after-scan fast --fixtures hotpaths records streamwrite
+python3 "$b/compare.py" "$out/scan"
+```
+
+- Both compile metadata files record the **ordered pair**, run ID and arm.
+  The comparator rejects unrelated runs, reversed or repeated arms and different settings.
+  Keep adapter commits fixed to attribute changes to one core commit.
+- `runtime.py` checks hashes of the benchmark sources, timer and counter on both
+  sides. The format implementation and test adapter may differ. Use
+  `--compare-allocations` only to report stable differences between arms;
+  operation counts, checksums and within-arm allocation counts must still match.
+  These checks are not a substitute for wire fixtures or the release matrix.
+- `sequences` reads 8 and 1024 integers in all three formats. `streamwrite`
+  verifies every byte before timing a fresh JSON string stream per document;
+  lengths include quotes and straddle the 4096-byte buffer boundary. The counts
+  include the stream itself. `--after-scan fast` selects the optional JSON
+  scanner only on the second arm; `words` additionally disables SIMD. Use
+  the same source revisions for this control and make sure they support the flags.
+- Run memory-manager comparisons separately with `memory.py`. The timers above
+  use an instrumented allocator. Run the evidence tests with
+  `python3 -m unittest discover -s bench/compile -p 'test_*.py'`.
+
 ## Build costs
 
 Use the variables above. For a single revision, omit `--paired` and
@@ -72,8 +137,8 @@ Use the variables above. For a single revision, omit `--paired` and
 python3 "$b/run.py" scale "$out/scale" --paired "${refs[@]}" --reps "$reps" \
   --cases flat1 flat16 wide16 wideread128 mixed64 choices8
 python3 "$b/compare.py" "$out/scale/before" "$out/scale/after" --phase first --column sem_bytes
-python3 "$b/run.py" cold "$out/cold" --core-ref HEAD --reps "$reps"
-python3 "$b/run.py" probe "$out/probe" --core-ref HEAD --reps "$reps"
+python3 "$b/run.py" cold "$out/cold" --core-ref 0377f7d --reps "$reps"
+python3 "$b/run.py" probe "$out/probe" --core-ref 0377f7d --reps "$reps"
 python3 "$b/summary.py" "$out/cold" "$out/probe"
 ```
 
@@ -150,7 +215,11 @@ control does not measure runtime or link time.
 
 `run.py` and `runtime.py` write `meta.json` and `raw.csv`. Compile runs include
 tool hashes, command, machine, one row per timed compiler invocation and `logs/` with the
-original profiles. `summary.py` rejects missing or duplicate compile samples.
+original profiles. Both halves of a `--paired` compilation must come from the
+same invocation (matching `run_id` and ordered `pair` pins), in `before`,
+`after` arm order even for identical revisions. Regenerate older paired
+metadata without a run ID or arm. Two standalone runs still support comparison
+with fixed adapters. All three source revisions are required. `summary.py` rejects missing or duplicate compile samples.
 `compare.py` checks compile settings, tools and adapter revisions or, for
 runtime pairs, repetitions, operations, checksums and allocation counts.
 Statistics: median, median absolute deviation (`mad`), minimum and maximum.
@@ -162,13 +231,23 @@ No trimming. Change = after / before − 1.
   `_n` is the invocation count. These times overlap; **do not sum to wall**.
   `--report` alone omits stdlib jobs. `pluginbuild` includes nested validation
   and host compilation; plugin execution is inside `nimsem`.
+- `<tool>_mib`: maximum reported RSS for one command of that kind across
+  the outer DAGs (MiB, not cumulative; GiB converted at the precision reported by nifmake). `rss_bound_mib` is the maximum
+  **upper bound** computed by nifmake from overlapping jobs, not an observed
+  peak for the whole process tree. Zero means no peak was reported.
 - `new_out` / `out_bytes`: new or rewritten top-level plugin answers, not
-  requests, cache hits or an exact process trace. The pinned BIF string pool
-  identifies `needtypes` (`need`), `deferexpansion` (`defer`), final `flag`,
-  `derive`, `binding`, `read` and `write` answers. `body_bytes` covers only
-  final read/write answers. `sem_bytes`: main `.s.nif` bytes, **not** total
-  project size or executable size. These counters are specific to these inputs
-  and compiler; paths and source locations can affect byte counts.
+  requests, cache hits or an exact process trace. The driver reads the first
+  `stmts` identifier in a BIF v5 request and the root tag of its reply,
+  skipping the `unusedname` and `dependency` sidecars. Names in arguments
+  and nested expressions cannot select an operation or change cache eviction.
+  Counters distinguish `needtypes` (`need`), `deferexpansion` (`defer`), final `flag`,
+  `marker`, `derive`, `binding`, `key_literal`, `read`, `write` and `stdops`
+  answers. `stdops` counts completed `optSome`, `tableLookup` and `tableStore`
+  calls, not `need` or `defer` replies. `binding` is only `ssBindExpr` and
+  `ssCheckBinding`. `body_bytes` covers only final read/write answers.
+  `sem_bytes`: main `.s.nif` bytes, **not** total project size or executable
+  size. These counters are specific to these inputs and compiler; paths and
+  source locations can affect byte counts.
 
 ## Measurements
 
