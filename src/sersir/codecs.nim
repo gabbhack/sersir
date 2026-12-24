@@ -83,7 +83,11 @@ proc serialize*[S: Serializer](s: var S; x: seq[byte]) {.raises: SerdeFailure.} 
 
 proc serialize*[S: Serializer; T: Serializable[S]](s: var S; x: seq[T]) {.raises: SerdeFailure.} =
   ## Write the exact sequence length and elements. A `seq[byte]` prefers native bytes.
-  sequenceWriter[S, T]()(s, seqView(x))
+  # Supplying [S, T] explicitly bypasses the single-parameter byte overload.
+  when T is byte:
+    serialize(s, x)
+  else:
+    sequenceWriter[S, T]()(s, seqView(x))
 
 # Resolve add before a model-owned T participates in overload lookup.
 # A sink takes ownership of the fresh item; grow would duplicate it.
@@ -108,13 +112,16 @@ proc deserialize*[D: Deserializer; T: Deserializable[D]](d: var D; t: typedesc[s
     {.raises: SerdeFailure.} =
   ## Build an owned sequence. Do not preallocate from an untrusted count.
   ## Element failures include the zero-based index.
-  let append = seqAppender[T]()
-  result = emptySeq[T]()
-  let count = d.openSeq()
-  while d.nextElement(ElementPosition(seqLen(result)), count):
-    atPath(indexName(seqLen(result))):
-      (block: append)(result, deserialize(d, T))
-  d.closeSeq()
+  when T is byte:
+    result = deserialize(d, seq[T])
+  else:
+    let append = seqAppender[T]()
+    result = emptySeq[T]()
+    let count = d.openSeq()
+    while d.nextElement(ElementPosition(seqLen(result)), count):
+      atPath(indexName(seqLen(result))):
+        (block: append)(result, deserialize(d, T))
+    d.closeSeq()
 
 proc applyChars[D: Deserializer; R](d: var D;
     consume: proc (text: openArray[char]): R {.raises: SerdeFailure.}): R {.raises: SerdeFailure.} =
