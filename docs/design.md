@@ -12,13 +12,11 @@ exceptions and wire compatibility.
 `SersirProtocolVersion` is the integer **2**. It versions the source contract,
 not the compiler, binary ABI, a package release or an encoded payload. Nothing
 inserts this number into messages. [Check the version](../src/sersir/protocol.nim)
-at adapter import, not just in tests. Bind `encode`, `decode`,
-`decodeBorrowed`, `readSeries` and `writeSeries` before passing models or
-callback state. In Nimony even a type-only import can bring competing
-operations into lookup. Explicit type parameters alone do not close a call.
-Use a private identity template like [closed](../src/sersir/dispatch.nim) on
-the specialization, e.g. `closed(decode[Reader, T])(d, T)`. Keep `serialize`,
-`deserialize` and adapter events (including finalizers) open.
+at adapter import, not just in tests. A type-only import can bring competing
+operations into lookup. Keep `serialize`, `deserialize`, and adapter events
+(including finalizers) open. Prefer direct checked calls at a message boundary;
+finalize exactly once after success. For a callback parameter, `(block: fn)(x)`
+keeps lookup on the value rather than reopening the name as a call.
 
 Within this version:
 
@@ -262,26 +260,17 @@ probe in the same dormant template identifies callable variables; call the
 value outside any overload set. Only routine choices get a non-callable
 first symbol to block lookup in the argument type's module.
 
-Nimony ranks calls in the compiling module. For a foreign model competing
-with `system` or `opt`, [ssPrefer](../src/sersir/plugin/probes.nim) checks each
-group separately. A sole match needs no comparison, regardless of arity.
-If both match, compare each with a no-conversion control. The controls
-cover zero to three arguments and common library labels. Keep the labels
-and infer one type per argument; explicit specializations use a separate
-control. Prefer an exact model match, then an exact library match. Reject
-unsupported shapes or two converting groups. Nimony checks the calls;
-Sersir neither reads signatures nor runs the arguments.
+Prefer the model namespace by name, not an overload
+competition between groups. Otherwise resolve among the library candidates.
+A bare implicit default is bound to the system declaration. Explicit defaults
+are expressions, including all factory calls. Only the missing-field branch
+executes them. Invalid calls are diagnosed by the compiler at expansion.
 
-Choose a **declaration**, not a value. A compile-time `when` emits one
-`{.untyped.}` template per mixed call. A checked template can reopen lookup.
-Diagnose at the declaration, outside the enclosing expression's `compiles`
-probe. Keep the name defined on error to avoid secondary failures.
-Bind ordinary and explicit arguments once, in dependency order. Reuse each
-nested call by symbol and name intrinsic `typeof` results with local type
-aliases. Only the chosen call expands at the use site. A present field
-never runs its default.
+The body plugin receives the actual adapter, value/result and a type witness.
+It can defer expansion while either type is unresolved. The generated body
+is then checked against the selected adapter; ordinary generic procs do not
+need to disable checking. Registration still takes syntax to retain aliases.
 
-This approximates the module tie-break, not arbitrary declaration scopes.
 In particular, Nimony resolves defaults for omitted object fields at the
 construction site. Use a model-local function to fix that site. See the
 [model factory](../tests/callowner.nim) and [client overloads](../tests/tcallscope.nim).
@@ -290,8 +279,7 @@ Only generated syntax goes through the local symbol table. Each `let`,
 `var` and `const` gets a fresh symbol. Bind the initializer before making
 the symbol visible.
 Branches restore shadowed symbols; `when` preserves declarations. Splice
-user nodes without rewriting their identifiers. The same rules apply in
-`compiles` checks and the executable body. See [capture tests](../tests/tcapture.nim).
+user nodes without rewriting their identifiers. See [capture tests](../tests/tcapture.nim).
 
 Internal operations stay in library scope. The generated skeleton uses NIF
 primitives for comparisons, short-circuit logic, increments and local array
@@ -300,9 +288,8 @@ and positional indices against the field count.
 
 Private names and bound symbols still admit overloads attached to an argument's
 module. Pass only library values to validation, such as the boolean returned by
-`nextElement`. When a call needs a model or adapter, select the specialized
-[callee](../src/sersir/dispatch.nim) before supplying arguments, or emit an
-anchored closed choice in generated code. Keep ordinary codecs, including
+`nextElement`. In generated code use an anchored closed choice for internal
+operations. Keep ordinary codecs, including
 whole-collection codecs, and adapter operations open. See the [model](../tests/tmodeldispatch.nim)
 and [adapter](../tests/tdispatch.nim) controls.
 

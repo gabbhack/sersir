@@ -1,6 +1,6 @@
 ## Runtime operations used by generated record and variant codecs.
 import std/opt
-import sersir/[protocol, codecs]
+import sersir/[protocol, codecs, fields]
 
 # Test identity in both directions because a subtype can have its own codec.
 # Pass the closed overload set through each optional layer to keep lookup local.
@@ -9,24 +9,25 @@ template selfConversion*[A, B](wire: typedesc[A]; model: typedesc[B]; recurse: u
 template selfConversion*[A, B](wire: typedesc[Opt[A]]; model: typedesc[B]; recurse: untyped): bool =
   recurse(A, B, recurse)
 
-template convertValue*[A, B](op: proc (value: A): B): untyped =
+func convertValue*[A, B](op: proc (value: A): B): proc (value: A): B =
   ## The callback type checks that a plain conversion cannot raise.
   op
 
-template convertValue*[A, B](op: proc (value: sink A): B): untyped = op
+func convertValue*[A, B](op: proc (value: sink A): B): proc (value: sink A): B = op
 
-template requireNamed*(adapter: untyped) {.untyped.} =
+proc requireNamed*[A](adapter: var A) {.raises: SerdeFailure.} =
   ## Generated codecs use this guard before a shape-changing operation.
-  when compiles(adapter.namedFields()): discard
-  else: reject(unsupportedValue, "this schema needs a named record format")
+  when A isnot NamedFields: reject(unsupportedValue, "this schema needs a named record format")
 
-proc absentOnly*[D: Deserializer; T](d: var D; t: typedesc[Opt[T]]): Opt[T] {.untyped, raises: SerdeFailure.} =
+proc absentOnly*[D: Deserializer; T](d: var D; t: typedesc[Opt[T]]): Opt[T] {.raises: SerdeFailure.} =
   if d.readPresence(): reject(unsupportedValue, "recursive transparent option cannot make progress")
   result = none[T]()
 
-template ignoreValue*(reader: untyped) {.untyped.} =
-  when compiles(reader.skipValue()): reader.skipValue()
-  else: reject(unsupportedValue, "format cannot skip an unknown value")
+proc skipValue[D: Deserializer](reader: var D) {.raises: SerdeFailure.} =
+  reject(unsupportedValue, "format cannot skip an unknown value")
+
+proc ignoreValue*[D: Deserializer](reader: var D) {.raises: SerdeFailure.} =
+  reader.skipValue()
 
 # A missing slot differs from a present `none`. The inactive branch needs no
 # default(T). Unlike std/opt.some and pattern extraction, both boundaries
@@ -85,26 +86,13 @@ proc takeField*[T](slot: sink FieldSlot[Opt[T]]; key: string): Opt[T] =
   else: result = none[T]()
 
 # Keep the literal visible to adapters that precompute the wire key.
-# Only generated calls to writeSchemaField are protected from adapter overloads.
-# Inline the capability check in openVariant and writeTag instead of nesting it.
-template writeSchemaField*(s, index, key: untyped) {.untyped.} =
-  when compiles(s.writeStaticField(index, key)): s.writeStaticField(index, key)
-  else: s.writeField(index, key)
+type StaticField* = concept
+  proc writeStaticField(s: var Self; index: int; key: static[string]) {.raises: SerdeFailure.}
 
-# Externally tagged sums: one constructor key, or a zero-based ordinal for
-# adapters without field names. The payload is always one record.
-template openVariant*(s, name, index: untyped) {.untyped.} =
-  when compiles(s.namedFields()):
-    s.beginRecord(1)
-    when compiles(s.writeStaticField(0, name)): s.writeStaticField(0, name)
-    else: s.writeField(0, name)
-  else: s.writeInt(int64(index))
+proc closeVariant*[S: Serializer](s: var S) {.raises: SerdeFailure.} =
+  when S is NamedFields: s.endRecord()
 
-proc closeVariant*[S: Serializer](s: var S) {.untyped, raises: SerdeFailure.} =
-  when compiles(s.namedFields()): s.endRecord()
-
-# Only protocol calls require deferred lookup. Match and validate the tag
-# here, not in the instantiating module's overload sets.
+# Keep tag matching and validation outside the caller's overload sets.
 proc namedTag(key: string; names: openArray[string]): int {.raises: SerdeFailure.} =
   for i in 0 ..< names.len:
     if names[i] == key: return i
@@ -119,8 +107,8 @@ proc extraTag(name, key: string) {.raises: SerdeFailure, noreturn.} =
     if name == key: reject(duplicateField, "duplicate constructor")
     reject(invalidValue, "multiple constructors")
 
-proc readVariant*[D: Deserializer](d: var D; names: openArray[string]): int {.untyped, raises: SerdeFailure.} =
-  when compiles(d.namedFields()):
+proc readVariant*[D: Deserializer](d: var D; names: openArray[string]): int {.raises: SerdeFailure.} =
+  when D is NamedFields:
     d.openRecord()
     case d.nextField(0, 1)
     of ByName(key):
@@ -128,20 +116,14 @@ proc readVariant*[D: Deserializer](d: var D; names: openArray[string]): int {.un
     else: reject(missingField, "expected constructor name")
   else: result = ordinalTag(d.readInt(), names)
 
-proc finishVariant*[D: Deserializer](d: var D; name: string) {.untyped, raises: SerdeFailure.} =
-  when compiles(d.namedFields()):
+proc finishVariant*[D: Deserializer](d: var D; name: string) {.raises: SerdeFailure.} =
+  when D is NamedFields:
     case d.nextField(1, 1)
     of NoField(): d.closeRecord()
     of ByName(key): extraTag(name, key)
     else: reject(invalidValue, "unexpected constructor index")
 
 # A named tag selects the codec before any payload value can be consumed.
-template writeTag*(s, tag, name: untyped) {.untyped.} =
-  atPath(tag):
-    when compiles(s.writeStaticField(0, tag)): s.writeStaticField(0, tag)
-    else: s.writeField(0, tag)
-    s.writeString(name)
-
 proc expectKey(field: FieldKey; expected, previous: string) {.raises: SerdeFailure.} =
   case field
   of ByName(key):
@@ -153,12 +135,12 @@ proc expectKey(field: FieldKey; expected, previous: string) {.raises: SerdeFailu
   of NoField(): missing(expected)
   of ByIndex(i): reject(invalidValue, "expected a named field")
 
-proc readTag*[D: Deserializer](d: var D; tag: string; names: openArray[string]): int {.untyped, raises: SerdeFailure.} =
+proc readTag*[D: Deserializer](d: var D; tag: string; names: openArray[string]): int {.raises: SerdeFailure.} =
   d.openRecord()
   expectKey(d.nextField(0, 0), tag, "")
   atPath(tag): result = namedTag(d.readString(), names)
 
-proc readContent*[D: Deserializer](d: var D; tag, content: string) {.untyped, raises: SerdeFailure.} =
+proc readContent*[D: Deserializer](d: var D; tag, content: string) {.raises: SerdeFailure.} =
   expectKey(d.nextField(1, 2), content, tag)
 
 proc checkEnd(field: FieldKey; tag, content: string) {.raises: SerdeFailure.} =
@@ -170,6 +152,6 @@ proc checkEnd(field: FieldKey; tag, content: string) {.raises: SerdeFailure.} =
       reject(unknownField, "unexpected envelope field")
   of ByIndex(i): reject(invalidValue, "expected a named field")
 
-proc finishContent*[D: Deserializer](d: var D; tag, content: string) {.untyped, raises: SerdeFailure.} =
+proc finishContent*[D: Deserializer](d: var D; tag, content: string) {.raises: SerdeFailure.} =
   checkEnd(d.nextField(2, 2), tag, content)
   d.closeRecord()

@@ -61,10 +61,10 @@ func segment(name: string): string =
     else: result.add c
 
 proc prepend(e: SerdeFailure; name: string) {.inline.} =
-  # Keep concatenation out of the untyped caller's overload set.
+  # Keep concatenation out of the caller's overload set.
   e.path = segment(name) & e.path
 
-template atPath*(name, body: untyped) {.untyped.} =
+template atPath*(name: string; body: void) =
   ## On failure, prepend one unescaped field name or index to the path.
   ## Escape `~` as `~0` and `/` as `~1`. Evaluate `name` only on failure.
   try:

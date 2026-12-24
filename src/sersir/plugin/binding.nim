@@ -1,7 +1,7 @@
 ## Pragma arguments are syntax, not typed expressions. Keep a closed grammar
 ## here. Only sem chooses overloads and types; never look up a free name in
 ## the client or pass an unrecognized subtree through unchanged.
-import plugins, schema, markers, probes
+import plugins, schema, markers
 import std/strutils
 from std/opt import Opt
 
@@ -233,7 +233,9 @@ proc resolvedStructure(n: NifCursor): bool =
 
 proc walk(c: var Bindings; node: NifCursor; s: Scope; callable = false): NifCursor =
   let n = if callable: node.ungroup else: node
-  if n.isProvider: return c.reference(s, n, callable = callable)
+  if n.isProvider:
+    let owner = if s.role == "default(T)": systemModule() else: ""
+    return c.reference(s, n, owner, callable)
   if n.kind != TagLit or n.typeKind in {IT, UT, FT, CT, BoolT} or
       (n.typeKind in {TupleT, ArrayT} and resolvedStructure(n)):
     return n
@@ -361,7 +363,7 @@ proc candidates(a: Answers; n: NifCursor; call: bool): Candidates =
   skip arg
   var first = true
   # Filter by semantic module ID, even on the self-lookup fallback.
-  # Values shadow imports; calls also need the imported overloads.
+  # Local callables shadow imported overloads.
   while arg.hasMore:
     let owner = arg.stringValue
     skip arg
@@ -449,50 +451,6 @@ proc emit(dest: var NifBuilder; call: BoundCall; head: NifCursor) =
     else: dest.addSubtree head
     for param in call.params.children: dest.addSubtree param
 
-proc controls(call: BoundCall): seq[NifCursor] =
-  var marker = createTree()
-  if call.types.hasMore: marker.bindSym "ssExplicit"
-  else: marker.bindSym "ssExact"
-  result = @[]
-  for sym in snapshot(marker).children: result.add sym
-  for param in call.params.children:
-    if param.otherKind == VvU:
-      var labels = createTree()
-      if call.types.hasMore: labels.bindSym "ssExplicitLabels"
-      else: labels.bindSym "ssLabels"
-      for sym in snapshot(labels).children: result.add sym
-      break
-
-proc prefer(a: var Answers; call: BoundCall; name: NifCursor; found: Candidates): NifCursor =
-  # Select a *declaration*, not a value. A checked template reopens even a
-  # closed choice. Only the winning untyped template reaches the caller,
-  # with no ranking probes left in its body.
-  let local = found.syms[0 ..< found.local]
-  let library = found.syms[found.local .. ^1]
-  let control = call.controls()
-  let id = genSym()
-  var select = createTree()
-  select.withTree CallS, call.info:
-    select.bindSym "ssPrefer"
-    for group in [local, library, control, local & control, library & control]:
-      select.emit(call, a.choice(name, group, true))
-    for group in [local, library, found.syms]:
-      select.withTree StmtsS, call.info:
-        select.withTree TemplateS, call.info:
-          select.addSymDef id, call.info
-          select.addEmptyNode3()
-          select.withTree ParamsU, call.info: discard
-          select.withTree UntypedT, call.info: discard
-          select.withTree PragmasU, call.info:
-            select.withTree UntypedP, call.info: discard
-          select.addEmptyNode()
-          select.withTree StmtsS, call.info:
-            select.emit(call, a.choice(name, group, true))
-  a.deferred.add snapshot(select)
-  var use = createTree()
-  use.withTree CallS, call.info: use.addSymUse id, call.info
-  snapshot(use)
-
 proc bindTypeOf(a: var Answers; call: BoundCall; head: NifCursor): NifCursor =
   # Nimony can recheck an explicit type argument more than once per call.
   # Name the *type*, never the value, so nested f[typeof(...)] stays cheap.
@@ -527,8 +485,7 @@ proc bindCall(dest: var NifBuilder; a: var Answers; n, head: NifCursor) =
     dest.emit(a.bindArgs(n), name)
     return
   let found = a.candidates(name, true)
-  # The same source call can occur in a specialization check, a diagnostic
-  # probe and the default. Share its bound syntax, not its evaluation.
+  # A repeated call may reuse its bound syntax, never its evaluation.
   if a.shared[found.key].hasMore:
     dest.addSubtree a.shared[found.key]
     return
@@ -553,11 +510,10 @@ proc bindCall(dest: var NifBuilder; a: var Answers; n, head: NifCursor) =
     if findTypeDecl(a.declarations, id).hasMore:
       dest.emit(call, found.syms[0])
       return
-  if found.local > 0 and found.local < found.syms.len and moduleId(found.syms[0].symText) != a.client:
-    a.shared[found.key] = a.prefer(call, name, found)
-    dest.addSubtree a.shared[found.key]
-  else:
-    dest.emit(call, a.choice(name, found.syms, true))
+  # Unqualified calls are resolved in a single namespace. Explicitly
+  # qualify system/opt when a local overload hides a library operation.
+  let group = if found.local > 0: found.syms[0 ..< found.local] else: found.syms
+  dest.emit(call, a.choice(name, group, true))
 
 proc replace(dest: var NifBuilder; a: var Answers; n: NifCursor; call = false) =
   if n.kind != TagLit:
@@ -666,8 +622,6 @@ proc wireType*(c: var Bindings; opts: Options): NifCursor =
   c.expression(opts.wire, c.scope(opts.fromHook, opts, "wire type"))
 
 proc defaultExpr*(c: var Bindings; n: NifCursor; opts: Options): NifCursor =
-  if n.isProvider: return c.hook(n, opts, "defaultValue")
-  if n.kind != TagLit: return n
   c.expression(n, c.scope(n, opts, "defaultValue"))
 
 proc implicitDefault*(c: var Bindings; f: Field): NifCursor =

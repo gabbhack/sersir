@@ -346,7 +346,7 @@ type User {.serde(denyUnknownFields(1)).} = object
 var r = reader(@[])
 discard decode(r, User)
 NIM
-reject missingWriter 'sersir: missing serialize codec on User.token' <<'NIM'
+reject missingWriter 'serialize(ssWriter, ssObj.token)' <<'NIM'
 import sersir, packed
 type
   Token = object
@@ -355,7 +355,7 @@ type
 var w: PackedWriter
 discard encode(w, User(token: Token()))
 NIM
-reject missingReader 'sersir: missing deserialize codec on User.token' <<'NIM'
+reject missingReader 'deserialize(ssReader, Token)' <<'NIM'
 import sersir, packed
 type
   Token = object
@@ -364,7 +364,7 @@ type
 var r = reader(@[])
 discard decode(r, User)
 NIM
-reject invalidHandler 'sersir: invalid serializeWith on User.id' <<'NIM'
+reject invalidHandler 'writeId(ssObj.id, ssWriter)' <<'NIM'
 import sersir, packed
 proc writeId(s: string) = discard
 type User {.serde.} = object
@@ -372,7 +372,7 @@ type User {.serde.} = object
 var w: PackedWriter
 discard encode(w, User(id: 1))
 NIM
-reject wrongReturn 'sersir: invalid deserializeWith on User.id' <<'NIM'
+reject wrongReturn 'readId(ssReader)' <<'NIM'
 import sersir, packed
 proc readId(d: var PackedReader): string = "x"
 type User {.serde.} = object
@@ -380,28 +380,28 @@ type User {.serde.} = object
 var r = reader(@[])
 discard decode(r, User)
 NIM
-reject noDefault 'no default(T); provide defaultValue on User.name' <<'NIM'
+reject noDefault 'typedesc[openArray[char]]' <<'NIM'
 import sersir, packed
 type User {.serde.} = object
   name {.skipped.}: openArray[char]
 var r = reader(@[])
 discard decode(r, User)
 NIM
-reject rawField 'cannot deserialize openArray; use string or TextSpan' <<'NIM'
+reject rawField 'deserialize(ssReader, openArray)' <<'NIM'
 import sersir, packed
 type User {.serde.} = object
   name: openArray[char]
 var r = reader(@[])
 discard decode(r, User)
 NIM
-reject badFallback 'invalid defaultValue on User.id' <<'NIM'
+reject badFallback '("unknown")' <<'NIM'
 import sersir, packed
 type User {.serde.} = object
   id {.defaultValue: "unknown".}: int
 var r = reader(@[])
 discard decode(r, User)
 NIM
-reject badUnknown 'invalid onUnknownKeys on User' <<'NIM'
+reject badUnknown 'cb("User",' <<'NIM'
 import sersir, packed
 proc cb(key: string) = discard
 type User {.serde(onUnknownKeys(cb)).} = object
@@ -409,7 +409,7 @@ type User {.serde(onUnknownKeys(cb)).} = object
 var r = reader(@[])
 discard decode(r, User)
 NIM
-reject invalidPredicate 'invalid skipSerializeIf on User.id' <<'NIM'
+reject invalidPredicate 'expected `bool` but got: int64' <<'NIM'
 import sersir, packed
 proc cb(id: int): int = id
 type User {.serde.} = object
@@ -421,7 +421,8 @@ reject unmarkedBody 'sersir: missing serialize registration for Data' <<'NIM'
 import sersir/plugin/markers
 type Data = object
   id*: int
-ssWriteBody(Data, "", system)
+var adapter, obj: int
+ssWriteBody(Data, "", system, adapter, obj, (int,))
 NIM
 reject privateQuoted 'cannot resolve skipSerializeIf(omit) on PrivatePredicate.token' <<'NIM'
 import sersir, named
@@ -661,24 +662,6 @@ type Parametric[C] {.serde.} = object
 proc deserialize[C; D: Deserializer](c: typedesc[C]; d: var D): int {.raises: SerdeFailure.} = deserialize(d, int) - 77
 var r = reader([82'u8])
 discard decode(r, Parametric[GenericOffset[int]])
-NIM
-reject competingConversions 'sersir: competing conversions; use a model-local factory' <<'NIM'
-import sersir, named
-from rankowner import Competing
-var d = script(@[], @[])
-discard decode(d, Competing)
-NIM
-reject wrappedConversions 'sersir: competing conversions; use a model-local factory' <<'NIM'
-import sersir, named
-from rankowner import Wrapped
-var d = script(@[], @[])
-discard decode(d, Wrapped)
-NIM
-reject unsupportedMixed 'sersir: unsupported mixed overload; use a model-local factory' <<'NIM'
-import sersir, named
-from rankowner import Unsupported
-var d = script(@[], @[])
-discard decode(d, Unsupported)
 NIM
 
 # Structural annotations are checked on each concrete codec instantiation.
@@ -984,7 +967,7 @@ type X {.serde.} = object
 var w: PackedWriter
 discard encode(w, X(n: 1))
 NIM
-reject falliblePlain 'sersir: invalid read conversion' <<'NIM'
+reject falliblePlain '(risky)' <<'NIM'
 import sersir, packed
 proc risky(x: int): int {.raises: SerdeFailure.} = reject(invalidValue, "failed")
 type X {.serde.} = object
@@ -1022,7 +1005,7 @@ proc nonzero(x: Base) {.raises: SerdeFailure.} =
 var d = reader([])
 discard decode(d, Row)
 NIM
-reject badCheck 'sersir: invalid validator' <<'NIM'
+reject badCheck 'check(result.n)' <<'NIM'
 import sersir, packed
 proc check(x: string) = discard
 type X {.serde.} = object

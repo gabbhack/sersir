@@ -14,7 +14,7 @@
 
 # Also imported by the plugin to bind its own symbols. Do not instantiate
 # the marker concepts in this module.
-template serde*(options: varargs[untyped]) {.pragma.}
+template serde*(options: varargs[typed]) {.pragma.}
   ## Generate readers and writers for an object or non-nil ref object.
   ## For native sums, named adapters use a single constructor key by default.
   ## Use `serde(tag("type"))` for an internal tag or add `content("data")`
@@ -29,7 +29,7 @@ template deserialize*() {.pragma.}
 
 # Type options for explicit registration. Use one grouped pragma when a type
 # needs several options: Nimony 0.6.5 drops subsequent custom type pragmas.
-template serdeOptions*(options: varargs[untyped]) {.pragma.}
+template serdeOptions*(options: varargs[typed]) {.pragma.}
   ## Group type options without registering a codec.
   ## Use with `deriveSerde`, `deriveSerialize` or `deriveDeserialize` after the
   ## declaration.
@@ -40,7 +40,7 @@ template transparent*() {.pragma.}
   ## extra path segment. Defaults for excluded inputs run only after the
   ## selected value is read.
 
-template renameAll*(style: untyped) {.pragma.}
+template renameAll*(style: typed) {.pragma.}
   ## Set the default style of field and constructor names in both directions.
   ## Styles: `CamelCase`, `PascalCase`, `SnakeCase`, `UpperSnakeCase`,
   ## `KebabCase`, `CobolCase`, `TrainCase`, `PathCase` and `PlainCase`.
@@ -58,31 +58,31 @@ template denyUnknownFields*() {.pragma.}
   ## Reject unexpected keys with `unknownField`.
   ## Explicitly skipped fields are known. Do not combine with `onUnknownKeys`.
 
-template onUnknownKeys*(hook: untyped) {.pragma.}
+template onUnknownKeys*(hook: typed) {.pragma.}
   ## Call `hook(modelName, key)` before skipping each unknown value.
   ## The model name is static, the key is a string. Return to skip or call
   ## `reject` to fail. Skipping requires adapter support for `skipValue`.
 
 # Field and model operations.
-template validate*(hook: untyped) {.pragma.}
+template validate*(hook: typed) {.pragma.}
   ## Call `hook(value)` after reading or before writing.
   ## Call `reject` to report a failed check. Readers check the selected fields
   ## (including defaults) before the model. Writers check the model before
   ## emitted fields.
 
-template fromWire*(wire, hook: untyped) {.pragma.}
+template fromWire*(wire, hook: typed) {.pragma.}
   ## Read a `wire` value and convert it with non-raising `hook(value)`.
   ## Missing fields use model-typed defaults without conversion. Keep
   ## conversions acyclic.
 
-template tryFrom*(wire, hook: untyped) {.pragma.}
+template tryFrom*(wire, hook: typed) {.pragma.}
   ## Like `fromWire`, but the conversion can raise `SerdeFailure`.
 
-template into*(hook: untyped) {.pragma.}
+template into*(hook: typed) {.pragma.}
   ## Write the result of non-raising `hook(value)` instead of the model or field.
   ## Do not combine with another write codec for the same value.
 
-template tryInto*(hook: untyped) {.pragma.}
+template tryInto*(hook: typed) {.pragma.}
   ## Like `into`, but the projection can raise `SerdeFailure`.
 
 # Field annotations. defaultValue and untagged also apply to types.
@@ -91,27 +91,27 @@ template flatten*() {.pragma.}
   ## No wrapper key or path segment is added. Only the parent handles unknown
   ## keys. Do not combine with other annotations on this field.
 
-template renamed*(name: untyped) {.pragma.}
+template renamed*(name: typed) {.pragma.}
   ## Override both wire names with a string literal or naming style.
 
-template renameSerialize*(name: untyped) {.pragma.}
+template renameSerialize*(name: typed) {.pragma.}
   ## Override only the emitted name.
   ## Make sure a reader also accepts it if the same model must read its own
   ## output.
 
-template renameDeserialize*(name: untyped) {.pragma.}
+template renameDeserialize*(name: typed) {.pragma.}
   ## Override only the accepted name. Mutually exclusive with `aliases`.
 
-template aliases*(names: varargs[untyped]) {.pragma.}
+template aliases*(names: varargs[typed]) {.pragma.}
   ## Accept the declared name and all listed literals or styles.
   ## This replaces only the read side of `renameAll`: include the output style
   ## explicitly for round trips. Do not combine with `renamed` or
   ## `renameDeserialize`.
 
-template defaultValue*(value: varargs[untyped]) {.pragma.}
+template defaultValue*(value: varargs[typed]) {.pragma.}
   ## Supply a default for a missing or excluded field.
-  ## Use `default(T)` with no argument, an explicit value or a factory. A bare
-  ## factory name requests `factory[T]()`. Field defaults override model
+  ## A bare annotation uses `system.default(T)`. Arguments are expressions:
+  ## call a factory as `make[T]()` or `make()`. Field defaults override model
   ## defaults. Never replaces an explicit null or malformed value. Without a
   ## default, an absent `Opt` is `none`.
 
@@ -125,19 +125,19 @@ template skipSerializing*() {.pragma.}
 template skipDeserializing*() {.pragma.}
   ## Ignore the incoming value and use the field default. Still emit it.
 
-template skipSerializeIf*(predicate: untyped) {.pragma.}
+template skipSerializeIf*(predicate: typed) {.pragma.}
   ## Omit a named field when `predicate(value)` is true.
   ## Evaluated once per active field. Provide a read default when omission
   ## should be accepted.
 
-template serializeWith*(writer: untyped) {.pragma.}
+template serializeWith*(writer: typed) {.pragma.}
   ## Call `writer(value, adapter)` to write one field value.
 
-template deserializeWith*(reader: untyped) {.pragma.}
-  ## Call `reader[FieldType, D](adapter)` when available or `reader(adapter)`.
+template deserializeWith*(reader: typed) {.pragma.}
+  ## Call `reader(adapter)`; pass an explicit specialization if needed.
   ## An explicit specialization receives no additional type arguments.
 
-template deserWith*(codec: untyped) {.pragma.}
+template deserWith*(codec: typed) {.pragma.}
   ## Use one codec for both directions.
   ## Select `serialize(codec, value, adapter)` and `deserialize(codec, adapter)`
   ## in the model module. Export both operations and the codec type for use
@@ -154,13 +154,13 @@ template untagged*() {.pragma.}
 # of this type is constructed.
 type CodecSite*[T] = object
 
-template ssWriteBody*[T](model: typedesc[T]; site: static[string]; context: typed)
+template ssWriteBody*[T](model: typedesc[T]; site: static[string]; context, adapter, value, adapterType: typed)
     {.plugin: "derivecodec".}
-template ssReadBody*[T](model: typedesc[T]; site: static[string]; context: typed)
+template ssReadBody*[T](model: typedesc[T]; site: static[string]; context, adapter, value, adapterType: typed)
     {.plugin: "derivecodec".}
-template ssHasMarker*(candidate: typed; marker: untyped): untyped {.plugin: "derivecodec".}
+template ssHasMarker*(candidate: typed; marker: untyped): bool {.plugin: "derivecodec".}
 template ssCheckBinding*(owner, label: static[string]; candidate: typed; head: varargs[typed])
     {.plugin: "derivecodec".}
-template ssBindExpr*(client: static[string]; body: untyped; names: typed; receivers: varargs[typed]): untyped
+template ssBindExpr*(client: static[string]; body: untyped; names: typed; receivers: varargs[typed])
     {.plugin: "derivecodec".}
 template ssRegister*(op: static[string]; models: varargs[typed]) {.plugin: "derivecodec".}

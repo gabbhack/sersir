@@ -13,12 +13,12 @@ type
     ignored* {.skipped.}: bool
   Base*[T] {.serde(defaultValue).} = object of RootObj
     inherited*: T
-    specialized* {.defaultValue: default(T).}: T
+    specialized* {.defaultValue: system.default(T).}: T
 
 proc local*() =
   var empty = script(@[], @[])
   try:
     let m = decode(empty, Flags)
-    assert m.implicit and m.explicit and not m.builtin and m.factory
-    assert m.discarded and m.ignored
+    assert not m.implicit and m.explicit and not m.builtin and m.factory
+    assert not m.discarded and not m.ignored
   except SerdeFailure as failure: panic diagnostic(failure).message

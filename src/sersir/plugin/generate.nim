@@ -6,7 +6,7 @@ import binding
 import schema
 import markers, forwarding
 from sersir/codecs import ssForwarder
-import sersir/[layout, protocol, keys, keyplan]
+import sersir/[layout, protocol, keys, keyplan, fields]
 
 type Code = object
   base: int
@@ -65,7 +65,7 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
     # value codecs; never walk substituted user expressions as generated code.
     # A bound symbol alone still admits operations attached to a model
     # or adapter. Slot consumers take only library types (FieldSlot, etc.).
-    template libraryCall(op: untyped) {.untyped.} =
+    template libraryCall(op: untyped) =
       dest.withTree CchoiceX, n.info:
         c.bindings.protect(dest, n.info)
         dest.bindSym op
@@ -74,7 +74,6 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
       dest.withTree TrueX, n.info: discard
     of "false":
       dest.withTree FalseX, n.info: discard
-    of "compiles": dest.bindSym "compiles"
     of "declared": dest.bindSym "declared"
     of "typeof": dest.bindSym "typeof"
     of "is": dest.bindSym "is"
@@ -100,18 +99,19 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
     of "takeField": dest.bindSym "takeField"
     of "requireNamed": libraryCall("requireNamed")
     of "ignoreValue": libraryCall("ignoreValue")
-    of "writeSchemaField": libraryCall("writeSchemaField")
-    of "openVariant": libraryCall("openVariant")
     of "closeVariant": libraryCall("closeVariant")
     of "readVariant": libraryCall("readVariant")
     of "finishVariant": libraryCall("finishVariant")
-    of "writeTag": libraryCall("writeTag")
     of "readTag": libraryCall("readTag")
     of "readContent": libraryCall("readContent")
     of "finishContent": libraryCall("finishContent")
     of "atPath": dest.bindSym "atPath"
     of "reject": dest.bindSym "reject"
     of "SerdeFailure": dest.bindSym "SerdeFailure"
+    of "StaticField": dest.bindSym "StaticField"
+    of "NamedFields": dest.bindSym "NamedFields"
+    of "KnownFields": dest.bindSym "KnownFields"
+    of "PlannedFields": dest.bindSym "PlannedFields"
     of "Serializer": dest.bindSym "Serializer"
     of "Deserializer": dest.bindSym "Deserializer"
     of "missingField": dest.bindSym "missingField"
@@ -199,7 +199,7 @@ proc dot(tree: var NifBuilder; m: Layout; f: Field; base = default(NifCursor); r
 proc access(c: var Code; m: Layout; f: Field; root = "ssObj"): string =
   var tree = createTree()
   tree.dot(m, f, root = root)
-  result = c.slot(snapshot(tree))
+  result = c.slot(snapshot(tree), skeleton = true)
 
 func tagPrefix(m: Layout): bool = m.choices.len != 0 and not m.namedOnly
 
@@ -209,16 +209,6 @@ proc select(c: var Code; choice: Choice; selector: string; indent: int; prefix =
     var labels: seq[string] = @[]
     for label in arm.labels: labels.add c.slot(label)
     c.line(indent, "of " & labels.join(", ") & ": " & gate(arm.id, prefix) & " = true")
-
-proc checkedAt(c: var Code; n: NifCursor; test, message, label: string; indent: int) =
-  # Probe only the selected overload at instantiation. Keep the actual call
-  # for the compiler's detailed mismatch report. No runtime branch or copy.
-  let msg = c.literal("sersir: " & message & " on " & label)
-  let stmt = parseStmt("when not compiles(" & test & "): {.error: " & msg & ".}", n.info)
-  c.line(indent, c.slot(stmt, skeleton = true))
-
-proc checked(c: var Code; f: Field; test, message: string; indent: int) =
-  c.checkedAt(f.decl.name, test, message, f.opts.label, indent)
 
 proc conversion(c: var Code; opts: Options; value: string; reading: bool): string =
   let fallible = if reading: opts.tryRead else: opts.tryWrite
@@ -246,7 +236,6 @@ proc convertedOutput(c: var Code; opts: Options; value: string; unframed: bool):
 proc validateValue(c: var Code; opts: Options; value: string; indent: int) =
   if not opts.validator.hasMore: return
   let call = c.hook(opts.validator, opts, "validate") & "(" & value & ")"
-  c.checkedAt(opts.validator, call, "invalid validator", opts.label, indent)
   c.line(indent, call)
 
 proc writeValue(c: var Code; m: Layout; f: Field; indent: int) =
@@ -254,24 +243,34 @@ proc writeValue(c: var Code; m: Layout; f: Field; indent: int) =
   c.validateValue(f.opts, v, indent)
   if f.opts.intoHook.hasMore:
     let call = c.convertedOutput(f.opts, v, m.transparent)
-    c.checked(f, call, "invalid write conversion", indent)
     c.line(indent, call)
   elif f.opts.codec.hasMore:
     let op = c.slot(c.bindings.codecOperation(f, "serialize"))
     let call = op & "(" & c.hook(f.opts.codec, f.opts, "deserWith") & ", " & v & ", ssWriter)"
-    c.checked(f, call, "invalid deserWith writer", indent)
     c.line(indent, call)
   elif f.opts.writer.hasMore:
     let call = c.hook(f.opts.writer, f.opts, "serializeWith") & "(" & v & ", ssWriter)"
-    c.checked(f, call, "invalid serializeWith", indent)
     c.line(indent, call)
   else:
     let call = "serialize(ssWriter, " & v & ")"
-    c.checked(f, call, "missing serialize codec", indent)
     c.line(indent, call)
 
 proc fieldKey(c: var Code; indent: int; index, key: string) =
-  c.line(indent, "writeSchemaField(ssWriter, " & index & ", " & key & ")")
+  c.line(indent, "when typeof(ssWriter) is StaticField:")
+  c.line(indent + 2, "ssWriter.writeStaticField(" & index & ", " & key & ")")
+  c.line(indent, "else:")
+  c.line(indent + 2, "ssWriter.writeField(" & index & ", " & key & ")")
+
+proc writeTag(c: var Code; indent: int; tag, name: string) =
+  c.line(indent, "atPath(" & tag & "):")
+  c.fieldKey(indent + 2, "0", tag)
+  c.line(indent + 2, "ssWriter.writeString(" & name & ")")
+
+proc openVariant(c: var Code; index: int; name: string) =
+  c.line(6, "when typeof(ssWriter) is NamedFields:")
+  c.line(8, "ssWriter.beginRecord(1)")
+  c.fieldKey(8, "0", name)
+  c.line(6, "else: ssWriter.writeInt(" & $index & "'i64)")
 
 proc writeRecord(c: var Code; m: Layout; tag = "") =
   if m.namedOnly: c.line(2, "requireNamed(ssWriter)")
@@ -284,7 +283,7 @@ proc writeRecord(c: var Code; m: Layout; tag = "") =
     c.line(2, "if " & gate(tag.gate) & ":")
     c.select(choice, c.access(m, tag), 4)
     if m.tagPrefix:
-      c.line(4, "when not compiles(ssWriter.namedFields()):")
+      c.line(4, "when not (typeof(ssWriter) is NamedFields):")
       c.line(6, "atPath(" & c.literal(tag.output) & "):")
       c.writeValue(m, tag, 8)
   # Static layouts need neither a counting pass nor runtime inclusion flags.
@@ -297,7 +296,7 @@ proc writeRecord(c: var Code; m: Layout; tag = "") =
     inc width
   if fixed:
     c.line(2, "ssWriter.beginRecord(" & $width & ")")
-    if first != 0: c.line(2, "writeTag(ssWriter, " & tag & ", " & c.literal(m.wire) & ")")
+    if first != 0: c.writeTag(2, tag, c.literal(m.wire))
     var index = first
     for i, f in m.fields:
       if f.opts.noWrite: continue
@@ -312,16 +311,15 @@ proc writeRecord(c: var Code; m: Layout; tag = "") =
   for i, f in m.fields:
     if f.opts.noWrite: continue
     var includeIf = gate(f.gate)
-    if m.tagPrefix and f.discriminator: includeIf.add " and compiles(ssWriter.namedFields())"
+    if m.tagPrefix and f.discriminator: includeIf.add " and (typeof(ssWriter) is NamedFields)"
     if f.opts.predicate.hasMore:
       let pred = c.hook(f.opts.predicate, f.opts, "skipSerializeIf")
       let call = pred & "(" & c.access(m, f) & ")"
-      c.checked(f, "true and " & call, "invalid skipSerializeIf", 2)
       includeIf.add " and not " & call
     c.line(2, "let ssWrite" & $i & " = " & includeIf)
     c.line(2, "if ssWrite" & $i & ": inc ssCount")
   c.line(2, "ssWriter.beginRecord(ssCount)")
-  if first != 0: c.line(2, "writeTag(ssWriter, " & tag & ", " & c.literal(m.wire) & ")")
+  if first != 0: c.writeTag(2, tag, c.literal(m.wire))
   c.line(2, "var ssIndex = " & $first)
   for i, f in m.fields:
     if f.opts.noWrite: continue
@@ -345,7 +343,7 @@ proc cycleGuard(c: var Code; path: ForwardPath; m: Layout; writing: bool): strin
       var access = createTree()
       access.dot(m, f, receiver)
       receiver = snapshot(access)
-      call = "serialize(ssWriter, " & c.slot(receiver) & ")"
+      call = "serialize(ssWriter, " & c.slot(receiver, skeleton = true) & ")"
     else:
       call = "deserialize(ssReader, " & c.slot(f.decl.typ) & ")"
     test.add "(when ssHasMarker(" & call & ", ssForwarderMarker): "
@@ -386,10 +384,10 @@ proc emitWriter(c: var Code; schema: Schema; path: ForwardPath) =
     let name = c.literal(if tagged: schema.opts.content else: m.wire)
     if tagged:
       c.line(4, "ssWriter.beginRecord(2)")
-      c.line(4, "writeTag(ssWriter, " & c.literal(schema.opts.tag) & ", " & c.literal(m.wire) & ")")
+      c.writeTag(4, c.literal(schema.opts.tag), c.literal(m.wire))
     c.line(4, "atPath(" & name & "):")
     if tagged: c.fieldKey(6, "1", name)
-    else: c.line(6, "openVariant(ssWriter, " & name & ", " & $index & ")")
+    else: c.openVariant(index, name)
     c.base += 4
     c.writeRecord(m)
     c.base -= 4
@@ -443,7 +441,7 @@ proc emitKey(c: var Code; m: Layout; count, spellings: int; canSkip: bool) =
   c.line(4, "var ssPath = \"\"")
   if spellings != 0:
     let planned = "ssReader.nextPlannedField(ssIndex, ssNames, ssExpected, ssLookup, " & $canSkip & ", ssPath)"
-    c.line(4, "when compiles(" & planned & "):")
+    c.line(4, "when typeof(ssReader) is PlannedFields:")
     c.line(6, "let ssMatch = " & planned)
     c.line(6, "if ssMatch == " & $PlanEnd & ": break")
     if canSkip:
@@ -455,7 +453,7 @@ proc emitKey(c: var Code; m: Layout; count, spellings: int; canSkip: bool) =
     c.line(8, "ssSlot = ssSlots[ssMatch]")
     c.line(8, "ssExpected = ssOrder[ssSlot]")
     c.line(8, "ssPath = ssNames[ssMatch]")
-    c.line(4, "elif compiles(ssReader.nextKnownField(ssIndex, ssNames)):")
+    c.line(4, "elif typeof(ssReader) is KnownFields:")
     c.line(6, "case ssReader.nextKnownField(ssIndex, ssNames)")
     c.line(6, "of NoField(): break")
     c.line(6, "of ByName(ssUnknown): ssPath = ssUnknown")
@@ -482,7 +480,7 @@ proc emitKey(c: var Code; m: Layout; count, spellings: int; canSkip: bool) =
   else:
     if m.tagPrefix:
       c.line(6, "var ssOrdinal = ssNumber")
-      c.line(6, "when not compiles(ssReader.namedFields()):")
+      c.line(6, "when not (typeof(ssReader) is NamedFields):")
       c.line(8, "if ssNumber < 0 or ssCount <= ssNumber: reject(unknownField, \"unknown field index\")")
       c.line(8, "ssOrdinal = ssPositions[ssNumber]")
       c.line(6, "case ssOrdinal")
@@ -563,36 +561,16 @@ proc readValue(c: var Code; f: Field; dest: string; indent: int; guard = "") =
   let close = if direct: "" else: ")"
   if f.opts.fromHook.hasMore:
     let expr = c.convertedInput(f.opts, direct)
-    c.checked(f, slot & expr & ")", "invalid read conversion", indent)
     c.line(indent, store & expr & close)
   elif f.opts.codec.hasMore:
     let op = c.slot(c.bindings.codecOperation(f, "deserialize"))
     let expr = op & "(" & c.hook(f.opts.codec, f.opts, "deserWith") & ", ssReader)"
-    c.checked(f, slot & expr & ")", "invalid deserWith reader", indent)
     c.line(indent, store & expr & close)
   elif f.opts.reader.hasMore:
     let hook = c.hook(f.opts.reader, f.opts, "deserializeWith")
-    let plain = hook & "(ssReader)"
-    var level = indent
-    if f.opts.reader.ungroup.exprKind != AtX:
-      let generic = hook & "[" & typ & ", typeof(ssReader)](ssReader)"
-      let test = "compiles(" & slot & generic & "))"
-      if direct:
-        let expr = "(when " & test & ": " & generic & " else: " & plain & ")"
-        c.checked(f, slot & expr & ")", "invalid deserializeWith", indent)
-        c.line(indent, store & expr)
-        return
-      c.line(indent, "when " & test & ": " & store & generic & close)
-      c.line(indent, "else:")
-      level += 2
-    c.checked(f, slot & plain & ")", "invalid deserializeWith", level)
-    c.line(level, store & plain & close)
+    c.line(indent, store & hook & "(ssReader)" & close)
   else:
     let call = "deserialize(ssReader, " & typ & ")"
-    if f.decl.typ.kind == Symbol and f.decl.typ.symId.symBasename == "openArray":
-      c.checked(f, call, "cannot deserialize openArray; use string or TextSpan for text, seq[byte] or ByteSpan for bytes", indent)
-    else:
-      c.checked(f, call, "missing deserialize codec", indent)
     if guard != "":
       c.line(indent, store & "(when " & guard & ": absentOnly(ssReader, " & typ & ") else: " & call & ")")
     else: c.line(indent, store & call & close)
@@ -601,7 +579,7 @@ proc readPrefix(c: var Code; m: Layout; count: int) =
   # Positional adapters need the exact active field count *before* opening
   # the payload. Prefix only the active selectors, in declaration order.
   c.line(2, "var ssCount = " & $count)
-  c.line(2, "when not compiles(ssReader.namedFields()):")
+  c.line(2, "when not (typeof(ssReader) is NamedFields):")
   for i in 1 .. m.gates: c.line(4, "var " & gate(i) & " = false")
   for choice in m.choices:
     let f = m.fields[choice.tag]
@@ -663,7 +641,6 @@ proc emitRead(c: var Code; schema: Schema; m: Layout; p: ReadPlan) =
     c.line(indent, "else: discard")
   if schema.opts.unknown.hasMore:
     let callback = c.hook(schema.opts.unknown, schema.opts, "onUnknownKeys") & "(" & c.literal(schema.name) & ", ssPath)"
-    c.checkedAt(schema.opts.unknown, callback, "invalid onUnknownKeys", schema.name, indent)
     c.line(indent, callback)
   if schema.opts.strict: c.line(indent, "reject(unknownField, \"unknown field\")")
   else: c.line(indent, "ignoreValue(ssReader)")
@@ -677,14 +654,8 @@ proc fieldValue(c: var Code; f: Field; i, indent: int; staged = ""): string =
     var fallback = ""
     if not f.opts.fallback.hasMore:
       fallback = c.slot(c.bindings.implicitDefault(f))
-      c.checked(f, fallback, "no default(T); provide defaultValue", indent)
     else:
-      let provider = c.slot(c.bindings.defaultExpr(f.opts.fallback, f.opts))
-      if f.opts.fallback.isProvider:
-        let generic = provider & "[" & typ & "]()"
-        fallback = "(when compiles(" & generic & "): " & generic & " else: " & provider & ")"
-      else: fallback = provider
-      c.checked(f, slot & fallback & ")", "invalid defaultValue", indent)
+      fallback = c.slot(c.bindings.defaultExpr(f.opts.fallback, f.opts))
     # Ignored inputs keep just a presence bit. Construct their own default
     # only for the selected branch, never from the discarded wire value.
     if f.opts.noRead: return fallback
@@ -938,9 +909,12 @@ proc emitReader(c: var Code; schema: Schema; path: ForwardPath) =
     elif not tagged: c.line(4, "finishVariant(ssReader, " & names[index] & ")")
   c.line(2, "else: reject(invalidValue, \"unknown variant\")")
 
-proc generate*(dest: var NifBuilder; m: Schema; writing: bool; client: string; path: ForwardPath) =
+proc generate*(dest: var NifBuilder; m: Schema; writing: bool; client: string; path: ForwardPath; adapter,
+    value: SymId) =
   # Both entry points instantiate exactly one direction for a concrete model.
   var code = Code(inBody: true, base: -2, bindings: Bindings(client: client), locals: initTable[string, SymId]())
+  code.locals[if writing: "ssWriter" else: "ssReader"] = adapter
+  code.locals[if writing: "ssObj" else: "result"] = value
   if writing:
     for opts in m.validators: code.validateValue(opts, "ssObj", 2)
     if m.opts.intoHook.hasMore:
@@ -998,20 +972,20 @@ proc register*(dest: var NifBuilder; arg: NifCursor; siteInfo: LineInfo; decl, t
     modelName = c.slot(snapshot(bound))
   let typ = if decl.isGeneric: repeat("ref ", refs) & "ssModel" else: modelName
   let params = if decl.isGeneric: "; ssModel: " & modelName else: ""
-  let body = " {.untyped, ssForwarder, raises: SerdeFailure.} ="
+  let body = " {.ssForwarder, raises: SerdeFailure.} ="
   if writing:
     c.guard(model, target, source, refs, "serialize")
     c.base = 2
     c.line(0, "proc serialize*[ssAdapter: Serializer" & params &
         "](ssWriter: var ssAdapter; ssObj: " & typ & ")" & body)
-    c.line(2, "ssWriteBody((" & typ & ",), " & site & ", CodecSite[" & typ & "])")
+    c.line(2, "ssWriteBody((" & typ & ",), " & site & ", CodecSite[" & typ & "], ssWriter, ssObj, (ssAdapter, ))")
     c.base = 0
   if reading:
     c.guard(model, target, source, refs, "deserialize")
     c.base = 2
     c.line(0, "proc deserialize*[ssAdapter: Deserializer" & params &
         "](ssReader: var ssAdapter; ssType: typedesc[" & typ & "]): " & typ & body)
-    c.line(2, "ssReadBody((" & typ & ",), " & site & ", CodecSite[" & typ & "])")
+    c.line(2, "ssReadBody((" & typ & ",), " & site & ", CodecSite[" & typ & "], ssReader, result, (ssAdapter, ))")
     c.base = 0
   let code = parseStmt(c.text, model.info)
   if code.stmtKind == StmtsS:

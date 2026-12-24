@@ -27,9 +27,9 @@ same(ord(1 == 2), 1)
 same(system(0), 72)
 type
   Local {.serde.} = object
-    a {.defaultValue.}: int
+    a {.defaultValue: default(int).}: int
   Explicit[T] = object
-    a {.defaultValue.}: int
+    a {.defaultValue: default(int).}: int
 deriveSerde(Explicit)
 var empty = script(@[], @[])
 same(must(decode(empty, Local)).a, 15)
