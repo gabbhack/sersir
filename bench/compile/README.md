@@ -14,7 +14,9 @@ paired deltas and generated sizes.
 Use the [memory manager matrix](memory.md) for the **0.4a.3 vs 0.4b**
 [comparison](propagation.md). It pairs complete revision triplets and keeps
 stock timings separate from counters. The single-protocol runners below
-require **Protocol 2 on both sides**. For 0.2–0.4a.3 use the old harness.
+require **one protocol on both sides**. The historical defaults target Protocol 2.
+For Protocol 3 set `--core-ref`, `--json-ref` and `--msgpack-ref` together and
+use a matching `--base-ref` for paired runs. For 0.2–0.4a.3 use the old harness.
 
 ## Compare revisions
 
