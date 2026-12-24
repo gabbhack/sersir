@@ -52,8 +52,8 @@ proc serialize*[S: Serializer; K: Keyable and Serializable[S]; T: Serializable[S
 
 # Keep lookup and insertion bound to std/tables while the element codec stays
 # open. Even tables.`[]=`[K, T](...) admits model overloads at instantiation.
-template tableLookup(inst, t, key: typed): bool {.plugin: "plugin/stdops".}
-template tableStore(inst, t, key, value: typed) {.plugin: "plugin/stdops".}
+template tableLookup[K: Keyable; T](inst: typed; args: (Table[K, T], K)): bool {.plugin: "plugin/stdops".}
+template tableStore[K: Keyable; T](inst: typed; args: (Table[K, T], K, T)) {.plugin: "plugin/stdops".}
 
 proc deserialize*[D: Deserializer; K: Keyable and Deserializable[D]; T: Deserializable[D]](
     d: var D; t: typedesc[Table[K, T]]): Table[K, T] {.raises: SerdeFailure.} =
@@ -67,8 +67,8 @@ proc deserialize*[D: Deserializer; K: Keyable and Deserializable[D]; T: Deserial
       of ByName(name):
         atPath(name):
           let key = K(name)
-          if tableLookup((D, ), result, key): reject(duplicateField, "duplicate key")
-          tableStore((D, ), result, key, deserialize(d, T))
+          if tableLookup((D, ), (result, key)): reject(duplicateField, "duplicate key")
+          tableStore((D, ), (result, key, deserialize(d, T)))
       of ByIndex(i): reject(invalidValue, "expected a named field")
     d.closeRecord()
   elif D is MapDeserializer:
@@ -80,10 +80,10 @@ proc deserialize*[D: Deserializer; K: Keyable and Deserializable[D]; T: Deserial
         var key: K
         atPath("key"):
           key = deserialize(d, K)
-          if tableLookup((D, ), result, key): reject(duplicateField, "duplicate key")
+          if tableLookup((D, ), (result, key)): reject(duplicateField, "duplicate key")
         atPath("value"):
           d.nextValue(PairPosition(i))
-          tableStore((D, ), result, key, deserialize(d, T))
+          tableStore((D, ), (result, key, deserialize(d, T)))
       system.inc i
     d.closeMap()
   else: noMap()
