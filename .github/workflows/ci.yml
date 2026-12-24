@@ -49,19 +49,19 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: gabbhack/sersir_json
-          ref: bba7361bc402dacd77efc6c39a7837ae2736ce11
+          ref: a68239224e0b30b75325eddad8f7a85c94e63344
           path: sersir_json
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: gabbhack/sersir_msgpack
-          ref: b73c592e85e6b0c68892470f7b09a6d07423721e
+          ref: f788d27952c4a3803a6c70b2320cea9084138818
           path: sersir_msgpack
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: gabbhack/sersir_postcard
-          ref: 6703c041aff03eb2fa09650cedaf331a9b8dcbfe
+          ref: b3beb648375d0a50a19a6420deff001b26387b80
           path: sersir_postcard
           persist-credentials: false
       - uses: ./sersir/.github/actions/nimony

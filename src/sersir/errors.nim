@@ -16,6 +16,7 @@
 ##   let e = diagnostic(failure)
 ##   assert e.kind == invalidValue and e.path == "/a~1b/~0id"
 ## ```
+{.feature: "staticContracts".}
 type
   ErrorKind* = ## Classify a failure independently of its message.
     ##
@@ -42,14 +43,17 @@ type
       kind: ErrorKind
       path: string
 
-proc reject*(kind: ErrorKind; message: string) {.raises: SerdeFailure, noreturn.} =
+func reject*(kind: ErrorKind; message: string) {.raises: SerdeFailure, noreturn.} =
   ## Start a new failure with a nonempty message.
   ## The enclosing field or element adds its own path. Do not replace an
   ## existing nested failure.
   raise SerdeFailure(kind: kind, msg: message)
 
-func diagnostic*(e: SerdeFailure): SerdeError =
+func diagnostic*(e: nil SerdeFailure): SerdeError =
   ## Return an owned diagnostic that outlives the exception.
+  # With a recoverable heap cap, even creating the exception can fail.
+  # Nimony then enters the handler without an exception object.
+  if e == nil: return SerdeError(kind: outOfRange, message: "out of memory")
   SerdeError(kind: e.kind, path: e.path, message: e.msg)
 
 func segment(name: string): string =
@@ -60,11 +64,12 @@ func segment(name: string): string =
     of '/': result.add "~1"
     else: result.add c
 
-proc prepend(e: SerdeFailure; name: string) {.inline.} =
-  # Keep concatenation out of the untyped caller's overload set.
+proc prepend(e: nil SerdeFailure; name: string) {.inline.} =
+  if e == nil: return
+  # Keep concatenation out of the caller's overload set.
   e.path = segment(name) & e.path
 
-template atPath*(name, body: untyped) {.untyped.} =
+template atPath*(name: string; body: void) =
   ## On failure, prepend one unescaped field name or index to the path.
   ## Escape `~` as `~0` and `/` as `~1`. Evaluate `name` only on failure.
   try:

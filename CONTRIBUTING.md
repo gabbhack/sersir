@@ -1,8 +1,41 @@
 # Contributing to Sersir
 
 Keep changes within the [compatibility contract](docs/release.md) and
-[Protocol 2 boundary](docs/design.md#compatibility-boundary). Cover regressions
+[Protocol 3 boundary](docs/design.md#compatibility-boundary). Cover regressions
 in `tests/t*.nim` or the diagnostic checks in [tests/check.sh](tests/check.sh).
+
+## Guard invariants with the compiler
+
+- Use checked generics. Prefer a private default overload for a missing
+  operation, and a concept when the capability selects an algorithm.
+  Keep `untyped` for syntax only, not for deferring a whole routine.
+- Make owning cursors and staging slots non-copyable. Take ownership with
+  `sink`, use `ensureMove` where a silent duplicate would change the cost,
+  and use `var` or a read-only view for borrowing. Do not forbid copies of
+  simple value descriptors. `ensureMove` proves a last use at the call site,
+  not absence of copies inside the callee. For an indexed slot that must be
+  emptied, swap it with an empty slot.
+- Construct a mutable cursor directly over a read-only input view. Nimony
+  can transfer an input's read-only status to an entire view-returning call.
+  Preserve the borrow: reject escaping or mutating the source, and check that
+  construction evaluates each argument once, in order.
+- Use distinct IDs for different coordinate systems and sums for alternative
+  states. Keep conversions next to an external boundary or typed storage.
+  An ID's domain is not proof that it is in range for a given table.
+- Prefer `func` for operations on explicit state. Keep effects visible on
+  callbacks, I/O and compiler operations. Never suppress the effect checker.
+- Enable `staticContracts` on implementation modules. State provable bounds
+  with `requires` / `ensures`; validate untrusted input at runtime first.
+  A contract is not permission to skip wire checks in release builds.
+
+[Cross-package guards](tests/guards/check.sh) compile deliberately invalid
+programs and check specific diagnostics. They also measure `=copy` and `=dup`
+on payloads. Map insertion must move both keys and values. The only
+exception is pinned `std/opt.some`, whose present value may be duplicated
+once. Tighten that upper bound if the library changes.
+Run `tests/guards/check.sh ../sersir_json ../sersir_msgpack ../sersir_postcard`
+from this checkout with `NIMONY` set to the compiler under test. Run both
+code generators; `check` alone doesn't run all ownership passes.
 
 ## Document the API
 

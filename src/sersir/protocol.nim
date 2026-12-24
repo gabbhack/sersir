@@ -1,11 +1,11 @@
-## Protocol 2 is the contract between model codecs and format adapters.
+## Protocol 3 is the contract between model codecs and format adapters.
 ## Import `sersir/protocol` for the concepts, limits and diagnostics without
 ## the model generator. Check the version when importing an adapter:
 ##
 ## ```nim
 ## import sersir/protocol
-## when SersirProtocolVersion != 2:
-##   {.error: "This adapter requires Sersir Protocol 2".}
+## when SersirProtocolVersion != 3:
+##   {.error: "This adapter requires Sersir Protocol 3".}
 ## ```
 ##
 ## Use `serialize` and `deserialize` for one child. Only a complete message
@@ -32,6 +32,7 @@
 ## | `readTextSpan`, `readByteSpan` | Reject an unavailable borrow with `unsupportedValue`. |
 ##
 ## See [error kinds](errors.html) and [complete messages](core.html).
+{.feature: "staticContracts".}
 import sersir/errors
 export errors
 
@@ -41,21 +42,45 @@ template framedPresence*() {.pragma.}
   ## transparent options: the same token would be read again.
 
 const
-  SersirProtocolVersion* = 2
+  SersirProtocolVersion* = 3
     ## Source contract for model and adapter authors. Not a wire marker.
-  UnknownCount* = -1
-    ## An open sequence or map with no length prefix. Never a write count.
 
 type
-  FieldKey* = ## Identify a record slot or the end of a record.
-    ## `NoField()` signals the end. `ByName` carries an owned key. `ByIndex` is a
-    ## positional slot for `nextField`, but an index into the sorted spellings
-    ## (including aliases) for `nextKnownField`.
-    object
-      case
-      of NoField: discard
-      of ByName: name*: string
-      of ByIndex: index*: int
+  SpellingId* = distinct int ## Index into sorted names, not a record slot.
+  SpellingHint* = object
+    case found*: bool
+    of true: id*: SpellingId
+    else: discard
+  PlanMatch* = object
+    case
+    of PlanEnd: discard
+    of PlanSkipped: discard
+    of PlanUnknown: name*: string
+    of PlanHit: spelling*: SpellingId
+
+  KnownKey* = object
+    ## Unlike a planned lookup this operation never consumes a value.
+    case
+    of KnownEnd: discard
+    of KnownUnknown: name*: string
+    of KnownHit: spelling*: SpellingId
+
+  RecordPosition* = distinct int ## Event ordinal within one record, not a sorted spelling ID.
+  ElementPosition* = distinct int ## Zero-based sequence event.
+  PairPosition* = distinct int ## One map key and its value have the same position.
+  ContainerSize* = object
+    ## Read framing only. An unknown size is not a negative item count.
+    case
+    of UnknownCount: discard
+    of ExactCount: length*: int
+
+  FieldKey* = object
+    ## `nextField` returns an owned key, a positional slot, or the end.
+    ## Sorted spelling IDs belong to `KnownKey` / `PlanMatch`, never here.
+    case
+    of NoField: discard
+    of ByName: name*: string
+    of ByIndex: index*: RecordPosition
 
   Serializer* = ## Write one scalar, presence flag or balanced container.
     ## Write one child for a present option, none for absence. Counts are exact.
@@ -67,10 +92,10 @@ type
       proc writeString(s: var Self; x: string) {.raises: SerdeFailure.}
       proc writePresence(s: var Self; present: bool) {.raises: SerdeFailure.}
       proc beginSeq(s: var Self; count: int) {.raises: SerdeFailure.}
-      proc writeElement(s: var Self; index: int) {.raises: SerdeFailure.}
+      proc writeElement(s: var Self; index: ElementPosition) {.raises: SerdeFailure.}
       proc endSeq(s: var Self) {.raises: SerdeFailure.}
       proc beginRecord(s: var Self; count: int) {.raises: SerdeFailure.}
-      proc writeField(s: var Self; index: int; name: string) {.raises: SerdeFailure.}
+      proc writeField(s: var Self; index: RecordPosition; name: string) {.raises: SerdeFailure.}
       proc endRecord(s: var Self) {.raises: SerdeFailure.}
 
   Encoder*[Output] = ## Finish one complete message.
@@ -81,7 +106,7 @@ type
 
   Deserializer* = ## Read one scalar, presence flag or balanced container.
     ## A present option has exactly one child. `openSeq` returns the exact count
-    ## or `UnknownCount`. Never trust a count as an allocation size. Named readers
+    ## or `UnknownCount()`. Never trust a count as an allocation size. Named readers
     ## ignore the supplied record width; positional readers use the active width.
     ## Probe `nextElement` or `nextField` once past the last child, then close the
     ## container to validate its terminator. This applies to empty containers too.
@@ -90,11 +115,11 @@ type
       proc readInt(d: var Self): int64 {.raises: SerdeFailure.}
       proc readString(d: var Self): string {.raises: SerdeFailure.}
       proc readPresence(d: var Self): bool {.raises: SerdeFailure.}
-      proc openSeq(d: var Self): int {.raises: SerdeFailure.}
-      proc nextElement(d: var Self; index, count: int): bool {.raises: SerdeFailure.}
+      proc openSeq(d: var Self): ContainerSize {.raises: SerdeFailure.}
+      proc nextElement(d: var Self; index: ElementPosition; count: ContainerSize): bool {.raises: SerdeFailure.}
       proc closeSeq(d: var Self) {.raises: SerdeFailure.}
       proc openRecord(d: var Self) {.raises: SerdeFailure.}
-      proc nextField(d: var Self; index, count: int): FieldKey {.raises: SerdeFailure.}
+      proc nextField(d: var Self; index: RecordPosition; count: int): FieldKey {.raises: SerdeFailure.}
       proc closeRecord(d: var Self) {.raises: SerdeFailure.}
 
   Decoder* = ## Validate the tail after one value.
@@ -115,18 +140,26 @@ type
     ## serialize the value. Keys are ordinary values, not necessarily strings.
     concept of Serializer
       proc beginMap(s: var Self; count: int) {.raises: SerdeFailure.}
-      proc writeKey(s: var Self; index: int) {.raises: SerdeFailure.}
-      proc writeValue(s: var Self; index: int) {.raises: SerdeFailure.}
+      proc writeKey(s: var Self; index: PairPosition) {.raises: SerdeFailure.}
+      proc writeValue(s: var Self; index: PairPosition) {.raises: SerdeFailure.}
       proc endMap(s: var Self) {.raises: SerdeFailure.}
 
-  MapDeserializer* = ## Read a native map with a pair count or `UnknownCount`.
+  MapDeserializer* = ## Read a native map with a pair count or `UnknownCount()`.
     ## Each successful `nextKey` precedes one key, then `nextValue` and one value.
     ## Call `closeMap` after `nextKey` returns false.
     concept of Deserializer
-      proc openMap(d: var Self): int {.raises: SerdeFailure.}
-      proc nextKey(d: var Self; index, count: int): bool {.raises: SerdeFailure.}
-      proc nextValue(d: var Self; index: int) {.raises: SerdeFailure.}
+      proc openMap(d: var Self): ContainerSize {.raises: SerdeFailure.}
+      proc nextKey(d: var Self; index: PairPosition; count: ContainerSize): bool {.raises: SerdeFailure.}
+      proc nextValue(d: var Self; index: PairPosition) {.raises: SerdeFailure.}
       proc closeMap(d: var Self) {.raises: SerdeFailure.}
+
+func exactSize*(size: ContainerSize): int {.inline, raises: SerdeFailure, ensures: result >= 0.} =
+  ## For adapters that require a length prefix. Do not allocate from this count.
+  case size
+  of UnknownCount(): reject(invalidValue, "expected a length prefix")
+  of ExactCount(n):
+    if n < 0: reject(invalidValue, "negative item count")
+    result = n
 
 type DecodeLimits* = ## Inclusive read budgets for one message, including skipped values.
   ##
@@ -156,7 +189,7 @@ const DefaultDecodeLimits* = DecodeLimits()
   ## stricter defaults: start from `DefaultPostcardLimits` to retain its total
   ## item ceiling.
 
-proc checkLimits*(limits: DecodeLimits) {.raises: SerdeFailure.} =
+func checkLimits*(limits: DecodeLimits) {.raises: SerdeFailure.} =
   ## Reject negative limits with `invalidValue`, even on empty input. Zero allows only zero.
   if limits.maxDepth < 0 or limits.maxItems < 0 or limits.maxTotalItems < 0 or
       limits.maxStringBytes < 0 or limits.maxBinaryBytes < 0 or limits.maxInputBytes < 0:

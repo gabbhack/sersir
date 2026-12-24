@@ -168,8 +168,10 @@ fail. A default never recovers from malformed input or replaces an explicit
 `null`. Pair conditional omission with a read default when needed. A private
 field is not a secret unless you exclude it.
 
-A bare factory name requests `factory[T]()`; a bare constant supplies its
-value. Only a missing or excluded field evaluates its default.
+A value is an expression, not a factory declaration. Use `limit` for a
+constant and `make()` or `make[int]()` for a function. No implicit type
+argument or call is inserted. Only a missing or excluded field evaluates
+its default. For a heterogeneous record, put specialized defaults on fields.
 
 `defaultValue` accepts literals, names, parentheses, calls (including named
 arguments), prefix and infix operators, constructors, tuples, array literals
@@ -185,16 +187,14 @@ proc-valued `let` or `var` in the model shadows imported routines. This
 also applies to prefix and infix operators. Normal synchronization rules
 for globals still apply. See [lookup tests](../tests/tlookup.nim).
 
-A model overload wins a tie; an exact library match beats a model
-conversion. When both groups match, Sersir can compare up to three
-arguments and common library labels. If it reports `unsupported mixed
-overload` or `competing conversions`, move the call into a model-local
-function. A sole match needs no such comparison. See [call tests](../tests/tcallscope.nim).
+A model-local name shadows the library overloads by that name, even if a
+library overload would be a closer type match. Use e.g. `system.default(T)`
+for the built-in version. Keep complex expressions in an exported factory
+beside the model. See [priority cases](../tests/tpriority.nim).
 
-The same lookup applies to implicit `default(T)` for `defaultValue`,
-`skipped` and `skipDeserializing`. Export custom overloads, including
-templates, for cross-module use. `system.default(bool)` always requests
-the built-in `false`.
+An implicit default (`defaultValue` without arguments, `skipped`, or
+`skipDeserializing`) always uses `system.default(T)`. Write `default(bool)`
+explicitly to request a model-local overload.
 
 **Nested defaults:** Nimony fills omitted object fields at the construction
 site. Even `system.default(Inner)` and `Inner()` can pick a client's
@@ -242,8 +242,9 @@ Declare hooks and predicates beside the model. Functions, procedures and
 templates can serve as hooks. Use a plain or backtick-quoted
 name, optionally qualified by the declaring module. Explicit specializations
 such as `skipSerializeIf(omit[int])` and `deserWith(Offset[Tag])` bind both
-the head and its arguments. `deserializeWith(read[int])` calls `read[int](reader)`
-without adding more type arguments. Record and field options use the same
+the head and its arguments. `deserializeWith(read)` calls `read(reader)`;
+`deserializeWith(read[int])` calls `read[int](reader)`. No alternative call
+is probed. Record and field options use the same
 [concrete type and static arguments](../tests/tspecialize.nim).
 
 For `deserWith`, declare `Codec` and the selected `serialize` / `deserialize`

@@ -41,6 +41,14 @@ CHECKS = {
 COLUMNS = 'rep version backend manager mode case ops checksum elapsed_ns allocs peak_kib pending_bytes residual_bytes'
 
 
+def uses_exceptions(protocol):
+    """Version 1 returns Result; 2 and 3 use SerdeFailure."""
+    version = re.search(r'^\s*(?:const\s+)?SersirProtocolVersion\*\s*=\s*(\d+)\b', protocol, re.M)
+    if not version or version[1] not in ('1', '2', '3'):
+        raise ValueError('Unrecognized Sersir protocol in benchmark sources')
+    return version[1] != '1'
+
+
 def iterations(case, base):
     if case.endswith(('/value', '/flat', '/write')) or case in ('core/owned', 'core/borrowed'):
         return 10 * base
@@ -149,7 +157,7 @@ class Build:
             (self.work / mm).write_text(f'include std/system/{self.manager}\n'
                                         'proc allocations*(): int = getMemCounters(allocator)[0]\n')
         src = root / version
-        self.raises = 'SersirProtocolVersion* = 2' in (src / 'sersir/src/sersir/protocol.nim').read_text()
+        self.raises = uses_exceptions((src / 'sersir/src/sersir/protocol.nim').read_text())
         self.cmd = [str(compiler), '--silentMake', '--profile', '--report', f'--parallelBuild:{args.jobs}',
                     '--nimcache:' + str(self.work / 'build'), '--stdcache:' + str(self.work / 'std'),
                     '--depfile:' + str(self.work / 'deps'), '--mm:' + mm, *flags,

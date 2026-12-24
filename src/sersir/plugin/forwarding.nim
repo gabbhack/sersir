@@ -1,3 +1,4 @@
+{.feature: "staticContracts".}
 ## Only transparent forwarding and a present std/opt can revisit the
 ## same value without consuming it. Check the concrete declarations first;
 ## only a closed path needs overload resolution in the client.
@@ -6,7 +7,7 @@ from std/opt import Opt
 
 type
   ForwardPath* = object
-    steps*: seq[Field]
+    steps*: seq[ForwardStep]
     optional*: bool
   Identity = tuple[name: SymId, refs: int]
 
@@ -50,14 +51,11 @@ proc forwarding*(root: Schema; self: SymId; refs: int; defs: NifCursor; origin, 
   let start: Identity = (self, refs)
   var seen = @[start]
   var path = ForwardPath()
-  var field = root.layouts[0].fields[root.participant]
+  var field = root.layouts[RootLayout].fields[root.participant].step(reading)
   while field.decl.typ.hasMore:
-    let hook = if reading: field.opts.reader else: field.opts.writer
-    let conversion = if reading: field.opts.fromHook else: field.opts.intoHook
-    if hook.hasMore or conversion.hasMore or field.opts.codec.hasMore: return
     let typ = field.decl.typ
     if path.steps.len == 0 and refs == 0 and typ.kind != Symbol: return
-    path.steps.add field
+    path.steps.add ensureMove(field)
     var depth = 0
     let hierarchy = resolve(typ, defs, missing, depth)
     if hierarchy.len == 0: return
@@ -73,7 +71,7 @@ proc forwarding*(root: Schema; self: SymId; refs: int; defs: NifCursor; origin, 
       path.optional = true
       var payload = decl.genericHead
       skip payload
-      field = Field(decl: Local(typ: payload))
+      field = ForwardStep(decl: Local(typ: payload))
     else:
       if (refs == 0 and not path.optional) or decl.pragmas.kind == DotToken: return
       for part in hierarchy:

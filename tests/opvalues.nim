@@ -9,6 +9,8 @@ let `-`* = flip
 var `*`*: proc(x, y: int): int {.nimcall, noSideEffect.} = compute
 const v* = 1
 
+let max* = compute
+
 type
   Operators* {.serde.} = object
     infix* {.defaultValue: 1 + 2.}: int
@@ -16,5 +18,6 @@ type
     prefix* {.defaultValue: -v.}: int
   RegisteredOps* = object
     product* {.defaultValue: 3 * 4.}: int
+    maximum* {.defaultValue: max(3, 4).}: int
 
 deriveSerde(RegisteredOps)

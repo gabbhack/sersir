@@ -1,7 +1,8 @@
+{.feature: "staticContracts".}
 ## Pragma arguments are syntax, not typed expressions. Keep a closed grammar
 ## here. Only sem chooses overloads and types; never look up a free name in
 ## the client or pass an unrecognized subtree through unchanged.
-import plugins, schema, markers, probes
+import plugins, schema, markers, anchors
 import std/strutils
 from std/opt import Opt
 
@@ -10,9 +11,14 @@ type
     client*: string
     anchor: string
     imports: seq[string]
-    prelude, queries, addresses, receivers, checks: seq[NifCursor]
+    prelude, addresses, checks: seq[NifCursor]
+    queries: Pool[QueryId, NifCursor]
+    receivers: Pool[ReceiverId, NifCursor]
   Scope = object
     module, owner, label, role: string
+
+proc `=copy`(dest: var Bindings; src: Bindings) {.error.}
+proc `=dup`(src: Bindings): Bindings {.error.}
 
 proc optModule(): string =
   var marker = createTree()
@@ -26,7 +32,7 @@ proc systemModule(): string =
 
 func alias(owner: string): string = "ssModule" & owner
 
-proc filename(n: NifCursor): string =
+func filename(n: NifCursor): string =
   let path = n.info.filePath
   path[path.rfind('/') + 1 .. ^1]
 
@@ -66,24 +72,6 @@ proc qualified(module: string; n: NifCursor): NifCursor =
     q.addIdent module
     q.addSubtree n
   snapshot(q)
-
-# On this compiler even a closed choice is extended with operations
-# attached to the arguments under its first symbol's basename. Lead it
-# with a non-callable symbol in the compiler-only namespace. Share one
-# such constant across all closed calls in this scope.
-proc ensureAnchor(anchor: var string) =
-  if anchor == "": anchor = "`" & genSym().symText
-
-proc addAnchor(tree: var NifBuilder; anchor: var string; info: LineInfo) =
-  ensureAnchor(anchor)
-  tree.addSymUse anchor, info
-
-proc declareAnchor(tree: var NifBuilder; anchor: string; info: LineInfo) =
-  if anchor != "":
-    tree.withTree ConstS, info:
-      tree.addSymDef anchor, info
-      tree.addEmptyNode3()
-      tree.addIntLit 0
 
 proc protect*(c: var Bindings; tree: var NifBuilder; info: LineInfo) =
   tree.addAnchor(c.anchor, info)
@@ -192,11 +180,11 @@ proc unsupported(n: NifCursor; s: Scope): NifCursor =
 # First pass: put a reference in the skeleton and a qualified lookup in a
 # template. Ordinary typed arguments cannot carry a lone template or magic
 # ("must be called"). An untyped argument defers the call but not lookup.
-proc request(c: var Bindings; module: string; n: NifCursor; checkValue = false): int =
-  result = c.queries.len
-  if module == "": c.queries.add n
-  else: c.queries.add qualified(module, n)
-  if checkValue: c.addresses.add c.queries[^1]
+proc request(c: var Bindings; module: string; n: NifCursor; checkValue = false): QueryId =
+  result = c.queries.nextId
+  let query = if module == "": n else: qualified(module, n)
+  if checkValue: c.addresses.add query
+  c.queries.add query
 
 proc reference(c: var Bindings; s: Scope; n: NifCursor; owner = ""; callable = false): NifCursor =
   var refNode = createTree()
@@ -213,10 +201,10 @@ proc reference(c: var Bindings; s: Scope; n: NifCursor; owner = ""; callable = f
     let module = if id == s.owner: s.module elif id == systemModule(): "system" else: alias(id)
     refNode.addStrLit id
     refNode.addStrLit module
-    refNode.addIntLit c.request(module, n, callable and module == alias(s.owner))
+    refNode.addIntLit int(c.request(module, n, callable and module == alias(s.owner)))
     # The self-module may be shadowed (e.g. const settings in settings.nim).
     if id == s.owner and s.module != alias(s.owner):
-      refNode.addIntLit c.request("", n, true)
+      refNode.addIntLit int(c.request("", n, true))
   refNode.closeTree()
   snapshot(refNode)
 
@@ -233,7 +221,9 @@ proc resolvedStructure(n: NifCursor): bool =
 
 proc walk(c: var Bindings; node: NifCursor; s: Scope; callable = false): NifCursor =
   let n = if callable: node.ungroup else: node
-  if n.isProvider: return c.reference(s, n, callable = callable)
+  if n.isProvider:
+    let owner = if s.role == "default(T)": systemModule() else: ""
+    return c.reference(s, n, owner, callable)
   if n.kind != TagLit or n.typeKind in {IT, UT, FT, CT, BoolT} or
       (n.typeKind in {TupleT, ArrayT} and resolvedStructure(n)):
     return n
@@ -247,7 +237,7 @@ proc walk(c: var Bindings; node: NifCursor; s: Scope; callable = false): NifCurs
       # Only its semantic type distinguishes it from a same-named value.
       let obj = if s.module == alias(s.owner): qualified(s.module, dot.obj) else: dot.obj
       tree.openTree("ssDot", n.info)
-      tree.addIntLit c.receivers.len
+      tree.addIntLit int(c.receivers.nextId)
       c.receivers.add obj
       tree.addStrLit s.owner
       tree.addStrLit s.role & " on " & s.label
@@ -340,18 +330,18 @@ proc bindBody*(dest: var NifBuilder; c: Bindings; body: NifCursor) =
           dest.addSubtree r
 
 type Answers = object
-  names, types, receivers: seq[NifCursor]
+  names, shared: Pool[QueryId, NifCursor]
+  types, receivers: Pool[ReceiverId, NifCursor]
   declarations: NifCursor
   requested, values: seq[SymId]
-  shared: seq[NifCursor]
   typeOfSym: SymId
-  checked: seq[bool]
+  checked: Pool[ReceiverId, bool]
   anchor, client: string
   checks, deferred: seq[NifCursor]
 
 type Candidates = object
   syms: seq[NifCursor]
-  local, key: int
+  key: QueryId
   module: string
 
 proc candidates(a: Answers; n: NifCursor; call: bool): Candidates =
@@ -361,17 +351,17 @@ proc candidates(a: Answers; n: NifCursor; call: bool): Candidates =
   skip arg
   var first = true
   # Filter by semantic module ID, even on the self-lookup fallback.
-  # Values shadow imports; calls also need the imported overloads.
+  # Local callables shadow imported overloads.
   while arg.hasMore:
     let owner = arg.stringValue
     skip arg
     var module = arg.stringValue
     skip arg
     # Each source reference has its own queries, even for identical names.
-    if first: result.key = int(arg.intValue)
+    if first: result.key = QueryId(arg.intValue)
     let start = result.syms.len
     while arg.hasMore and arg.kind == IntLit:
-      let head = a.names[int(arg.intValue)]
+      let head = a.names[QueryId(arg.intValue)]
       skip arg
       if result.syms.len != start: continue
       if head.exprKind in {OchoiceX, CchoiceX}:
@@ -380,8 +370,7 @@ proc candidates(a: Answers; n: NifCursor; call: bool): Candidates =
       elif head.kind == Symbol and moduleId(head.symText) == owner: result.syms.add head
       if result.syms.len > start and start == 0: result.module = module
       module = ""
-    if first: result.local = result.syms.len
-    if not call and result.syms.len > 0: break
+    if result.syms.len > 0 and (not call or first): break
     first = false
 
 proc choice(a: var Answers; n: NifCursor; syms: seq[NifCursor]; closed: bool): NifCursor =
@@ -400,7 +389,7 @@ proc choice(a: var Answers; n: NifCursor; syms: seq[NifCursor]; closed: bool): N
 
 proc dot(a: var Answers; n: NifCursor): NifCursor =
   var arg = n.firstChild
-  let index = int(arg.intValue)
+  let index = ReceiverId(arg.intValue)
   let receiver = a.receivers[index]
   let typ = a.types[index]
   skip arg
@@ -449,50 +438,6 @@ proc emit(dest: var NifBuilder; call: BoundCall; head: NifCursor) =
     else: dest.addSubtree head
     for param in call.params.children: dest.addSubtree param
 
-proc controls(call: BoundCall): seq[NifCursor] =
-  var marker = createTree()
-  if call.types.hasMore: marker.bindSym "ssExplicit"
-  else: marker.bindSym "ssExact"
-  result = @[]
-  for sym in snapshot(marker).children: result.add sym
-  for param in call.params.children:
-    if param.otherKind == VvU:
-      var labels = createTree()
-      if call.types.hasMore: labels.bindSym "ssExplicitLabels"
-      else: labels.bindSym "ssLabels"
-      for sym in snapshot(labels).children: result.add sym
-      break
-
-proc prefer(a: var Answers; call: BoundCall; name: NifCursor; found: Candidates): NifCursor =
-  # Select a *declaration*, not a value. A checked template reopens even a
-  # closed choice. Only the winning untyped template reaches the caller,
-  # with no ranking probes left in its body.
-  let local = found.syms[0 ..< found.local]
-  let library = found.syms[found.local .. ^1]
-  let control = call.controls()
-  let id = genSym()
-  var select = createTree()
-  select.withTree CallS, call.info:
-    select.bindSym "ssPrefer"
-    for group in [local, library, control, local & control, library & control]:
-      select.emit(call, a.choice(name, group, true))
-    for group in [local, library, found.syms]:
-      select.withTree StmtsS, call.info:
-        select.withTree TemplateS, call.info:
-          select.addSymDef id, call.info
-          select.addEmptyNode3()
-          select.withTree ParamsU, call.info: discard
-          select.withTree UntypedT, call.info: discard
-          select.withTree PragmasU, call.info:
-            select.withTree UntypedP, call.info: discard
-          select.addEmptyNode()
-          select.withTree StmtsS, call.info:
-            select.emit(call, a.choice(name, group, true))
-  a.deferred.add snapshot(select)
-  var use = createTree()
-  use.withTree CallS, call.info: use.addSymUse id, call.info
-  snapshot(use)
-
 proc bindTypeOf(a: var Answers; call: BoundCall; head: NifCursor): NifCursor =
   # Nimony can recheck an explicit type argument more than once per call.
   # Name the *type*, never the value, so nested f[typeof(...)] stays cheap.
@@ -507,7 +452,7 @@ proc bindTypeOf(a: var Answers; call: BoundCall; head: NifCursor): NifCursor =
   use.addSymUse id, call.info
   snapshot(use)
 
-proc valueHead(found: Candidates; name: NifCursor): NifCursor =
+proc valueHead(found: Candidates; name: NifCursor): NifCursor {.requires: found.syms.len > 0.} =
   # A proc variable shadows imported routines. Keeping it inside a choice
   # crashes derefs. On self fallback use a computed callee so the argument
   # type cannot introduce a different routine.
@@ -527,8 +472,7 @@ proc bindCall(dest: var NifBuilder; a: var Answers; n, head: NifCursor) =
     dest.emit(a.bindArgs(n), name)
     return
   let found = a.candidates(name, true)
-  # The same source call can occur in a specialization check, a diagnostic
-  # probe and the default. Share its bound syntax, not its evaluation.
+  # A repeated call may reuse its bound syntax, never its evaluation.
   if a.shared[found.key].hasMore:
     dest.addSubtree a.shared[found.key]
     return
@@ -553,11 +497,9 @@ proc bindCall(dest: var NifBuilder; a: var Answers; n, head: NifCursor) =
     if findTypeDecl(a.declarations, id).hasMore:
       dest.emit(call, found.syms[0])
       return
-  if found.local > 0 and found.local < found.syms.len and moduleId(found.syms[0].symText) != a.client:
-    a.shared[found.key] = a.prefer(call, name, found)
-    dest.addSubtree a.shared[found.key]
-  else:
-    dest.emit(call, a.choice(name, found.syms, true))
+  # Unqualified calls are resolved in a single namespace. Explicitly
+  # qualify system/opt when a local overload hides a library operation.
+  dest.emit(call, a.choice(name, found.syms, true))
 
 proc replace(dest: var NifBuilder; a: var Answers; n: NifCursor; call = false) =
   if n.kind != TagLit:
@@ -608,7 +550,7 @@ proc resolveExpr*(input, defs: NifCursor): NifBuilder =
           skip arg
           if not arg.hasMore: head = item.firstChild
       a.names.add head
-  a.shared = newSeq[NifCursor](a.names.len)
+      a.shared.add default(NifCursor)
   var intrinsic = createTree()
   intrinsic.bindSym "typeof"
   a.typeOfSym = snapshot(intrinsic).symId
@@ -618,7 +560,7 @@ proc resolveExpr*(input, defs: NifCursor): NifBuilder =
     skip args
     a.receivers.add args
     skip args
-  a.checked = newSeq[bool](a.receivers.len)
+    a.checked.add false
   var resolved = createTree()
   resolved.replace(a, body)
   if a.requested.len > 0:
@@ -663,11 +605,9 @@ proc hook*(c: var Bindings; node: NifCursor; opts: Options; role: string): NifCu
     c.checks.verify(c.anchor, result, "[]", role & " on " & s.label)
 
 proc wireType*(c: var Bindings; opts: Options): NifCursor =
-  c.expression(opts.wire, c.scope(opts.fromHook, opts, "wire type"))
+  c.expression(opts.input.wire, c.scope(opts.input.hook, opts, "wire type"))
 
 proc defaultExpr*(c: var Bindings; n: NifCursor; opts: Options): NifCursor =
-  if n.isProvider: return c.hook(n, opts, "defaultValue")
-  if n.kind != TagLit: return n
   c.expression(n, c.scope(n, opts, "defaultValue"))
 
 proc implicitDefault*(c: var Bindings; f: Field): NifCursor =

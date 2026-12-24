@@ -6,6 +6,7 @@
 ## Use `seq[TextSpan]`, never `seq[openArray[char]]`. Nimony 0.6.5 does not
 ## track nested borrows behind `seq`, `ref` or `ptr`. Do not wrap read-only
 ## accessors in templates. A borrow does not promise zero allocations.
+{.feature: "staticContracts".}
 import sersir/core
 
 type
@@ -28,7 +29,7 @@ func fits*[E](part: Span[E]; size: int): bool =
   ## Check bounds against an input length without accessing the input.
   part.first >= 0 and part.count >= 0 and part.first <= size and part.count <= size - part.first
 
-proc span*[E](input: openArray[E]; first, count: int): Span[E] {.raises: SerdeFailure.} =
+func span*[E](input: openArray[E]; first, count: int): Span[E] {.raises: SerdeFailure.} =
   ## Create a range or reject with `invalidSyntax`, even without bounds checks.
   result = Span[E](first: first, count: count)
   if not result.fits(input.len): reject(invalidSyntax, "range outside input")
@@ -46,6 +47,10 @@ func source*[T, E](doc: Borrowed[T, E]): openArray[E] {.readonlyView.} =
   ## Borrow the exact read-only slice used to decode this document.
   doc.input
 
+func borrowed*[E, T](input: openArray[E]; value: sink T): Borrowed[T, E] =
+  ## Tie a decoded model to the original input after validating the tail.
+  Borrowed[T, E](input: input, value: ensureMove(value))
+
 proc decodeBorrowed*[E; D: Decoder; T: Deserializable[D]](
     input: openArray[E]; d: var D; t: typedesc[T]): Borrowed[T, E] {.raises: SerdeFailure.} =
   ## Decode one complete message, validating the tail before returning.
@@ -53,14 +58,18 @@ proc decodeBorrowed*[E; D: Decoder; T: Deserializable[D]](
   ## not the mutable cursor. Discard the cursor after failure.
   let value = deserialize(d, T)
   d.finishRead()
-  result = Borrowed[T, E](input: input, value: value)
+  result = Borrowed[T, E](input: input, value: ensureMove(value))
 
-proc deserialize*[D: Deserializer](d: var D; t: typedesc[TextSpan]): TextSpan {.untyped, raises: SerdeFailure.} =
+func readTextSpan[D: Deserializer](d: var D): TextSpan {.raises: SerdeFailure.} =
+  reject(unsupportedValue, "format cannot lend text")
+
+func readByteSpan[D: Deserializer](d: var D): ByteSpan {.raises: SerdeFailure.} =
+  reject(unsupportedValue, "format cannot lend bytes")
+
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[TextSpan]): TextSpan {.raises: SerdeFailure.} =
   ## Read an input-relative text span. Requires adapter support for `readTextSpan`.
-  when compiles(d.readTextSpan()): result = d.readTextSpan()
-  else: reject(unsupportedValue, "format cannot lend text")
+  result = d.readTextSpan()
 
-proc deserialize*[D: Deserializer](d: var D; t: typedesc[ByteSpan]): ByteSpan {.untyped, raises: SerdeFailure.} =
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[ByteSpan]): ByteSpan {.raises: SerdeFailure.} =
   ## Read an input-relative binary span. Requires adapter support for `readByteSpan`.
-  when compiles(d.readByteSpan()): result = d.readByteSpan()
-  else: reject(unsupportedValue, "format cannot lend bytes")
+  result = d.readByteSpan()

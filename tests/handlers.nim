@@ -19,7 +19,7 @@ type
   Row*[T] {.serde(onUnknownKeys(report)).} = object
     id* {.serializeWith(writeId), deserializeWith(readId).}: T
     other* {.deserWith(Offset).}: int
-    count* {.defaultValue(init), skipSerializeIf(omitted).}: int
+    count* {.defaultValue(init[int]()), skipSerializeIf(omitted).}: int
     value* {.defaultValue(fallback()).}: int
   Parametric*[C] {.serde.} = object of RootObj
     n* {.deserWith(C).}: int
@@ -40,7 +40,7 @@ type
   Quoted* {.serde(onUnknownKeys(`report`)).} = object
     id* {.serializeWith(`writeId`), deserializeWith(`readId`).}: int
     other* {.deserWith(`Offset`).}: int
-    count* {.defaultValue(`init`), skipSerializeIf(`omitted`).}: int
+    count* {.defaultValue(`init`[int]()), skipSerializeIf(`omitted`).}: int
     value* {.defaultValue(`fallback`()).}: int
   PrivatePredicate* {.serde.} = object
     token* {.skipSerializeIf(`omit`).}: string

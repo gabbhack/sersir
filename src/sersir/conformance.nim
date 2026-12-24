@@ -13,14 +13,17 @@
 ## | `text` | `string` | ASCII A followed by LF |
 ## | `items` | `seq[Opt[int]]` | present 7, absent, present 11 |
 ## | `empty` | `seq[int]` | empty |
+{.feature: "staticContracts".}
 import std/[assertions, opt, tables]
 import sersir, sersir/maps
 export sersir, maps
-include dispatch
+from sersir/fields import NamedFields, KnownFields
 
 # Do not hide checks behind `assert`: even -d:noAssertions must run the suite.
 proc fail(test, message: string) {.noreturn.} =
   raiseAssert("sersir/" & test & ": " & message)
+
+template useWrite(fn, x: untyped): untyped = fn(x)
 
 template success(test, call: untyped): untyped =
   try:
@@ -49,6 +52,7 @@ type
     items: seq[Opt[int]]
     empty: seq[int]
   Refusal = object
+    marker: bool = false
   Framing = object
 
 deriveSerde(Sample)
@@ -59,11 +63,11 @@ func sampleValue(): Sample =
 proc serialize*[S: Serializer](s: var S; x: Refusal) {.raises: SerdeFailure.} =
   reject(invalidValue, "deliberate write failure")
 
-template checkWriter*(write, expected: untyped) {.untyped.} =
+template checkWriter*(write, expected: untyped) =
   ## Check one independent reference encoding and a nested write failure.
   block:
-    same("writer/sample", write(sampleValue()), expected)
-    failure("writer/failure", write(@[Refusal()]), invalidValue, "/0")
+    same("writer/sample", useWrite(write, sampleValue()), expected)
+    failure("writer/failure", useWrite(write, @[Refusal()]), invalidValue, "/0")
 
 # Check framing directly. Inverse codecs alone could agree on the wrong counts,
 # skip a child together or silently treat an invalid negative count as unknown.
@@ -75,7 +79,7 @@ proc field(key: FieldKey; index: int; name: string; named: bool) {.raises: Serde
     if k != name: reject(invalidValue, "expected field " & name)
   of ByIndex(i):
     if named: reject(invalidValue, "unexpected positional field")
-    if i != index: reject(invalidValue, "incorrect field index")
+    if int(i) != index: reject(invalidValue, "incorrect field index")
 
 proc framing[D: Deserializer](d: var D; named: bool): Framing {.raises: SerdeFailure.} =
   # Only pass library data to the oracle, never the adapter itself.
@@ -83,7 +87,7 @@ proc framing[D: Deserializer](d: var D; named: bool): Framing {.raises: SerdeFai
   const expected = [7, 0, 11]
   d.openRecord()
   for index, name in names:
-    field(d.nextField(index, 4), index, name, named)
+    field(d.nextField(RecordPosition(index), 4), index, name, named)
     case index
     of 0:
       if not d.readBool(): reject(invalidValue, "expected true")
@@ -92,24 +96,27 @@ proc framing[D: Deserializer](d: var D; named: bool): Framing {.raises: SerdeFai
     else:
       let size = if index == 2: expected.len else: 0
       let n = d.openSeq()
-      if n != UnknownCount and n != size: reject(invalidValue, "incorrect element count")
+      case n
+      of UnknownCount(): discard
+      of ExactCount(actual):
+        if actual != size: reject(invalidValue, "incorrect element count")
       for i in 0 ..< size:
-        if not d.nextElement(i, n): reject(invalidValue, "early end of sequence")
+        if not d.nextElement(ElementPosition(i), n): reject(invalidValue, "early end of sequence")
         let x = deserialize(d, Opt[int])
         if expected[i] == 0:
           if x.isSome: reject(invalidValue, "expected absent value")
         elif x.get(0) != expected[i]: reject(invalidValue, "incorrect present value")
-      if d.nextElement(size, n): reject(invalidValue, "extra element")
+      if d.nextElement(ElementPosition(size), n): reject(invalidValue, "extra element")
       d.closeSeq()
-  case d.nextField(4, 4)
+  case d.nextField(RecordPosition(4), 4)
   of NoField(): d.closeRecord()
   else: reject(invalidValue, "extra field")
   result = Framing()
 
-proc deserialize*[D: Deserializer](d: var D; t: typedesc[Framing]): Framing {.untyped, raises: SerdeFailure.} =
-  result = closed(framing[D])(d, compiles(d.namedFields()))
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[Framing]): Framing {.raises: SerdeFailure.} =
+  result = framing(d, D is NamedFields)
 
-template checkReader*(read, sample, truncated, trailing, overflow: untyped) {.untyped.} =
+template checkReader*(read, sample, truncated, trailing, overflow: untyped) =
   ## Check the baseline framing and three independent inputs.
   ## Supply an unfinished integer sequence, a true value with trailing data, and
   ## `[[1, 128]]` decoded as `seq[seq[int8]]` (overflow at `/0/1`).
@@ -119,13 +126,13 @@ template checkReader*(read, sample, truncated, trailing, overflow: untyped) {.un
     failure("reader/trailing", read(trailing, bool), trailingData)
     failure("reader/overflow", read(overflow, seq[seq[int8]]), outOfRange, "/0/1")
 
-template roundTrip(write, read, test, x, T: untyped) {.untyped.} =
+template roundTrip(write, read, test, x, T: untyped) =
   block:
     let expected = x
-    let wire = success(test, write(expected))
+    let wire = success(test, useWrite(write, expected))
     same(test, read(wire, T), expected)
 
-template checkRoundTrips*(write, read: untyped) {.untyped.} =
+template checkRoundTrips*(write, read: untyped) =
   ## Supplement reference fixtures with values common to all adapters.
   roundTrip(write, read, "roundtrip/false", false, bool)
   roundTrip(write, read, "roundtrip/uint", 127'u16, uint16)
@@ -148,82 +155,88 @@ type
 
 deriveSerde(Pair, Registered)
 
-template checkNamedReader*(read, reordered, duplicate, missing, unknown: untyped) {.untyped.} =
+template checkNamedReader*(read, reordered, duplicate, missing, unknown: untyped) =
   ## Supply `{b:2, a:1}`, `{a:1, a:2}`, `{a:1}` and `{"a/~":1}` in order.
   ## Check the strict unknown-key path `/a~1~0` as well as duplicates and omissions.
   block:
-    let pair = success("names/order", read(reordered, Pair))
+    let pair: Pair = success("names/order", read(reordered, Pair))
     if pair.a != 1 or pair.b != 2: fail("names/order", "matched by position instead of name")
     failure("names/duplicate", read(duplicate, Pair), duplicateField, "/a")
     failure("names/missing", read(missing, Pair), missingField, "/b")
     failure("names/unknown", read(unknown, Pair), unknownField, "/a~1~0")
 
-proc deserialize*[D: Deserializer](d: var D; t: typedesc[Lookup]): Lookup {.untyped, raises: SerdeFailure.} =
+proc deserialize*[D: Deserializer and KnownFields](d: var D; t: typedesc[Lookup]): Lookup {.raises: SerdeFailure.} =
   # The first incoming key is the second spelling. Neither numbering is the
   # model's field ordinal. The second key is absent from the lookup table.
   const names = ["a", "b", "z"]
   d.openRecord()
-  case d.nextKnownField(0, names)
-  of ByIndex(i):
-    if i != 1 or d.readInt() != 2: reject(invalidValue, "expected spelling 1: 2")
+  case d.nextKnownField(RecordPosition(0), names)
+  of KnownHit(i):
+    if int(i) != 1 or d.readInt() != 2: reject(invalidValue, "expected spelling 1: 2")
   else: reject(invalidValue, "expected spelling index")
-  case d.nextKnownField(1, names)
-  of ByName(key):
+  case d.nextKnownField(RecordPosition(1), names)
+  of KnownUnknown(key):
     if key != "a/~" or d.readInt() != 1: reject(invalidValue, "lost unknown key or value")
   else: reject(invalidValue, "expected unknown spelling")
-  case d.nextKnownField(2, names)
-  of NoField(): d.closeRecord()
+  case d.nextKnownField(RecordPosition(2), names)
+  of KnownEnd(): d.closeRecord()
   else: reject(invalidValue, "extra field after lookup")
   result = Lookup()
 
-template checkFieldLookup*(read, input: untyped) {.untyped.} =
+template checkFieldLookup*(read, input: untyped) =
   ## For the optional nextKnownField fast path only. Read {b: 2, "a/~": 1}.
   discard success("names/lookup", read(input, Lookup))
 
-proc deserialize*[D: Deserializer](d: var D; t: typedesc[AfterSkip]): AfterSkip {.untyped, raises: SerdeFailure.} =
+type Skippable = concept of Deserializer
+  proc skipValue(d: var Self) {.raises: SerdeFailure.}
+
+proc deserialize*[D: Skippable](d: var D; t: typedesc[AfterSkip]): AfterSkip {.raises: SerdeFailure.} =
   d.openRecord()
   # The width is the number of known fields, not the incoming field count.
-  case d.nextField(0, 1)
+  case d.nextField(RecordPosition(0), 1)
   of ByName(key):
     if key != "extra": reject(invalidValue, "expected extra")
     d.skipValue()
   else: reject(invalidValue, "expected a named field")
-  case d.nextField(1, 1)
+  case d.nextField(RecordPosition(1), 1)
   of ByName(key):
     if key != "a" or d.readInt() != 1: reject(invalidValue, "expected a: 1 after skip")
   else: reject(invalidValue, "lost field after skip")
-  case d.nextField(2, 1)
+  case d.nextField(RecordPosition(2), 1)
   of NoField(): d.closeRecord()
   else: reject(invalidValue, "extra field after skip")
   result = AfterSkip()
 
-template checkSkip*(read, nested: untyped) {.untyped.} =
+template checkSkip*(read, nested: untyped) =
   ## Check that both registration forms skip one unknown child.
   ## Supply `{extra: <nested child>, a:1}`. The following field must be intact.
   discard success("names/skip", read(nested, AfterSkip))
   block:
-    let registered = success("names/registered", read(nested, Registered))
-    let marked = success("names/marked", read(nested, Marked))
+    let registered: Registered = success("names/registered", read(nested, Registered))
+    let marked: Marked = success("names/marked", read(nested, Marked))
     if registered.a != 1 or marked.a != 1: fail("names/skip", "lost field after unknown child")
 
-template checkMapWriter*(write, expected: untyped) {.untyped.} =
+template checkMapWriter*(write, expected: untyped) =
   ## Compare the native map containing only integer key `5` and value `[1, 2]`.
   block:
     var tab = initTable[int, seq[int]]()
     tab[5] = @[1, 2]
-    same("map/write", write(tab), expected)
+    same("map/write", useWrite(write, tab), expected)
 
 proc deserialize*[D: MapDeserializer](d: var D; t: typedesc[MapProbe]): MapProbe {.raises: SerdeFailure.} =
   let n = d.openMap()
-  if n != UnknownCount and n != 1: reject(invalidValue, "expected one map pair")
-  if not d.nextKey(0, n) or d.readInt() != 5: reject(invalidValue, "expected key 5")
-  d.nextValue(0)
+  case n
+  of UnknownCount(): discard
+  of ExactCount(actual):
+    if actual != 1: reject(invalidValue, "expected one map pair")
+  if not d.nextKey(PairPosition(0), n) or d.readInt() != 5: reject(invalidValue, "expected key 5")
+  d.nextValue(PairPosition(0))
   if deserialize(d, seq[int]) != @[1, 2]: reject(invalidValue, "incorrect map value")
-  if d.nextKey(1, n): reject(invalidValue, "extra key")
+  if d.nextKey(PairPosition(1), n): reject(invalidValue, "extra key")
   d.closeMap()
   result = MapProbe()
 
-template checkMapReader*(read, one, duplicate: untyped) {.untyped.} =
+template checkMapReader*(read, one, duplicate: untyped) =
   ## Check native map framing and duplicate keys.
   ## Supply the pair `5` to `[1, 2]`, then two pairs with key `5` and empty
   ## sequence values. The duplicate must fail at `/1/key`.
@@ -231,22 +244,22 @@ template checkMapReader*(read, one, duplicate: untyped) {.untyped.} =
     discard success("map/framing", read(one, MapProbe))
     failure("map/duplicate", read(duplicate, Table[int, seq[int]]), duplicateField, "/1/key")
 
-template checkBytesWriter*(write, expected: untyped) {.untyped.} =
+template checkBytesWriter*(write, expected: untyped) =
   ## Compare the reference encoding of bytes `00 80 ff`.
-  same("bytes/write", write(@[0'u8, 128, 255]), expected)
+  same("bytes/write", useWrite(write, @[0'u8, 128, 255]), expected)
 
-template checkBytesReader*(read, input: untyped) {.untyped.} =
+template checkBytesReader*(read, input: untyped) =
   ## Read bytes `00 80 ff` from an independent fixture.
   same("bytes/read", read(input, seq[byte]), @[0'u8, 128, 255])
 
-template checkNumbers*(write, read: untyped) {.untyped.} =
+template checkNumbers*(write, read: untyped) =
   ## Opt in only for full-width signed, unsigned and floating-point formats.
   roundTrip(write, read, "numbers/int64", low(int64), int64)
   roundTrip(write, read, "numbers/uint64", high(uint64), uint64)
   roundTrip(write, read, "numbers/float32", 1.25'f32, float32)
   roundTrip(write, read, "numbers/float64", -2.5'f64, float64)
   block:
-    let negative = success("numbers/negative", write(-1))
+    let negative = success("numbers/negative", useWrite(write, -1))
     failure("numbers/negative", read(negative, uint8), outOfRange)
-    let large = success("numbers/large", write(high(uint64)))
+    let large = success("numbers/large", useWrite(write, high(uint64)))
     failure("numbers/large", read(large, int64), outOfRange)

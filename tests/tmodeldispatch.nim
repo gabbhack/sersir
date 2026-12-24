@@ -8,8 +8,12 @@ type
   Amount = distinct int
   Invoice {.serde.} = object
     due: Amount
+  Entry = object
+    id: int
   State = object
     sum: int
+
+deriveSerde(Entry)
 
 proc serialize*[S: Serializer](s: var S; x: Amount) {.raises: SerdeFailure.} = s.writeInt(int64(x) + 1)
 proc deserialize*[D: Deserializer](d: var D; t: typedesc[Amount]): Amount {.raises: SerdeFailure.} =
@@ -25,12 +29,28 @@ proc seqView*(xs: seq[Amount]): openArray[Amount] = panic "seqView"
 proc seqLen*(xs: seq[Amount]): int = panic "seqLen"
 proc appendItem*[T](xs: var seq[Amount]; v: Amount) = panic "appendItem"
 proc emptySeq*[T](): seq[T] = panic "emptySeq"
+proc some*[T](v: Amount): Opt[T] = none[T]()
+proc contains*[K, V](t: Table[string, Amount]; key: string): bool = false
+proc mgetOrPut*[K, V](t: var Table[string, Amount]; k: string; v: Amount): var Amount = panic "generic mget"
+proc contains*(t: Table[string, Amount]; key: string): bool = false
+proc hasKeyOrPut*(t: var Table[string, Amount]; key: string; v: Amount): bool = true
+proc `[]=`*[K, V](t: var Table[string, Amount]; k: string; v: Amount) = panic "generic table store"
 proc some*(x: Amount): Opt[Amount] = panic "some"
 proc `[]=`*(t: var Table[string, Amount]; k: string; v: Amount) = panic "table store"
 proc emptySlot*(t: typedesc[Amount]): int = panic "emptySlot"
 proc filled*[T](x: Amount): int = panic "filled"
 proc readFlag*[T](t: typedesc[Invoice]; token: typedesc[T]): int = 0
-proc ssReadBody*[T](t: typedesc[Invoice]; site: string; ctx: typedesc[T]) = panic "ssReadBody"
+
+# Both registration paths must reach the plugin even when the model offers
+# the old direct-operand signatures and the matching structural signatures.
+template ssWriteBody*(m, site, ctx, w: typed; x: Invoice; t: typed) = discard
+template ssReadBody*(m, site, ctx, d: typed; x: Invoice; t: typed) = x = Invoice(due: Amount(99))
+template ssWriteBody*(m, site, ctx, w: typed; x: Entry; t: typed) = discard
+template ssReadBody*(m, site, ctx, d: typed; x: Entry; t: typed) = x = Entry(id: 99)
+template ssWriteBody*(m, site, ctx: typed; args: (PackedWriter, Invoice); t: typed) = panic "write Invoice"
+template ssReadBody*(m, site, ctx: typed; args: (PackedReader, Invoice); t: typed) = panic "read Invoice"
+template ssWriteBody*(m, site, ctx: typed; args: (PackedWriter, Entry); t: typed) = panic "write Entry"
+template ssReadBody*(m, site, ctx: typed; args: (PackedReader, Entry); t: typed) = panic "read Entry"
 
 var xs: seq[Amount] = @[]
 xs.add Amount(42)
@@ -38,13 +58,30 @@ assert int(xs[0]) == 99
 assert system(3) == 4 and tables(3) == 5
 var raw = reader([41'u8])
 assert int(must(decode(raw, Amount))) == 42
+var invoiceWriter: PackedWriter
+assert must(encode(invoiceWriter, Invoice(due: Amount(41)))) == @[42'u8]
 var invoice = reader([41'u8])
 assert int(must(decode(invoice, Invoice)).due) == 42
+var entryWriter: PackedWriter
+let wire = must(encode(entryWriter, Entry(id: 42)))
+assert wire == @[42'u8]
+var entryReader = reader(wire)
+assert must(decode(entryReader, Entry)).id == 42
+var truncated = reader(@[])
+let missing = rejected(decode(truncated, Entry))
+assert missing.kind == invalidSyntax and missing.path == "/id"
 var present = reader([1'u8, 41])
 assert int(must(decode(present, Opt[Amount])).get(Amount(0))) == 42
-var tableInput = script(@["key"], @[41])
+# A procedure value with the wrong parameter mode can lose the owned payload.
+var owned = reader([1'u8, 2, 41, 12])
+let payload = must(decode(owned, Opt[seq[Amount]])).get(@[])
+assert payload.len == 2 and int(payload[0]) == 42 and int(payload[1]) == 13
+var tableInput = script(@["key", "other"], @[41, 12])
 let tab = must(decode(tableInput, Table[string, Amount]))
-assert int(tab.getOrDefault("key")) == 42
+assert int(tab.getOrDefault("key")) == 42 and int(tab.getOrDefault("other")) == 13
+var repeated = script(@["key", "key"], @[41])
+let duplicate = rejected(decode(repeated, Table[string, Amount]))
+assert duplicate.kind == duplicateField and duplicate.path == "/key"
 var input = reader([1'u8, 41])
 let values = must(decode(input, seq[Amount]))
 assert int(values[0]) == 42
