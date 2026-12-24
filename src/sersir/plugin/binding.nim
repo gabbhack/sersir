@@ -2,7 +2,7 @@
 ## Pragma arguments are syntax, not typed expressions. Keep a closed grammar
 ## here. Only sem chooses overloads and types; never look up a free name in
 ## the client or pass an unrecognized subtree through unchanged.
-import plugins, schema, markers
+import plugins, schema, markers, anchors
 import std/strutils
 from std/opt import Opt
 
@@ -72,24 +72,6 @@ proc qualified(module: string; n: NifCursor): NifCursor =
     q.addIdent module
     q.addSubtree n
   snapshot(q)
-
-# On this compiler even a closed choice is extended with operations
-# attached to the arguments under its first symbol's basename. Lead it
-# with a non-callable symbol in the compiler-only namespace. Share one
-# such constant across all closed calls in this scope.
-proc ensureAnchor(anchor: var string) =
-  if anchor == "": anchor = "`" & genSym().symText
-
-proc addAnchor(tree: var NifBuilder; anchor: var string; info: LineInfo) =
-  ensureAnchor(anchor)
-  tree.addSymUse anchor, info
-
-proc declareAnchor(tree: var NifBuilder; anchor: string; info: LineInfo) =
-  if anchor != "":
-    tree.withTree ConstS, info:
-      tree.addSymDef anchor, info
-      tree.addEmptyNode3()
-      tree.addIntLit 0
 
 proc protect*(c: var Bindings; tree: var NifBuilder; info: LineInfo) =
   tree.addAnchor(c.anchor, info)
