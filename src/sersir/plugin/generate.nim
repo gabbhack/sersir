@@ -12,7 +12,7 @@ type Code = object
   base: int
   text: string
   bindings: Bindings
-  slots: seq[tuple[node: NifCursor, depth: int, skeleton: bool]]
+  slots: Pool[SlotId, tuple[node: NifCursor, depth: int, skeleton: bool]]
   locals: Table[string, SymId]
   scope: seq[tuple[name: string, previous: SymId]]
   inBody: bool
@@ -21,13 +21,20 @@ proc `=copy`(dest: var Code; src: Code) {.error.}
 proc `=dup`(src: Code): Code {.error.}
 
 proc slot(c: var Code; n: NifCursor; depth = 0; skeleton = false): string =
-  result = "ssNif" & $c.slots.len
+  result = "ssNif" & $c.slots.nextId
   c.slots.add (node: n, depth: depth, skeleton: skeleton)
 
 proc literal(c: var Code; value: string): string =
   var tree = createTree()
   tree.addStrLit value
   result = c.slot(snapshot(tree))
+
+template indented(c: var Code; by: int; body: void) =
+  block:
+    let previous = c.base
+    c.base += by
+    defer: c.base = previous
+    body
 
 proc line(c: var Code; indent: int; text: string) =
   c.text.add repeat(' ', c.base + indent)
@@ -54,10 +61,14 @@ proc primitive(n: NifCursor; c: Code): NimonyExpr =
       else: discard
   result = NoExpr
 
+proc slotId(name: string): SlotId =
+  var offset = 0
+  if parseInt(name, offset, 5) != name.len - 5: panic "invalid generated slot"
+  result = SlotId(offset)
+
 proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false) =
   if n.kind == Ident and n.identText.startsWith("ssNif"):
-    var i = 0
-    discard parseInt(n.identText, i, 5)
+    let i = slotId(n.identText)
     let item = c.slots[i].node
     if c.slots[i].skeleton: dest.splice(item, c)
     else: dest.addSubtree item
@@ -168,8 +179,7 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
     # A resolved constructor key is (kv symbol value [baseDepth]). Nimony
     # computes the depth itself only for keys that are still identifiers.
     if n.tagText == "kv" and n.firstChild.kind == Ident and n.firstChild.identText.startsWith("ssNif"):
-      var i = 0
-      discard parseInt(n.firstChild.identText, i, 5)
+      let i = slotId(n.firstChild.identText)
       if c.slots[i].depth > 0: dest.addIntLit c.slots[i].depth
     dest.closeTree()
   else: dest.addSubtree n
@@ -183,15 +193,15 @@ proc name(c: var Code; field: Field): string =
 proc hook(c: var Code; n: NifCursor; opts: Options; role: string): string =
   c.slot(c.bindings.hook(n, opts, role))
 
-func gate(id: int; prefix = "ssGate"): string =
-  if id == 0: "true" else: prefix & $id
+func gate(id: GateId; prefix = "ssGate"): string =
+  if id == Shared: "true" else: prefix & $id
 
 proc dot(tree: var NifBuilder; m: Layout; f: Field; base = default(NifCursor); root = "ssObj") =
   tree.withTree DotX, f.decl.name.info:
     if base.hasMore: tree.addSubtree base
-    elif f.parent == 0: tree.addIdent root
+    elif f.parent == RootRecord: tree.addIdent root
     else: tree.dot(m, m.records[f.parent].field, root = root)
-    if f.opts.owner == "" and not (f.payload and f.decl.exported.kind != DotToken):
+    if f.opts.owner == "" and not (f.role == Payload and f.decl.exported.kind != DotToken):
       tree.addIdent f.name
     else:
       # Keep each private access tied to its own declaration and base depth.
@@ -269,7 +279,7 @@ proc writeTag(c: var Code; indent: int; tag, name: string) =
   c.fieldKey(indent + 2, "0", tag)
   c.line(indent + 2, "ssWriter.writeString(" & name & ")")
 
-proc openVariant(c: var Code; index: int; name: string) =
+proc openVariant(c: var Code; index: LayoutId; name: string) =
   c.line(6, "when typeof(ssWriter) is NamedFields:")
   c.line(8, "ssWriter.beginRecord(1)")
   c.fieldKey(8, "0", name)
@@ -277,9 +287,9 @@ proc openVariant(c: var Code; index: int; name: string) =
 
 proc writeRecord(c: var Code; m: Layout; tag = "") =
   if m.namedOnly: c.line(2, "requireNamed(ssWriter)")
-  for i in 1 .. m.gates: c.line(2, "var " & gate(i) & " = false")
+  for i in 1 .. m.gates: c.line(2, "var " & gate(GateId(i)) & " = false")
   for choice in m.choices:
-    if choice.tag < 0:
+    if choice.native:
       c.select(choice, "ssObj", 2)
       continue
     template tagField: Field = m.fields[choice.tag]
@@ -314,7 +324,7 @@ proc writeRecord(c: var Code; m: Layout; tag = "") =
   for i, f in m.fields:
     if f.opts.noWrite: continue
     var includeIf = gate(f.gate)
-    if m.tagPrefix and f.discriminator: includeIf.add " and (typeof(ssWriter) is NamedFields)"
+    if m.tagPrefix and f.role == Discriminator: includeIf.add " and (typeof(ssWriter) is NamedFields)"
     if f.opts.predicate.hasMore:
       let pred = c.hook(f.opts.predicate, f.opts, "skipSerializeIf")
       let call = pred & "(" & c.access(m, f) & ")"
@@ -364,12 +374,12 @@ proc cycleGuard(c: var Code; path: ForwardPath; m: Layout; writing: bool): strin
 
 proc emitWriter(c: var Code; schema: Schema; path: ForwardPath) =
   if schema.opts.transparent:
-    template m: Layout = schema.layouts[0]
+    template m: Layout = schema.layouts[RootLayout]
     discard c.cycleGuard(path, m, true)
     c.writeValue(m, m.fields[schema.participant], 2)
     return
-  if not schema.layouts[0].ctor.hasMore:
-    c.writeRecord(schema.layouts[0])
+  if not schema.layouts[RootLayout].ctor.hasMore:
+    c.writeRecord(schema.layouts[RootLayout])
     return
   # Match the resolved enum symbol. A binding pattern re-resolves the label
   # by name and fails if a client imports the type without its constructors.
@@ -380,9 +390,8 @@ proc emitWriter(c: var Code; schema: Schema; path: ForwardPath) =
   for index, m in schema.layouts:
     c.line(2, "of " & c.slot(m.ctor) & ":")
     if tagged and schema.opts.content == "":
-      c.base += 2
-      c.writeRecord(m, c.literal(schema.opts.tag))
-      c.base -= 2
+      c.indented(2):
+        c.writeRecord(m, c.literal(schema.opts.tag))
       continue
     let name = c.literal(if tagged: schema.opts.content else: m.wire)
     if tagged:
@@ -391,13 +400,12 @@ proc emitWriter(c: var Code; schema: Schema; path: ForwardPath) =
     c.line(4, "atPath(" & name & "):")
     if tagged: c.fieldKey(6, "1", name)
     else: c.openVariant(index, name)
-    c.base += 4
-    c.writeRecord(m)
-    c.base -= 4
+    c.indented(4):
+      c.writeRecord(m)
     if tagged: c.line(4, "ssWriter.endRecord()")
     else: c.line(6, "closeVariant(ssWriter)")
 
-type Spelling = tuple[name: string, slot: int]
+type Spelling = tuple[name: string, slot: FieldId]
 func compareNames(a, b: Spelling): int = cmp(a.name, b.name)
 
 proc intTable(c: var Code; name: string; values: openArray[int]) =
@@ -428,9 +436,9 @@ proc emitKeyTable(c: var Code; m: Layout): int =
   for i, entry in entries:
     literals.add c.literal(entry.name)
     names.add entry.name
-    slots.add entry.slot
+    slots.add int(entry.slot)
     if entry.name == m.fields[entry.slot].output and plainIdentifier(entry.name):
-      order[entry.slot] = i
+      order[int(entry.slot)] = i
   c.line(2, "const ssNames = [" & literals.join(", ") & "]")
   c.intTable("ssSlots", slots)
   c.intTable("ssOrder", order.toOpenArray(1, order.len - 1))
@@ -465,49 +473,55 @@ proc emitKey(c: var Code; m: Layout; count, spellings: int; canSkip: bool) =
     c.line(8, "ssSlot = ssSlots[ssNumber]")
     c.line(8, "ssPath = ssNames[ssNumber]")
     c.line(4, "else:")
-    c.base += 2
-  c.line(4, "let ssKey = ssReader.nextField(ssIndex, " & n & ")")
-  c.line(4, "case ssKey")
-  c.line(4, "of NoField(): break")
-  c.line(4, "of ByName(ssName):")
-  c.line(6, "ssPath = ssName")
-  if m.fields.len != 0:
-    c.line(6, "case ssName")
-    for i, f in m.fields:
-      var names: seq[string] = @[]
-      for key in f.inputs: names.add c.literal(key)
-      c.line(6, "of " & names.join(", ") & ": ssSlot = " & $i)
-    c.line(6, "else: discard")
-  c.line(4, "of ByIndex(ssNumber):")
-  if count == 0: c.line(6, "reject(unknownField, \"unexpected field index\")")
-  else:
-    if m.tagPrefix:
-      c.line(6, "var ssOrdinal = ssNumber")
-      c.line(6, "when not (typeof(ssReader) is NamedFields):")
-      c.line(8, "if ssNumber < 0 or ssCount <= ssNumber: reject(unknownField, \"unknown field index\")")
-      c.line(8, "ssOrdinal = ssPositions[ssNumber]")
-      c.line(6, "case ssOrdinal")
-    else: c.line(6, "case ssNumber")
-    var index = 0
-    for i, f in m.fields:
-      if f.opts.noRead: continue
-      c.line(6, "of " & $index & ":")
-      c.line(8, "ssSlot = " & $i)
-      c.line(8, "ssPath = " & c.literal(f.inputs[0]))
-      inc index
-    c.line(6, "else: reject(unknownField, \"unknown field index\")")
-  if spellings != 0: c.base -= 2
+  c.indented(if spellings != 0: 2 else: 0):
+    c.line(4, "let ssKey = ssReader.nextField(ssIndex, " & n & ")")
+    c.line(4, "case ssKey")
+    c.line(4, "of NoField(): break")
+    c.line(4, "of ByName(ssName):")
+    c.line(6, "ssPath = ssName")
+    if m.fields.len != 0:
+      c.line(6, "case ssName")
+      for i, f in m.fields:
+        var names: seq[string] = @[]
+        for key in f.inputs: names.add c.literal(key)
+        c.line(6, "of " & names.join(", ") & ": ssSlot = " & $i)
+      c.line(6, "else: discard")
+    c.line(4, "of ByIndex(ssNumber):")
+    if count == 0: c.line(6, "reject(unknownField, \"unexpected field index\")")
+    else:
+      if m.tagPrefix:
+        c.line(6, "var ssOrdinal = ssNumber")
+        c.line(6, "when not (typeof(ssReader) is NamedFields):")
+        c.line(8, "if ssNumber < 0 or ssCount <= ssNumber: reject(unknownField, \"unknown field index\")")
+        c.line(8, "ssOrdinal = ssPositions[ssNumber]")
+        c.line(6, "case ssOrdinal")
+      else: c.line(6, "case ssNumber")
+      var index = 0
+      for i, f in m.fields:
+        if f.opts.noRead: continue
+        c.line(6, "of " & $index & ":")
+        c.line(8, "ssSlot = " & $i)
+        c.line(8, "ssPath = " & c.literal(f.inputs[0]))
+        inc index
+      c.line(6, "else: reject(unknownField, \"unknown field index\")")
 
-func value(i: int): string = "ssValue" & $i
-func seen(i: int): string = "present(" & value(i) & ")"
-func ignored(i: int): string = "ssIgnored" & $i
+func value(i: FieldId): string = "ssValue" & $i
+func seen(i: FieldId): string = "present(" & value(i) & ")"
+func ignored(i: FieldId): string = "ssIgnored" & $i
 
-type ReadPlan = object
-  batch: bool
-  groups: seq[seq[int]]
-  # Empty for individual slots. Group indices are dense, unlike field IDs.
-  indexed: seq[string]
-  offsets: seq[string]
+type
+  # Only grouped scalars have a dense offset; a local has no group.
+  Storage = object
+    case grouped: bool
+    of false: discard
+    of true:
+      group: GroupId
+      offset: GroupOffset
+  ReadPlan = object
+    groups: Pool[GroupId, Pool[GroupOffset, FieldId]]
+    case batch: bool
+    of false: discard
+    of true: locations: Pool[FieldId, Storage]
 
 proc `=copy`(dest: var ReadPlan; src: ReadPlan) {.error.}
 proc `=dup`(src: ReadPlan): ReadPlan {.error.}
@@ -525,19 +539,18 @@ proc scalarKey(t: NifCursor): string =
     if bits.hasMore: return ""
 
 proc plan(m: Layout): ReadPlan =
-  result = default(ReadPlan)
+  result = ReadPlan(batch: false)
   if m.choices.len != 0 or m.fields.len < 16: return
   # Defaults for ignored keys run inline in the constructor, interspersed
   # with required-field checks. Nimony also orders multiple ancestors
   # differently inside a constructor. Keep both evaluation orders intact.
   for f in m.fields:
     if f.opts.noRead or f.opts.depth > 1: return
-  result.batch = true
+  result = ReadPlan(batch: true)
   var keys: seq[string] = @[]
-  var groups: seq[seq[int]] = @[]
+  var groups: seq[Pool[GroupOffset, FieldId]] = @[]
   for i, f in m.fields:
-    result.indexed.add ""
-    result.offsets.add "0"
+    result.locations.add Storage(grouped: false)
     if f.opts.reader.hasMore or f.opts.codec.hasMore or f.opts.fromHook.hasMore or f.opts.validator.hasMore: continue
     let key = scalarKey(f.decl.typ)
     if key == "": continue
@@ -545,17 +558,27 @@ proc plan(m: Layout): ReadPlan =
     if j >= 0: groups[j].add i
     else:
       keys.add key
-      groups.add @[i]
-  for group in groups:
-    if group.len < 8: continue
-    let name = "ssGroup" & $result.groups.len
-    result.groups.add group
-    for pos, index in group:
-      result.indexed[index] = name & "[" & $pos & "]"
-      result.offsets[index] = $pos
+      var group = default(Pool[GroupOffset, FieldId])
+      group.add i
+      groups.add ensureMove(group)
+  for i in 0 ..< groups.len:
+    if groups[i].len < 8: continue
+    let id = result.groups.nextId
+    for pos, index in groups[i]:
+      result.locations[index] = Storage(grouped: true, group: id, offset: pos)
+    result.groups.add move(groups[i])
 
-func storage(p: ReadPlan; i: int): string =
-  if p.batch and p.indexed[i] != "": p.indexed[i] else: value(i)
+func grouped(p: ReadPlan; i: FieldId): bool = p.batch and p.locations[i].grouped
+
+func storage(p: ReadPlan; i: FieldId): string =
+  if not p.grouped(i): return value(i)
+  let loc = p.locations[i]
+  result = "ssGroup" & $loc.group & "[" & $loc.offset & "]"
+
+func offsets(p: ReadPlan): string =
+  var values: seq[string] = @[]
+  for loc in p.locations: values.add(if loc.grouped: $loc.offset else: "0")
+  result = values.join(", ")
 
 proc readValue(c: var Code; f: Field; dest: string; indent: int; guard = "") =
   # A transparent value is always present. Read it directly into a typed
@@ -586,7 +609,7 @@ proc readPrefix(c: var Code; m: Layout; count: int) =
   # the payload. Prefix only the active selectors, in declaration order.
   c.line(2, "var ssCount = " & $count)
   c.line(2, "when not (typeof(ssReader) is NamedFields):")
-  for i in 1 .. m.gates: c.line(4, "var " & gate(i) & " = false")
+  for i in 1 .. m.gates: c.line(4, "var " & gate(GateId(i)) & " = false")
   for choice in m.choices:
     template f: Field = m.fields[choice.tag]
     let key = c.literal(f.inputs[0])
@@ -600,16 +623,16 @@ proc readPrefix(c: var Code; m: Layout; count: int) =
   var ordinal = 0
   for f in m.fields:
     if f.opts.noRead: continue
-    if not f.discriminator:
+    if f.role != Discriminator:
       c.line(4, "if " & gate(f.gate) & ":")
       c.line(6, "ssPositions[ssCount] = " & $ordinal)
       c.line(6, "inc ssCount")
     inc ordinal
 
 func keepSpelling(f: Field): bool =
-  f.inputs.len > 1 and (f.opts.validator.hasMore or f.gate != 0)
+  f.inputs.len > 1 and (f.opts.validator.hasMore or f.gate != Shared)
 
-proc inputPath(c: var Code; f: Field; i: int): string =
+proc inputPath(c: var Code; f: Field; i: FieldId): string =
   if f.keepSpelling: "ssSpelling" & $i else: c.literal(f.inputs[0])
 
 proc emitRead(c: var Code; schema: Schema; m: Layout; p: ReadPlan) =
@@ -626,11 +649,11 @@ proc emitRead(c: var Code; schema: Schema; m: Layout; p: ReadPlan) =
     let index = if group.len == m.fields.len: "ssSlot" else: "ssOffset[ssSlot]"
     let dest = "ssGroup" & $j & "[" & index & "]"
     c.line(8, "if present(" & dest & "): reject(duplicateField, \"duplicate field\")")
-    c.readValue(m.fields[group[0]], dest, 8)
+    c.readValue(m.fields[group[GroupOffset(0)]], dest, 8)
   for i, f in m.fields:
-    if p.batch and p.indexed[i] != "": continue
+    if p.grouped(i): continue
     let present = if f.opts.noRead: ignored(i) else: seen(i)
-    if small: c.line(6, (if i == 0: "if " else: "elif ") & "ssSlot == " & $i & ":")
+    if small: c.line(6, (if i == FieldId(0): "if " else: "elif ") & "ssSlot == " & $i & ":")
     else: c.line(6, "of " & $i & ":")
     c.line(8, "if " & present & ": reject(duplicateField, \"duplicate field\")")
     if f.keepSpelling:
@@ -652,7 +675,7 @@ proc emitRead(c: var Code; schema: Schema; m: Layout; p: ReadPlan) =
   else: c.line(indent, "ignoreValue(ssReader)")
   c.line(4, "inc ssIndex")
 
-proc fieldValue(c: var Code; f: Field; i, indent: int; staged = ""): string =
+proc fieldValue(c: var Code; f: Field; i: FieldId; indent: int; staged = ""): string =
   let v = if staged == "": value(i) else: staged
   if f.opts.hasDefault or f.opts.noRead:
     let typ = c.slot(f.decl.typ)
@@ -672,7 +695,7 @@ proc fieldValue(c: var Code; f: Field; i, indent: int; staged = ""): string =
 proc infer(c: var Code; m: Layout; choice: Choice; indent: int): string =
   result = "ssBranch" & $choice.arms[0].id
   c.line(indent, "var " & result & " = -1")
-  var fallback = -1
+  var fallback = Shared
   for arm in choice.arms:
     if arm.empty:
       fallback = arm.id
@@ -683,9 +706,9 @@ proc infer(c: var Code; m: Layout; choice: Choice; indent: int): string =
     c.line(indent, "if " & keys.join(" or ") & ":")
     c.line(indent+2, "if 0 <= " & result & ": reject(invalidValue, \"ambiguous untagged record\")")
     c.line(indent+2, result & " = " & $arm.id)
-  if fallback != -1: c.line(indent, "if " & result & " == -1: " & result & " = " & $fallback)
+  if fallback != Shared: c.line(indent, "if " & result & " == -1: " & result & " = " & $fallback)
 
-proc arguments(c: var Code; m: Layout; items: seq[string]; active: seq[int]; parent: int;
+proc arguments(c: var Code; m: Layout; items: Pool[FieldId, string]; active: seq[GateId]; parent: RecordId;
                fields: var seq[string]) =
   # Build only active records, directly in the enclosing constructor.
   for member in m.records[parent].members:
@@ -699,10 +722,10 @@ proc arguments(c: var Code; m: Layout; items: seq[string]; active: seq[int]; par
     of LeafField(i):
       if items[i] != "": fields.add c.name(m.fields[i]) & ": " & items[i]
 
-proc finish(c: var Code; m: Layout; model: string; indent: int; items: seq[string];
-            active: seq[int]; tags: seq[string]) =
+proc finish(c: var Code; m: Layout; model: string; indent: int; items: Pool[FieldId, string];
+            active: seq[GateId]; tags: seq[string]) =
   var fields = tags
-  c.arguments(m, items, active, 0, fields)
+  c.arguments(m, items, active, RootRecord, fields)
   c.line(indent, "result = " & model & "(" & fields.join(", ") & ")")
   # Inspect only constructed fields, including absent options and defaults.
   for i, f in m.fields:
@@ -713,18 +736,18 @@ proc finish(c: var Code; m: Layout; model: string; indent: int; items: seq[strin
       c.line(indent, "atPath(" & c.inputPath(f, i) & "):")
       c.validateValue(f.opts, field, indent+2)
 
-proc construct(c: var Code; m: Layout; model: string; indent, start: int;
-               active: seq[int]; tags: seq[string]; prepared: seq[string]) =
+proc construct(c: var Code; m: Layout; model: string; indent: int; start: ChoiceId;
+               active: seq[GateId]; tags: seq[string]; prepared: Pool[FieldId, string]) =
   # Select before constructing. A constant label is required when the
   # constructor also supplies branch members; never switch a live object.
-  for i in start ..< m.choices.len:
-    template choice: Choice = m.choices[i]
-    if choice.tag < 0:
+  for i in int(start) ..< m.choices.len:
+    template choice: Choice = m.choices[ChoiceId(i)]
+    if choice.native:
       let selected = c.infer(m, choice, indent)
       c.line(indent, "case " & selected)
       for arm in choice.arms:
         c.line(indent, "of " & $arm.id & ":")
-        c.construct(m, model & "." & c.slot(arm.labels[0]), indent+2, i+1, active & @[arm.id], tags, prepared)
+        c.construct(m, model & "." & c.slot(arm.labels[0]), indent+2, ChoiceId(i+1), active & @[arm.id], tags, prepared)
       c.line(indent, "else: reject(invalidValue, \"missing branch evidence\")")
       return
     template f: Field = m.fields[choice.tag]
@@ -739,18 +762,19 @@ proc construct(c: var Code; m: Layout; model: string; indent, start: int;
         let test = if f.opts.untagged: $arm.id else: selected
         c.line(indent, "of " & test & ":")
         let tag = c.name(f) & ": " & selected
-        c.construct(m, model, indent+2, i+1, active & @[arm.id], tags & @[tag], prepared)
+        c.construct(m, model, indent+2, ChoiceId(i+1), active & @[arm.id], tags & @[tag], prepared)
     if f.opts.untagged: c.line(indent, "else: reject(invalidValue, \"missing branch evidence\")")
     return
-  var items = newSeq[string](m.fields.len)
+  var items = default(Pool[FieldId, string])
+  for f in m.fields: items.add ""
   for i, f in m.fields:
     if prepared.len != 0:
-      if f.gate in active and not f.discriminator: items[i] = prepared[i]
+      if f.gate in active and f.role != Discriminator: items[i] = prepared[i]
     elif f.gate notin active:
       if not f.opts.noRead:
         c.line(indent, "if " & seen(i) & ":")
         c.line(indent+2, "atPath(" & c.inputPath(f, i) & "): reject(invalidValue, \"inactive field\")")
-    elif not f.discriminator:
+    elif f.role != Discriminator:
       items[i] = c.fieldValue(f, i, indent)
   c.finish(m, model, indent, items, active, tags)
 
@@ -760,7 +784,7 @@ func shareChecks(m: Layout): bool =
   if m.choices.len < 2: return false
   var combinations = 1
   for choice in m.choices:
-    if choice.tag < 0 or m.fields[choice.tag].gate != 0: return false
+    if choice.native or m.fields[choice.tag].gate != Shared: return false
     if combinations < 8:
       var labels = 0
       for arm in choice.arms: labels += arm.labels.len
@@ -769,7 +793,7 @@ func shareChecks(m: Layout): bool =
   # As in plan(), ignored payloads and multiple ancestor levels require
   # the original order of evaluation inside a total constructor.
   for f in m.fields:
-    if f.opts.depth > 1 or (not f.discriminator and f.opts.noRead): return false
+    if f.opts.depth > 1 or (f.role != Discriminator and f.opts.noRead): return false
   result = true
 
 proc requireBatch(c: var Code; keys: seq[string]; checks: string) =
@@ -780,7 +804,8 @@ proc requireBatch(c: var Code; keys: seq[string]; checks: string) =
 proc constructIndependent(c: var Code; m: Layout; model: string) =
   # Share selection, inactive checks and defaults across all leaves. Select
   # every tag first; defaults and inactive checks follow declaration order.
-  var ready, keys, items: seq[string] = @[]
+  var ready, keys: seq[string] = @[]
+  var items = default(Pool[FieldId, string])
   for f in m.fields: items.add ""
   for choice in m.choices:
     let i = choice.tag
@@ -800,16 +825,16 @@ proc constructIndependent(c: var Code; m: Layout; model: string) =
       c.line(2, "let " & tag & " = " & selector)
       c.select(choice, tag, 2, "ssActive")
   for i, f in m.fields:
-    if f.discriminator: continue
+    if f.role == Discriminator: continue
     let active = gate(f.gate, "ssActive")
     let key = c.literal(f.inputs[0])
-    if f.gate != 0:
+    if f.gate != Shared:
       c.line(2, "if not " & active & " and " & seen(i) & ":")
       c.line(4, "atPath(" & c.inputPath(f, i) & "): reject(invalidValue, \"inactive field\")")
-    let conditional = f.gate != 0 and f.opts.hasDefault
+    let conditional = f.gate != Shared and f.opts.hasDefault
     if conditional: c.line(2, "if " & active & ":")
     items[i] = c.fieldValue(f, i, (if conditional: 4 else: 2), value(i))
-    let skip = if f.gate == 0: "" else: "not " & active & " or "
+    let skip = if f.gate == Shared: "" else: "not " & active & " or "
     ready.add skip & "supplied(" & value(i) & ")"
     keys.add key
   c.requireBatch(keys, "[" & ready.join(", ") & "]")
@@ -817,23 +842,24 @@ proc constructIndependent(c: var Code; m: Layout; model: string) =
   # only a typed zero to the local, never a field of the result. Do not
   # materialize placeholders for types that may own resources.
   for i, f in m.fields:
-    if f.discriminator or scalarKey(f.decl.typ) == "": continue
+    if f.role == Discriminator or scalarKey(f.decl.typ) == "": continue
     let local = "ssScalar" & $i
     var expr = items[i]
-    if f.gate != 0:
+    if f.gate != Shared:
       let zero = if f.decl.typ.typeKind == BoolT: "false" else: c.slot(f.decl.typ) & "(0)"
       expr = "(if " & gate(f.gate, "ssActive") & ": " & expr & " else: " & zero & ")"
     c.line(2, "let " & local & " = " & expr)
     items[i] = local
   # Keep total constructors: a runtime discriminator would invoke default(T)
   # even on a supplied value and still expand to a product of branches.
-  c.construct(m, model, 2, 0, @[0], @[], items)
+  c.construct(m, model, 2, ChoiceId(0), @[Shared], @[], items)
 
 proc constructBatch(c: var Code; m: Layout; model: string; p: ReadPlan) =
   # Finish defaults first, then report the first missing key in declaration
   # order. A single raising edge replaces one per constructor argument.
-  var names, fields, present: seq[string] = @[]
-  let uniform = p.groups.len == 1 and p.groups[0].len == m.fields.len
+  var names, present: seq[string] = @[]
+  var fields = default(Pool[FieldId, string])
+  let uniform = p.groups.len == 1 and p.groups[GroupId(0)].len == m.fields.len
   for i, f in m.fields:
     let v = p.storage(i)
     let item = c.fieldValue(f, i, 2, v)
@@ -842,26 +868,26 @@ proc constructBatch(c: var Code; m: Layout; model: string; p: ReadPlan) =
     fields.add item
   let checks = if uniform: "ssGroup0" else: "[" & present.join(", ") & "]"
   c.requireBatch(names, checks)
-  c.finish(m, model, 2, fields, @[0], @[])
+  c.finish(m, model, 2, fields, @[Shared], @[])
 
 proc readRecord(c: var Code; schema: Schema; m: Layout; model: string) =
   if m.namedOnly: c.line(2, "requireNamed(ssReader)")
   var count = 0
   let p = plan(m)
   for j, group in p.groups:
-    let typ = c.slot(m.fields[group[0]].decl.typ)
+    let typ = c.slot(m.fields[group[GroupOffset(0)]].decl.typ)
     # Do not let default(array) call client default(object) on a slot.
     let empty = "emptySlot(" & typ & "), "
     c.line(2, "var ssGroup" & $j & " = [" & repeat(empty, group.len) & "]")
-  if p.groups.len > 0 and p.groups[0].len != m.fields.len:
-    c.line(2, "const ssOffset = [" & p.offsets.join(", ") & "]")
+  if p.groups.len > 0 and p.groups[GroupId(0)].len != m.fields.len:
+    c.line(2, "const ssOffset = [" & p.offsets() & "]")
   for i, f in m.fields:
     if f.keepSpelling:
       c.line(2, "var ssSpelling" & $i & " = " & c.literal(f.inputs[0]))
     if f.opts.noRead:
       c.line(2, "var " & ignored(i) & " = false")
     else:
-      if not p.batch or p.indexed[i] == "":
+      if not p.grouped(i):
         c.line(2, "var " & value(i) & " = emptySlot(" & c.slot(f.decl.typ) & ")")
       inc count
   if m.tagPrefix: c.readPrefix(m, count)
@@ -878,24 +904,24 @@ proc readRecord(c: var Code; schema: Schema; m: Layout; model: string) =
   c.line(2, "ssReader.closeRecord()")
   if p.batch: c.constructBatch(m, model, p)
   elif m.shareChecks: c.constructIndependent(m, model)
-  else: c.construct(m, model, 2, 0, @[0], @[], @[])
+  else: c.construct(m, model, 2, ChoiceId(0), @[Shared], @[], default(Pool[FieldId, string]))
 
 proc emitReader(c: var Code; schema: Schema; path: ForwardPath) =
   let model = c.slot(schema.model)
   if schema.opts.transparent:
-    template m: Layout = schema.layouts[0]
+    template m: Layout = schema.layouts[RootLayout]
     let guard = c.cycleGuard(path, m, false)
     c.readValue(m.fields[schema.participant], "", 2, guard)
-    var items: seq[string] = @[]
+    var items = default(Pool[FieldId, string])
     for i, f in m.fields:
       if i == schema.participant: items.add "ssInner"
       else: items.add c.fieldValue(f, i, 2)
-    c.finish(m, model, 2, items, @[0], @[])
+    c.finish(m, model, 2, items, @[Shared], @[])
     return
-  if not schema.layouts[0].ctor.hasMore:
-    c.readRecord(schema, schema.layouts[0], model)
+  if not schema.layouts[RootLayout].ctor.hasMore:
+    c.readRecord(schema, schema.layouts[RootLayout], model)
     return
-  var names: seq[string] = @[]
+  var names = default(Pool[LayoutId, string])
   for m in schema.layouts: names.add c.literal(m.wire)
   let tagged = schema.opts.tag != ""
   let adjacent = schema.opts.content != ""
@@ -910,10 +936,9 @@ proc emitReader(c: var Code; schema: Schema; path: ForwardPath) =
     if adjacent: c.line(4, "readContent(ssReader, " & tag & ", " & content & ")")
     if adjacent or not tagged: c.line(4, "atPath(" & (if adjacent: content else: names[index]) & "):")
     let offset = if tagged and not adjacent: 2 else: 4
-    c.base += offset
-    let ctor = model & "." & c.slot(m.ctor)
-    c.readRecord(schema, m, ctor)
-    c.base -= offset
+    c.indented(offset):
+      let ctor = model & "." & c.slot(m.ctor)
+      c.readRecord(schema, m, ctor)
     if adjacent: c.line(4, "finishContent(ssReader, " & tag & ", " & content & ")")
     elif not tagged: c.line(4, "finishVariant(ssReader, " & names[index] & ")")
   c.line(2, "else: reject(invalidValue, \"unknown variant\")")

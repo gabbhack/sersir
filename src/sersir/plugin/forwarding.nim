@@ -50,7 +50,7 @@ proc forwarding*(root: Schema; self: SymId; refs: int; defs: NifCursor; origin, 
   let start: Identity = (self, refs)
   var seen = @[start]
   var path = ForwardPath()
-  var field = root.layouts[0].fields[root.participant]
+  var field = root.layouts[RootLayout].fields[root.participant]
   while field.decl.typ.hasMore:
     let hook = if reading: field.opts.reader else: field.opts.writer
     let conversion = if reading: field.opts.fromHook else: field.opts.intoHook

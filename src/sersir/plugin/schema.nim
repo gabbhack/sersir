@@ -2,6 +2,8 @@
 ## constructor symbols intact, including those from other modules.
 import plugins
 import std/strutils
+import indices
+export indices
 
 type
   SchemaError* = ref object of Exception
@@ -23,35 +25,39 @@ type
     validator*, wire*, fromHook*, intoHook*: NifCursor
     tryRead*, tryWrite*: bool
     fallback*, predicate*, writer*, reader*, codec*, unknown*: NifCursor
+  FieldRole* = enum
+    Ordinary, Discriminator, Payload
   Field* = object
     decl*: Local
     opts*: Options
     name*, output*: string
     inputs*: seq[string]
-    parent*: int # containing record, 0 at the root
-    gate*: int   # 0 = shared, otherwise an Arm.id
-    discriminator*, payload*: bool
+    parent*: RecordId
+    gate*: GateId
+    role*: FieldRole
   Arm* = object
-    id*: int
+    id*: GateId
     labels*: seq[NifCursor]
     empty*: bool
   Choice* = object
-    tag*: int # field index, or -1 for an inferred native constructor
     arms*: seq[Arm]
+    case native*: bool
+    of true: discard
+    of false: tag*: FieldId
   Member* = object
     case
-    of NestedRecord: recordIndex*: int
-    of LeafField: fieldIndex*: int
+    of NestedRecord: recordIndex*: RecordId
+    of LeafField: fieldIndex*: FieldId
   Record* = object
     field*: Field # absent at the root
     members*: seq[Member]
   Layout* = object
     ctor*: NifCursor      # empty for a regular object
     wire*: string
-    fields*: seq[Field]
-    records*: seq[Record] # constructor tree, independent of wire slot order
+    fields*: Pool[FieldId, Field]
+    records*: Pool[RecordId, Record] # constructor tree, independent of wire slot order
     transparent*: bool
-    choices*: seq[Choice]
+    choices*: Pool[ChoiceId, Choice]
     gates*: int
     namedOnly*: bool
   Schema* = object
@@ -59,8 +65,8 @@ type
     location*: LineInfo
     name*: string
     opts*: Options
-    layouts*: seq[Layout]
-    participant*: int
+    layouts*: Pool[LayoutId, Layout]
+    participant*: FieldId
     validators*: seq[Options]
 
 proc `=copy`(dest: var Layout; src: Layout) {.error.}
@@ -402,8 +408,8 @@ proc parts(ctx: Context; hierarchy: seq[TypeDecl]): seq[Part] {.raises: SchemaEr
     if owner == ctx.registration or decl.marked(ctx.origin, ctx.direction): opts.owner = owner
     result.add Part(owner: opts, body: decl.body)
 
-proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: int;
-              discriminator: bool; payload = false; parent = 0) {.raises: SchemaError.}
+proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: GateId;
+              role: FieldRole; parent = RootRecord) {.raises: SchemaError.}
 
 proc requireRecord(decl: TypeDecl; operation: string) {.raises: SchemaError.} =
   for p in decl.pragmas.children:
@@ -433,11 +439,11 @@ proc expandRecord(m: var Layout; ctx: Context; field: sink Field) {.raises: Sche
     hierarchy.add decl
     arg = decl.recordBase
   var ancestor = field.parent
-  while ancestor != 0:
+  while ancestor != RootRecord:
     template container: Field = m.records[ancestor].field
     if container.decl.typ.symId == field.decl.typ.symId: bad(loc, "cyclic flatten on " & label)
     ancestor = container.parent
-  let parent = m.records.len
+  let parent = m.records.nextId
   m.records[field.parent].members.add NestedRecord(recordIndex: parent)
   let gate = field.gate
   m.records.add Record(field: ensureMove(field))
@@ -455,11 +461,12 @@ proc expandRecord(m: var Layout; ctx: Context; field: sink Field) {.raises: Sche
     skip item
     while item.hasMore:
       if item.stmtKind == CaseS: bad(loc, "cannot flatten an optional or variant record on " & label)
-      m.addField(ctx, owner, item, gate, false, parent = parent)
+      m.addField(ctx, owner, item, gate, Ordinary, parent = parent)
       skip item
 
-proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: int;
-              discriminator: bool; payload = false; parent = 0) {.raises: SchemaError.} =
+proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: GateId;
+              role: FieldRole; parent = RootRecord) {.raises: SchemaError.} =
+  let discriminator = role == Discriminator
   if n.otherKind notin {FldU, GfldU}: bad(n, "expected a field")
   let decl = n.asLocal
   let name = spelling(decl.name)
@@ -473,7 +480,7 @@ proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: i
     # Reading constructs even excluded fields. Writing only touches emitted
     # fields and selectors (including an untagged selector used for dispatch).
     if o.owner == "" and (owner.reading or discriminator or not o.noWrite):
-      if parent != 0:
+      if parent != RootRecord:
         bad(m.records[parent].field.decl.name, "cannot flatten private field " & o.label &
             "; use an accessible value record, not opaque storage")
       bad(n, "private field " & o.label & "; register the model in its declaring module or export the field")
@@ -516,12 +523,12 @@ proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: i
   let flatten = o.flatten
   let named = o.noRead != o.noWrite or o.predicate.hasMore
   let field = Field(name: name, decl: decl, opts: o, inputs: inputs, output: output,
-    gate: gate, discriminator: discriminator, payload: payload, parent: parent)
+    gate: gate, role: role, parent: parent)
   if flatten:
     m.expandRecord(ctx, ensureMove(field))
     return
   if named: m.namedOnly = true
-  m.records[parent].members.add LeafField(fieldIndex: m.fields.len)
+  m.records[parent].members.add LeafField(fieldIndex: m.fields.nextId)
   m.fields.add ensureMove(field)
 
 proc ident(name: string): NifCursor =
@@ -552,17 +559,20 @@ proc remaining(tag, declarations: NifCursor; arms: seq[Arm]): seq[NifCursor] {.r
     if spelling(name) notin used: result.add name
 
 proc addItem(m: var Layout; ctx: Context; owner: Options;
-             n: NifCursor; gate: int; payload: bool) {.raises: SchemaError.}
+             n: NifCursor; gate: GateId; payload: bool) {.raises: SchemaError.}
 
 proc addCase(m: var Layout; ctx: Context; owner: Options;
-             n: NifCursor; gate: int; native = false) {.raises: SchemaError.} =
+             n: NifCursor; gate: GateId; native = false) {.raises: SchemaError.} =
   var part = n.firstChild
   if part.otherKind != FldU or part.asLocal.name.kind == DotToken:
     bad(n, "native sum case must be at object level")
-  let idx = m.choices.len
-  let tag = if native: -1 else: m.fields.len
-  if not native: m.addField(ctx, owner, part, gate, true)
-  m.choices.add Choice(tag: tag)
+  let idx = m.choices.nextId
+  let tag = m.fields.nextId
+  if native:
+    m.choices.add Choice(native: true)
+  else:
+    m.addField(ctx, owner, part, gate, Discriminator)
+    m.choices.add Choice(native: false, tag: tag)
   let inferred = native or m.fields[tag].opts.untagged
   let label = if native: owner.label else: m.fields[tag].opts.label
   if inferred: m.namedOnly = true
@@ -571,7 +581,7 @@ proc addCase(m: var Layout; ctx: Context; owner: Options;
   while part.hasMore:
     var body = part.firstChild
     inc m.gates
-    var arm = Arm(id: m.gates)
+    var arm = Arm(id: GateId(m.gates))
     if part.tagText == "of":
       for label in body.children: arm.labels.add label
       skip body
@@ -586,7 +596,7 @@ proc addCase(m: var Layout; ctx: Context; owner: Options;
       var anchored = false
       arm.empty = true
       for i in first ..< m.fields.len:
-        template f: Field = m.fields[i]
+        template f: Field = m.fields[FieldId(i)]
         if f.opts.noRead and f.opts.noWrite: continue
         arm.empty = false
         if f.gate == arm.id and not f.opts.noRead and not f.opts.noWrite and
@@ -598,9 +608,9 @@ proc addCase(m: var Layout; ctx: Context; owner: Options;
   if emptyCount > 1: bad(n, "untagged has multiple empty branches on " & label)
 
 proc addItem(m: var Layout; ctx: Context; owner: Options;
-             n: NifCursor; gate: int; payload: bool) {.raises: SchemaError.} =
+             n: NifCursor; gate: GateId; payload: bool) {.raises: SchemaError.} =
   if n.otherKind in {FldU, GfldU}:
-    m.addField(ctx, owner, n, gate, false, payload)
+    m.addField(ctx, owner, n, gate, if payload: Payload else: Ordinary)
   elif n.stmtKind == StmtsS:
     for item in n.children: m.addItem(ctx, owner, item, gate, payload)
   elif n.stmtKind == CaseS and not payload: m.addCase(ctx, owner, n, gate)
@@ -610,18 +620,19 @@ proc native(n: NifCursor): bool =
   result = n.stmtKind == CaseS and n.firstChild.asLocal.name.symId.symBasename == "`kind"
 
 proc layout(parts: seq[Part]; ctx: Context; ctor, payload: NifCursor): Layout {.raises: SchemaError.} =
-  result = Layout(ctor: ctor, records: @[Record()], transparent: parts[^1].owner.transparent)
+  result = Layout(ctor: ctor, transparent: parts[^1].owner.transparent)
+  result.records.add Record()
   for part in parts:
     var item = part.body.firstChild
     skip item
     while item.hasMore:
       if native(item):
         if parts[^1].owner.untagged:
-          result.addCase(ctx, part.owner, item, 0, true)
+          result.addCase(ctx, part.owner, item, Shared, true)
         else:
           result.wire = restyle(spelling(ctor), part.owner.style)
-          result.addItem(ctx, part.owner, payload, 0, true)
-      else: result.addItem(ctx, part.owner, item, 0, false)
+          result.addItem(ctx, part.owner, payload, Shared, true)
+      else: result.addItem(ctx, part.owner, item, Shared, false)
       skip item
 
 proc checkConverted(body: NifCursor; opts: Options) {.raises: SchemaError.} =
@@ -674,7 +685,7 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
     result.layouts.add layout(parts, ctx, default(NifCursor), sum)
     if result.opts.transparent:
       var count = 0
-      for i, f in result.layouts[0].fields:
+      for i, f in result.layouts[RootLayout].fields:
         if (if result.opts.reading: f.opts.noRead else: f.opts.noWrite): continue
         inc count
         result.participant = i
@@ -713,5 +724,5 @@ proc forwardedField*(model, defs: NifCursor; hierarchy: seq[TypeDecl]; origin, d
   try:
     if not options(decl.pragmas, spelling(decl.name), origin, true).transparent: return
     let next = analyze(model, defs, hierarchy, origin, direction, "")
-    result = next.layouts[0].fields[next.participant]
+    result = next.layouts[RootLayout].fields[next.participant]
   except SchemaError: discard
