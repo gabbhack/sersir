@@ -21,6 +21,11 @@ for backend in c n; do
   build -r borrow.nim
   reject 'escapes the proc' -d:leak borrow.nim
   reject 'is borrowed and cannot be mutated' -d:mutate borrow.nim
+  for cursor in jsonCursor msgCursor postCursor; do
+    build -r "-d:$cursor" cursor.nim
+    reject 'escapes the proc' "-d:$cursor" -d:leak cursor.nim
+    reject 'is borrowed and cannot be mutated' "-d:$cursor" -d:mutate cursor.nim
+  done
   build -r indices.nim
   reject 'expected: FieldId but got: RecordId' -d:fail indices.nim
   reject "got: RecordPosition but wanted: SpellingId" -d:badSpelling indices.nim
