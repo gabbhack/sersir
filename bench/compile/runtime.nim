@@ -141,7 +141,7 @@ proc runtime*(cfg: Options) {.raises.} =
         let args = @[exe, "--silentMake", backend] & flags(f.repo) & f.defines & paths &
           @["-o:" & root / (backend & "-" & name), "bench/" & f.source & ".nim"]
         discard invoke(root / f.repo, "", args)
-  writeFile(path / "meta.json", objectText(meta) & "\n")
+  var expected = default(Fields)
   let csv = path / "raw.csv"
   writeFile(csv, RuntimeCols.replace(' ', ',') & "\n")
   var sigs = default(Signatures)
@@ -153,8 +153,19 @@ proc runtime*(cfg: Options) {.raises.} =
         for arm in order:
           let text = command(prefix & @[work() / arm / (backend & "-" & name)])
           require text.len > 0, "No samples: " & name
+          var observed: Strings = @[]
           for line in linesOf(text):
             appendLine(csv, sample(sigs, line, [$rep, arm, backend, name].join(","), allow))
+            observed.add line.split('\t', 1)[0]
+          observed.sort()
+          let manifest = strings(observed)
+          require unique(observed) and expected.getOrDefault(name, manifest) == manifest,
+            "Different or duplicate runtime cases: " & name & "/" & backend & "/" & arm
+          expected[name] = manifest
+    # Publish only once both arms and both backends agree on the case matrix.
+    if rep == 1:
+      meta["cases"] = objectText(expected)
+      writeFile(path / "meta.json", objectText(meta) & "\n")
 
 proc gccProbe*(cfg: Options) {.raises.} =
   let exe = compiler()

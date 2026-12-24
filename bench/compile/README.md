@@ -120,6 +120,10 @@ post=(--base-postcard-ref eed529c --postcard-ref af44a76)
   sides. The format implementation and test adapter may differ. Use
   `--compare-allocations` only to report stable differences between arms;
   operation counts, checksums and within-arm allocation counts must still match.
+  `meta.json` records the case names for each runtime fixture once both arms
+  and both backends agree. `compare` requires each declared case for every
+  backend, revision and repetition. For archives without `cases`, only surviving
+  series and the declared fixtures can be checked.
   These checks are not a substitute for wire fixtures or the release matrix.
 - `sequences` reads 8 and 1024 integers in all three formats. `streamwrite`
   verifies every byte before timing a fresh JSON string stream per document;
