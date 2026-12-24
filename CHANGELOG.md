@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased · Protocol 3 (breaking)
+
+- [Migrate](docs/release.md#moving-from-protocol-2-to-3) all adapters together:
+  typed event positions, container sizes and separate known/planned key results.
+  No protocol marker is written to messages.
+- Use checked generics, explicit annotation expressions and model-first name
+  resolution. Remove speculative overload probes and the dispatch module.
+- Check bounds and effects, make live owners non-copyable, move decoded
+  sequence elements and field slots, and guard ownership in integration CI.
+
 ## 1.0 release candidate
 
 - Add optional [schema plans](docs/design.md#optional-schema-plans) for

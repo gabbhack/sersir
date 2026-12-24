@@ -1,4 +1,4 @@
-# Adapter conformance · Protocol 2
+# Adapter conformance · Protocol 3
 
 Import `sersir/conformance` **in a test, not the adapter**. This opt-in module
 uses ordinary model registration and public calls. No wire format or test
@@ -27,11 +27,11 @@ import sersir
 import sersir/conformance
 from packed import PackedWriter, PackedReader, reader
 
-proc pack[T: Serializable[PackedWriter]](x: T): seq[byte] {.untyped, raises: SerdeFailure.} =
+proc pack[T: Serializable[PackedWriter]](x: T): seq[byte] {.raises: SerdeFailure.} =
   var s = default(PackedWriter)
   result = encode(s, x)
 
-proc unpack[T: Deserializable[PackedReader]](input: openArray[byte]; t: typedesc[T]): T {.untyped, raises: SerdeFailure.} =
+proc unpack[T: Deserializable[PackedReader]](input: openArray[byte]; t: typedesc[T]): T {.raises: SerdeFailure.} =
   var d = reader(input)
   result = decode(d, T)
 

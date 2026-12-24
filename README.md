@@ -11,6 +11,9 @@ Define a model once and read or write it in three formats without building an in
 | [MessagePack](https://github.com/gabbhack/sersir_msgpack) | Binary messages with native byte strings | Named |
 | [Sersir Postcard](https://github.com/gabbhack/sersir_postcard) | Compact messages between peers with the same schema | Positional |
 
+**Protocol 3** is a source change for adapter authors. Upgrade the core and
+adapters together; see the [migration guide](docs/release.md#moving-from-protocol-2-to-3).
+
 ## Install
 
 Choose an adapter. [Pnak](https://nimony.org/tools.html#pnak) fetches Sersir
