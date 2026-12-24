@@ -22,7 +22,8 @@ proc writeUInt[S: Serializer](s: var S; n: uint64) {.inline, raises: SerdeFailur
   s.writeInt(int64(n))
 
 func unsignedValue[I: SomeUnsignedInt](n: uint64; t: typedesc[I]): I {.inline, raises: SerdeFailure.} =
-  if n > uint64(high(I)): reject(outOfRange, "integer outside destination range")
+  if n < uint64(low(I)) or n > uint64(high(I)):
+    reject(outOfRange, "integer outside destination range")
   result = I(n)
 
 proc readUInt[D: Deserializer](d: var D): uint64 {.inline, raises: SerdeFailure.} =
