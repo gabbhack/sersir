@@ -8,8 +8,8 @@ var
   perfect {.threadvar.}: int
   fallback {.threadvar.}: int
 
-proc nextPlannedField*(d: var Named; index: RecordPosition; names: openArray[string]; expected: SpellingHint; plan: openArray[int];
-    canSkip: bool): PlanMatch {.raises: SerdeFailure.} =
+proc nextPlannedField*(d: var Named; index: RecordPosition; names: openArray[string]; expected: SpellingHint;
+    plan: openArray[int]; canSkip: bool): PlanMatch {.raises: SerdeFailure.} =
   inc planned
   for i, name in names:
     let match = plannedIndex(name, names, plan)

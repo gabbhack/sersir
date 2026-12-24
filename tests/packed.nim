@@ -76,7 +76,8 @@ proc openSeq*(d: var PackedReader): ContainerSize {.raises: SerdeFailure.} =
   var n = int(d.readInt())
   when defined(sersirWrongCount): inc n # negative control for the conformance suite
   result = ExactCount(length: n)
-proc nextElement*(d: var PackedReader; index: ElementPosition; count: ContainerSize): bool {.raises: SerdeFailure.} = int(index) < count.exactSize()
+proc nextElement*(d: var PackedReader; index: ElementPosition;
+    count: ContainerSize): bool {.raises: SerdeFailure.} = int(index) < count.exactSize()
 proc closeSeq*(d: var PackedReader) = discard
 proc openRecord*(d: var PackedReader) = discard
 proc nextField*(d: var PackedReader; index: RecordPosition; count: int): FieldKey =

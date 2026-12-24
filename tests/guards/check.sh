@@ -23,6 +23,9 @@ for backend in c n; do
   reject 'is borrowed and cannot be mutated' -d:mutate borrow.nim
   build -r indices.nim
   reject 'expected: FieldId but got: RecordId' -d:fail indices.nim
+  reject "got: RecordPosition but wanted: SpellingId" -d:badSpelling indices.nim
+  reject "got: ElementPosition but wanted: PairPosition" -d:badPair indices.nim
+  reject "got: SpellingId but wanted: RecordPosition" -d:badField indices.nim
   reject 'not the last usage' ensure.nim
   reject "'=dup' is not available" badSlot.nim
   # Every cursor or writer is a single owner, both on return and assignment.
