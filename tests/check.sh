@@ -421,8 +421,9 @@ reject unmarkedBody 'sersir: missing serialize registration for Data' <<'NIM'
 import sersir/plugin/markers
 type Data = object
   id*: int
-var adapter, obj: int
-ssWriteBody(Data, "", system, adapter, obj, (int,))
+var adapter: int
+var obj: Data
+ssWriteBody((Data,), "", CodecSite[Data], (adapter, obj), (int,))
 NIM
 reject privateQuoted 'cannot resolve skipSerializeIf(omit) on PrivatePredicate.token' <<'NIM'
 import sersir, named

@@ -55,12 +55,12 @@ type
 proc serialize*[ssAdapter: Serializer; T: WriteMarked](ssWriter: var ssAdapter; ssObj: T)
     {.ssForwarder, raises: SerdeFailure.} =
   ## Write one value of a model marked with `serde` or `serialize`.
-  ssWriteBody((T, ), "", CodecSite[T], ssWriter, ssObj, (ssAdapter, ))
+  ssWriteBody((T, ), "", CodecSite[T], (ssWriter, ssObj), (ssAdapter, ))
 
 proc deserialize*[ssAdapter: Deserializer; T: ReadMarked](ssReader: var ssAdapter; ssType: typedesc[T]): T
     {.ssForwarder, raises: SerdeFailure.} =
   ## Read one value of a model marked with `serde` or `deserialize`.
-  ssReadBody((T, ), "", CodecSite[T], ssReader, result, (ssAdapter, ))
+  ssReadBody((T, ), "", CodecSite[T], (ssReader, result), (ssAdapter, ))
 
 # Register named types, generic families or individual specializations.
 # Preserve the name of a specialized alias for the typed ssRegister call.

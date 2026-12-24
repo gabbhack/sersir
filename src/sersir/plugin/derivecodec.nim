@@ -163,7 +163,7 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
     return registration(input, op)
   if op == "ssRegister": return registerModels(input, defs)
   # A structural tuple has no nominal owner to contribute attached
-  # overloads. Direct requests can also pass the model type itself.
+  # overloads. Keep both the model and the body operands structural.
   let request = callArgs(input)
   let model = if request.typeKind == TupleT: request.firstChild else: request
   var anchor = request
@@ -172,7 +172,7 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
     # The model can be concrete before the adapter. Do not select field
     # operations until both are known. The final tuple carries the adapter type.
     var adapterType = anchor
-    for i in 0 ..< 4: skip adapterType
+    for i in 0 ..< 3: skip adapterType # site, context, operand pair
     let adapter = adapterType.firstChild
     if adapter.kind == Symbol:
       let ad = findDecl(defs, adapter.symId)
@@ -230,10 +230,16 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   if anchor.kind != Symbol: bad(input, "expected instantiation module")
   let client = moduleId(anchor.symText)
   skip anchor
-  let adapter = anchor
-  skip anchor
-  if adapter.kind != Symbol or anchor.kind != Symbol: bad(input, "expected argument symbols")
-  result.generate(schema, writing, client, path, adapter.symId, anchor.symId)
+  let operands = anchor
+  # Splice the original symbols, not a runtime pair. In particular, reading
+  # must initialize the caller's result and advance the actual adapter.
+  if operands.exprKind != TupconstrX: bad(operands, "expected adapter and value tuple")
+  var value = operands.firstChild
+  skip value # tuple type
+  let adapter = value
+  skip value
+  if adapter.kind != Symbol or value.kind != Symbol: bad(operands, "expected argument symbols")
+  result.generate(schema, writing, client, path, adapter.symId, value.symId)
 
 try: saveTree expand(loadPluginInput(), loadTypeDefinitions())
 except SchemaError as e: saveTree errorTree(e.msg, e.where)
