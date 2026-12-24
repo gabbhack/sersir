@@ -84,3 +84,13 @@ try:
   assert byName.len == 2 and byName["a"].id == 12 and byName["b"].id == 13
   assert byKey.len == 1 and byKey[5].id == 42
 except ErrorCode: panic "missing decoded key"
+
+# Closed table operations must ignore attached overloads in the key or
+# value's module. Truncate after the second key to check error precedence.
+from mapmodel import Amount
+var dupeKey = reader([2'u8, 250, 5, 251, 21, 250, 5])
+let collision = rejected(decode(dupeKey, Table[Amount, int]))
+assert collision.kind == duplicateField and collision.path == "/1/key"
+var amounts = script(@["a", "b"], @[21, 22])
+let decoded = must(decode(amounts, Table[string, Amount]))
+assert decoded.len == 2 and int(decoded.getOrDefault("a")) == 21 and int(decoded.getOrDefault("b")) == 22

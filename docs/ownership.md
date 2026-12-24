@@ -76,10 +76,12 @@ ownership, a mutable buffer lease or a promise of zero allocations.
 
 The plugin stores each field in a private variant slot. `filled` consumes
 its argument; `takeField` and `takeReady` consume slots without routing
-values through `std/opt.some(v: T)` or a pattern-bound copy. A
+values through `std/opt.some` or a pattern-bound copy. A
 [regression test](../tests/tderive.nim) checks the buffer address from a
 field hook through the final result. An explicit `Opt[T]` is still a
-user-level option.
+user-level option. Its decoder calls the installed `std/opt.some` directly:
+the pinned library takes `T` (one possible duplication), newer versions
+accept `sink T`. Do not erase this distinction with a fixed procedure type.
 
 ## Reuse a writer buffer
 
