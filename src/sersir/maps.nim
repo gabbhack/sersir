@@ -52,8 +52,8 @@ proc serialize*[S: Serializer; K: Keyable and Serializable[S]; T: Serializable[S
 
 # Keep lookup and insertion bound to std/tables while the element codec stays
 # open. Even tables.`[]=`[K, T](...) admits model overloads at instantiation.
-template tableLookup(inst, t, key: typed): bool {.plugin: "plugin/tableops".}
-template tableStore(inst, t, key, value: typed) {.plugin: "plugin/tableops".}
+template tableLookup(inst, t, key: typed): bool {.plugin: "plugin/stdops".}
+template tableStore(inst, t, key, value: typed) {.plugin: "plugin/stdops".}
 
 proc deserialize*[D: Deserializer; K: Keyable and Deserializable[D]; T: Deserializable[D]](
     d: var D; t: typedesc[Table[K, T]]): Table[K, T] {.raises: SerdeFailure.} =

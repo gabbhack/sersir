@@ -1,7 +1,7 @@
-## Select only std/tables operations, even when the key or value contributes
-## attached overloads. Use the same compiler-only anchor as binding.nim.
+## Bind standard bookkeeping operations in the plugin's scope. Never use
+## their names (or any source-level anchor) for type-bound lookup.
 {.feature: "staticContracts".}
-import plugins, std/tables, anchors
+import plugins, std/[tables, opt], anchors
 
 proc expand(input: NifCursor): NifBuilder =
   var arg = callArgs(input)
@@ -14,8 +14,11 @@ proc expand(input: NifCursor): NifBuilder =
     if isTypevarDecl(decl): return deferExpansion()
   skip arg
   var ops = createTree()
-  if pluginName(input) == "tableStore": ops.bindSym "[]="
-  else: ops.bindSym "contains"
+  case pluginName(input)
+  of "optSome": ops.bindSym "some"
+  of "tableStore": ops.bindSym "[]="
+  of "tableLookup": ops.bindSym "contains"
+  else: return errorTree("unknown standard operation", input)
   result = createTree()
   result.withTree StmtsS, input.info:
     var anchor = ""
@@ -24,7 +27,11 @@ proc expand(input: NifCursor): NifBuilder =
     result.withTree CallS, input.info:
       result.withTree CchoiceX, input.info:
         result.addSymUse anchor, input.info
-        for sym in snapshot(ops).children: result.addSubtree sym
+        # bindSym returns one symbol for some, a choice for table operations.
+        let bound = snapshot(ops)
+        if bound.kind == Symbol: result.addSubtree bound
+        else:
+          for sym in bound.children: result.addSubtree sym
       while arg.hasMore:
         result.addSubtree arg
         skip arg
