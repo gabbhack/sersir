@@ -84,8 +84,8 @@ See [Contributing](../CONTRIBUTING.md#verification) for the core and adapter
 commands, including executable examples and MessagePack interoperability.
 
 CI checks pinned revisions on pull requests and pushes to `main`. Daily and
-manual workflows report development-compiler failures separately and run
-pinned benchmark smoke tests. Only the exact compiler build is cached. The
+manual workflows test the development compiler. Run [benchmarks](../bench/compile/README.md)
+locally, not on GitHub workers. Only the exact compiler build is cached. The
 [integration job](../.github/workflows/ci.yml) checks out public adapters
 with read-only permissions. It needs no repository secret and does not
 persist credentials. Never use `pull_request_target` for these tests.

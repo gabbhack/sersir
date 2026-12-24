@@ -98,9 +98,12 @@ for all cells tested and `stock/` for the original generated call sites.
 
 ## Replay
 
-Clone the archive at the exact revision and verify before extracting:
+From the current core root, verify the historical archive and recompute its
+paired tables with the current driver. The archive README describes the
+separate follow-up and oracle checks bundled with the original study.
 
 ```bash
+driver=$PWD/bench/compile/study.sh
 git clone https://gist.github.com/a1befc130708a909cf522db8866ef586.git raw-04b
 cd raw-04b
 git checkout --detach a016b8429a2c35802aeda1a1d0ad5097a631476c
@@ -109,22 +112,20 @@ echo 'bdb4ae6b472db285dae0ceebff137c413a0c9922b5c047c6520b04701b1b7b66  paired-0
 tar -xf paired-04b.tar.xz
 cd evidence
 sha256sum -c SHA256SUMS > /dev/null
-python3 bench/compile/memory_report.py paired | diff -u paired/tables.md -
-python3 verify_follow.py && python3 verify_oracles.py
-python3 analysis.py | diff -u analysis.txt -
+"$driver" memory-report paired | diff -u paired/tables.md -
 ```
 
-For live replication use a fresh core checkout at `cb08413` with both
+For live replication use a current core checkout containing `cb08413` with both
 adapter repositories as siblings and their feature commits fetched. Follow
 [setup](memory.md#replay) and use a new output directory. `paired/meta.json`
 records tool and source hashes. The archive README covers the two controls.
 
 ```bash
 b=bench/compile
-python3 "$b/memory.py" "$b/out/paired" --paired \
+"$b/study.sh" memory "$b/out/paired" --paired \
   --core-ref cb084130c3db8a27eb86e0f09f0450617038655d \
   --json-ref 2fcee4c6a6cab841845dd3ecba16c594afe17c0c \
   --msgpack-ref 6a46daaac323ad858104e57c54c239fbca3ccc19 \
   --cpu 8 --setup-jobs 4 --jobs 4 --ops 100000 --build-reps 3 --reps 5 --seed 403
-python3 "$b/memory_report.py" "$b/out/paired"
+"$b/study.sh" memory-report "$b/out/paired"
 ```

@@ -1,5 +1,9 @@
 # Compile and runtime benchmarks
 
+Benchmarks are **manual only**. Use an idle machine with consistent CPU
+performance, not GitHub-hosted runners. The [study driver](study.nim) is
+compiled with Nimony in a temporary directory, outside the measurements.
+
 Run from the core root on Linux x86-64. Use the [pinned Nimony build](../../tools/nimony.sh)
 (0.6.5, `e5cbbd77`) on `PATH` or set `NIMONY` to its absolute executable path.
 `tools/ci.sh bench` runs the [core fixture](../codecs.nim) on C and native in
@@ -7,8 +11,8 @@ release mode. It checks outputs and allocations, prints results to stdout and
 discards the build cache. No adapters required.
 
 See the [0.4c layout comparison](layouts.md) for merged 0.4b, manual and
-annotated models. `memory.py --paired --layouts` adds the third arm on the
-same after pins. `memory_report.py` checks the layout flags and reports
+annotated models. `study.sh memory --paired --layouts` adds the third arm on the
+same after pins. `study.sh memory-report` checks the layout flags and reports
 paired deltas and generated sizes.
 
 Use the [memory manager matrix](memory.md) for the **0.4a.3 vs 0.4b**
@@ -20,7 +24,7 @@ defaults target Protocol 2. For Protocol 3 set `--core-ref`, `--json-ref` and
 
 ## Compare revisions
 
-Use Bash, Python 3.12+ (standard library), Git, GCC, Nimony's `validator` and
+Use Bash, GNU coreutils and findutils, tar, Git, GCC, Nimony's `validator` and
 sibling [JSON](https://github.com/gabbhack/sersir_json) and
 [MessagePack](https://github.com/gabbhack/sersir_msgpack) clones. The runners
 export **committed** sources to temporary trees. Override checkout roots
@@ -35,26 +39,26 @@ mkdir -p "$b/out"
 out=$(mktemp -d "$b/out/run.XXXXXXXX")
 refs=(--base-ref 04bd9c8718e2cd415cfd23434e9f70331131fe33 --core-ref 0377f7d)
 reps=3
-python3 "$b/run.py" project "$out/build" --paired "${refs[@]}" --cases plain both --reps "$reps"
-python3 "$b/summary.py" "$out/build/after" --cols ms mad low high
-python3 "$b/compare.py" "$out/build/before" "$out/build/after"
-python3 "$b/runtime.py" "$out/runtime" "${refs[@]}" --fixtures core traversal --reps "$reps"
-python3 "$b/compare.py" "$out/runtime"
+"$b/study.sh" run project "$out/build" --paired "${refs[@]}" --cases plain both --reps "$reps"
+"$b/study.sh" summary "$out/build/after" --cols ms mad low high
+"$b/study.sh" compare "$out/build/before" "$out/build/after"
+"$b/study.sh" runtime "$out/runtime" "${refs[@]}" --fixtures core traversal --reps "$reps"
+"$b/study.sh" compare "$out/runtime"
 ```
 
 `--paired` primes independent trees and alternates the order of whole
-repetitions. `runtime.py` always pairs revisions. By default both sides use the same
+repetitions. `study.sh runtime` always pairs revisions. By default both sides use the same
 adapter commits. Replay with the full commit IDs from `meta.json` rather
 than moving refs. Defaults:
 
-| Revision | `run.py` | `runtime.py` |
+| Revision | `study.sh run` | `study.sh runtime` |
 |---|---|---|
 | `--base-ref` (paired only) | `04bd9c8` | `04bd9c8` |
 | `--core-ref` | `04bd9c8` | `HEAD` |
 | `--json-ref` | `dee690a` | `dee690a` |
 | `--msgpack-ref` | `10e800b` | `10e800b` |
 
-`runtime.py` builds once per revision, backend and fixture, then alternates
+`study.sh runtime` builds once per revision, backend and fixture, then alternates
 execution order. The defaults are `core`, `owned-keys`, `slice-keys`, `mp`
 and `json` (populated wide, mixed and variant readers). Add
 [traversal](traversal.nim) for JSON sequences and named tables, a MessagePack
@@ -65,20 +69,19 @@ batches; operation and allocation counts cover all seven. These are
 
 ## Smoke-test Protocol 3
 
-The pinned integration job uses the commits actually checked out for the core
-and both sibling adapters, not the historical defaults. To repeat it from
-the core root with matching Protocol 3 checkouts:
+To check the driver locally against matching Protocol 3 checkouts, use their
+current commits instead of the historical defaults. From the core root:
 
 ```bash
 b=bench/compile
 out=$(mktemp -d)
-python3 "$b/run.py" project "$out/project" --backends check --reps 1 \
+"$b/study.sh" run project "$out/project" --backends check --reps 1 \
   --core-ref HEAD --json-ref HEAD --msgpack-ref HEAD \
   --cases json mp both test-json test-mp
-python3 "$b/summary.py" "$out/project" --cols new_out need defer binding stdops
+"$b/study.sh" summary "$out/project" --cols new_out need defer binding stdops
 ```
 
-This checks the warm-up, plugin answers and sample completeness, not elapsed
+Use this to check warm-up, plugin answers and sample completeness, not elapsed
 time. The order page exercises `Opt`; `test-mp` also decodes tables. Use C
 and native separately to check the resulting programs.
 
@@ -95,28 +98,32 @@ cpu=14
 base=(--base-ref 0377f7d --base-json-ref 43afa65 --base-msgpack-ref f3eee91)
 rc=(--core-ref e13a887 --json-ref fdf7c3f --msgpack-ref 6d0e572)
 post=(--base-postcard-ref eed529c --postcard-ref af44a76)
-python3 "$b/run.py" project "$out/project" --paired "${base[@]}" "${rc[@]}" \
+"$b/study.sh" run project "$out/project" --paired "${base[@]}" "${rc[@]}" \
   --cases plain both --backends c n --jobs 4 --reps 5
-python3 "$b/run.py" scale "$out/scale" --paired "${base[@]}" "${rc[@]}" \
+"$b/study.sh" run scale "$out/scale" --paired "${base[@]}" "${rc[@]}" \
   --cases flat1 flat16 flat64 wide128 choices8 mixed64 depth8 both16 --backends check --jobs 4 --reps 5
-python3 "$b/compare.py" "$out/project/before" "$out/project/after"
-python3 "$b/compare.py" "$out/scale/before" "$out/scale/after" --phase first --column nimsem_mib
-python3 "$b/runtime.py" "$out/run" "${base[@]}" "${rc[@]}" "${post[@]}" \
+"$b/study.sh" compare "$out/project/before" "$out/project/after"
+"$b/study.sh" compare "$out/scale/before" "$out/scale/after" --phase first --column nimsem_mib
+"$b/study.sh" runtime "$out/run" "${base[@]}" "${rc[@]}" "${post[@]}" \
   --cpu "$cpu" --reps 8 --compare-allocations \
   --fixtures sequences postcard core owned-keys slice-keys mp hotpaths records traversal json streamwrite
-python3 "$b/compare.py" "$out/run"
-python3 "$b/runtime.py" "$out/scan" --base-ref e13a887 "${rc[@]}" \
+"$b/study.sh" compare "$out/run"
+"$b/study.sh" runtime "$out/scan" --base-ref e13a887 "${rc[@]}" \
   --cpu "$cpu" --reps 8 --after-scan fast --fixtures hotpaths records streamwrite
-python3 "$b/compare.py" "$out/scan"
+"$b/study.sh" compare "$out/scan"
 ```
 
 - Both compile metadata files record the **ordered pair**, run ID and arm.
   The comparator rejects unrelated runs, reversed or repeated arms and different settings.
   Keep adapter commits fixed to attribute changes to one core commit.
-- `runtime.py` checks hashes of the benchmark sources, timer and counter on both
+- `study.sh runtime` checks hashes of the benchmark sources, timer and counter on both
   sides. The format implementation and test adapter may differ. Use
   `--compare-allocations` only to report stable differences between arms;
   operation counts, checksums and within-arm allocation counts must still match.
+  `meta.json` records the case names for each runtime fixture once both arms
+  and both backends agree. `compare` requires each declared case for every
+  backend, revision and repetition. For archives without `cases`, only surviving
+  series and the declared fixtures can be checked.
   These checks are not a substitute for wire fixtures or the release matrix.
 - `sequences` reads 8 and 1024 integers in all three formats. `streamwrite`
   verifies every byte before timing a fresh JSON string stream per document;
@@ -124,9 +131,9 @@ python3 "$b/compare.py" "$out/scan"
   include the stream itself. `--after-scan fast` selects the optional JSON
   scanner only on the second arm; `words` additionally disables SIMD. Use
   the same source revisions for this control and make sure they support the flags.
-- Run memory-manager comparisons separately with `memory.py`. The timers above
+- Run memory-manager comparisons separately with `study.sh memory`. The timers above
   use an instrumented allocator. Run the evidence tests with
-  `python3 -m unittest discover -s bench/compile -p 'test_*.py'`.
+  `bench/compile/study.sh test` (synthetic inputs only, no timings).
 
 ## Build costs
 
@@ -134,12 +141,12 @@ Use the variables above. For a single revision, omit `--paired` and
 `--base-ref`. The `cold` and `probe` examples use the default adapter pins.
 
 ```bash
-python3 "$b/run.py" scale "$out/scale" --paired "${refs[@]}" --reps "$reps" \
+"$b/study.sh" run scale "$out/scale" --paired "${refs[@]}" --reps "$reps" \
   --cases flat1 flat16 wide16 wideread128 mixed64 choices8
-python3 "$b/compare.py" "$out/scale/before" "$out/scale/after" --phase first --column sem_bytes
-python3 "$b/run.py" cold "$out/cold" --core-ref 0377f7d --reps "$reps"
-python3 "$b/run.py" probe "$out/probe" --core-ref 0377f7d --reps "$reps"
-python3 "$b/summary.py" "$out/cold" "$out/probe"
+"$b/study.sh" compare "$out/scale/before" "$out/scale/after" --phase first --column sem_bytes
+"$b/study.sh" run cold "$out/cold" --core-ref 0377f7d --reps "$reps"
+"$b/study.sh" run probe "$out/probe" --core-ref 0377f7d --reps "$reps"
+"$b/study.sh" summary "$out/cold" "$out/probe"
 ```
 
 Clean builds include a host plugin build even for unused markers. Reuse
@@ -163,7 +170,7 @@ it cannot predict the cost of a clean build.
 - **probe**: `parser` makes the unused `tiny` plugin link `nimparser.parseStmt`.
   `local` and `split` run identical two-format calls in a non-generic procedure
   in the main module or a separate `transport` module.
-- **scale**: [one generated consumer](cases.py). JSON read + write unless
+- **scale**: [one generated consumer](cases.nim). JSON read + write unless
   noted. `flatN`: N four-int records; `bareN` / `unusedN`: same declarations
   without codecs, plain / marked. `wideN`: one record of N ints. `callsN`:
   N pairs of call sites, one type. `depthN`: N linked value types, four
@@ -203,9 +210,9 @@ Shuffle backend/case pairs per repetition (default seed 303).
 `--backends c` or `--backends n` selects a single backend. Run
 `--backends check` separately for frontend-only measurements; it cannot
 verify binaries. `--cc-o0` adds `--opt:none` for C. Otherwise the compiler
-uses its defaults (`-O1` for GCC). See [cases.py](cases.py) for sizes.
+uses its defaults (`-O1` for GCC). See [cases.nim](cases.nim) for sizes.
 
-For GCC attribution, `python3 "$b/gcc_probe.py" > "$out/gcc.txt"` uses the
+For GCC attribution, `"$b/study.sh" gcc-probe > "$out/gcc.txt"` uses the
 fixed default pins. It profiles the generated 128-field reader and writer
 with `-ftime-report`, then alternates three direct `gcc -O1` compilations of
 each input with and without `-fno-tree-dse`. Compiler passes can nest. This
@@ -213,20 +220,24 @@ control does not measure runtime or link time.
 
 ## Data contract
 
-`run.py` and `runtime.py` write `meta.json` and `raw.csv`. Compile runs include
+`study.sh run` and `study.sh runtime` write `meta.json` and `raw.csv`. Compile runs include
 tool hashes, command, machine, one row per timed compiler invocation and `logs/` with the
 original profiles. Both halves of a `--paired` compilation must come from the
 same invocation (matching `run_id` and ordered `pair` pins), in `before`,
 `after` arm order even for identical revisions. Regenerate older paired
-metadata without a run ID or arm. Two standalone runs still support comparison
-with fixed adapters. All three source revisions are required. `summary.py` rejects missing or duplicate compile samples.
-`compare.py` checks compile settings, tools and adapter revisions or, for
+metadata that lacks a run ID or arm. Two standalone runs still support comparison
+with fixed adapters. All three source revisions are required. `study.sh summary` rejects missing or duplicate compile samples.
+`study.sh compare` checks compile settings, tools and adapter revisions or, for
 runtime pairs, repetitions, operations, checksums and allocation counts.
+Measurements must be finite nonnegative decimals without digit separators.
+Counts (including tool invocations and byte sizes) must be whole decimal integers.
 Statistics: median, median absolute deviation (`mad`), minimum and maximum.
 No trimming. Change = after / before − 1.
 
 - `ms`: monotonic wall time from spawning Nimony to exit; includes profiling,
-  excludes generation, cleanup, inspection and execution. Other time columns
+  excludes generation, cleanup, inspection and execution. The driver starts the
+  executable directly with an isolated cache environment, drains stdout and
+  stderr together and enforces the deadline in the parent. Other time columns
   are `--profile` sums in ms by command across all outer nifmake DAGs;
   `_n` is the invocation count. These times overlap; **do not sum to wall**.
   `--report` alone omits stdlib jobs. `pluginbuild` includes nested validation
@@ -311,16 +322,16 @@ savings above apply to repeated writes and scoped stream reads.
 The merge of [PR #5](https://github.com/gabbhack/sersir/pull/5) preserves
 the 0.3 build and decoder studies, their full recipes, compiler probes and
 raw data. With full Git history, extract that snapshot **outside** the
-checkout and recompute the tables without Nimony:
+checkout and recompute the tables with the current Nimony driver, without rerunning the benchmarks:
 
 ```bash
 archive=$(mktemp -d)
 git archive 6d71096ca51e5cb4ff94bad6328bb002e2906720 | tar -x -C "$archive"
 b=bench/compile
 r=$archive/$b
-python3 "$b/summary.py" "$r"/results/* --cols ms mad low high
+"$b/study.sh" summary "$r"/results/* --cols ms mad low high
 for suite in scale mixed project control; do
-  python3 "$b/compare.py" "$r/decoder-results/$suite-before" "$r/decoder-results/$suite-after"
+  "$b/study.sh" compare "$r/decoder-results/$suite-before" "$r/decoder-results/$suite-after"
 done
-python3 "$b/compare.py" "$r/decoder-results/runtime"
+"$b/study.sh" compare "$r/decoder-results/runtime"
 ```

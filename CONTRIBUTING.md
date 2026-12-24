@@ -70,7 +70,7 @@ tools/ci.sh docs              # HTML API reference in nimcache/docs/
 tools/format.sh --check       # --write to apply formatting
 tests/check.sh --check-only   # semantic checks and negative cases
 tools/ci.sh test              # format, check, debug + release, faults, examples
-tools/ci.sh bench             # release smoke test, no adapters required
+tools/ci.sh bench             # manual release benchmarks, no adapters required
 ```
 
 With sibling adapters at the [CI revisions](.github/workflows/ci.yml), run
@@ -99,8 +99,9 @@ to the core, adapters and executable examples.
 )
 ```
 
-Use an absolute path for `NIMONY` if it is outside `PATH`. Run the benchmarks
-separately. Their counted builds select their own allocator instrumentation.
+Use an absolute path for `NIMONY` if it is outside `PATH`. Run benchmarks
+manually on an idle host; GitHub Actions workers do not provide consistent
+CPU performance. Counted builds select their own allocator instrumentation.
 
 ## Research artifacts
 
