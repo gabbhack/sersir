@@ -29,7 +29,7 @@ proc profile*(log: string; optimize = false): Metrics {.raises.} =
       for i in 1 ..< parts.len:
         let fields = parts[i].split('=')
         require fields.len == 2, line
-        let n = integer(fields[1])
+        let n = counter(fields[1])
         if fields[0] == "total": total -= n
         else:
           total += n
@@ -39,7 +39,7 @@ proc profile*(log: string; optimize = false): Metrics {.raises.} =
       let name = parts[0]
       require name in tools and parts[1].endsWith('s') and parts[2].startsWith("("), "Unexpected job: " & line
       result[name] += float(int(number(parts[1][0 .. ^2]) * 1000.0 + 0.5))
-      result[name & "_n"] += float(integer(parts[2][1 .. ^1]))
+      result[name & "_n"] += float(counter(parts[2][1 .. ^1]))
       if parts.len >= 7 and parts[4] == "peak":
         let key = name & "_mib"
         result[key] = max(result[key], mib(parts[5], parts[6]))

@@ -97,6 +97,22 @@ nifmake-report nimsem=3 total=3"""
   require row["nimsem"] == 400 and row["nimsem_mib"] == 1536 and row["rss_bound_mib"] == 2048, "RSS or timing"
   rejects: discard profile(text.replace("total=3", "total=2"))
 
+proc measurements() {.raises.} =
+  require number("0") == 0.0 and number("2.5e-2") == 0.025 and counter("123") == 123, "Decimal metrics"
+  let dir = work() / "metrics"
+  mkdir(dir)
+  writeFile(dir / "meta.json", """{"suite":"cold","cases":["both"],"reps":1,"backends":["c"]}""")
+  let cfg = parse(@["summary", dir, "--cols", "ms"])
+  let header = "rep,backend,case,phase,ms,cc,cc_n,new_out,sem_bytes,cc_mib\n1,c,both,cold,"
+  for bad in ["-1", "NaN", "inf", "-Inf", "1e1000", "23_", "1_2", "1e", ""]:
+    writeFile(dir / "raw.csv", header & bad & ",1,1,1,2,0.5\n")
+    rejects: summary(cfg)
+    rejects: discard counter(bad)
+  # Check every column even when the report only displays wall time.
+  for bad in ["1,1,0.5,1,2,0", "1,1,1,0.5,2,0", "1,1,1,1,0.5,0", "1,1,1,1,2,-1", "1,NaN,1,1,2,0"]:
+    writeFile(dir / "raw.csv", header & bad & "\n")
+    rejects: summary(cfg)
+
 proc samples() {.raises.} =
   let dir = work() / "samples"
   mkdir(dir)
@@ -261,6 +277,7 @@ proc selftest*() {.raises.} =
   processes()
   settings()
   plugins()
+  measurements()
   samples()
   checks()
   offline()

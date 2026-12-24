@@ -23,11 +23,19 @@ template require*(ok, message: untyped) {.untyped.} =
 
 proc integer*(s: string): int {.raises.} =
   result = 0
-  require s.len > 0 and parseutils.parseInt(s, result) == s.len, "Expected integer: " & s
+  require s.len > 0 and '_' notin s and parseutils.parseInt(s, result) == s.len, "Expected integer: " & s
+
+proc counter*(s: string): int {.raises.} =
+  require s.len > 0 and s[0] in {'0'..'9'}, "Expected nonnegative counter: " & s
+  result = integer(s)
 
 proc number*(s: string): float {.raises.} =
+  # parseFloat accepts Nim separators, special values and overflow to infinity.
+  # Evidence uses nonnegative decimal measurements, optionally with an exponent.
   result = 0.0
-  require s.len > 0 and parseutils.parseFloat(s, result) == s.len, "Expected number: " & s
+  require s.len > 0 and s[0] in {'0'..'9'} and s[^1] in {'0'..'9'} and '_' notin s and
+    parseutils.parseFloat(s, result) == s.len and result >= 0.0 and result < Inf,
+    "Expected finite nonnegative measurement: " & s
 
 func unique*(xs: openArray[string]): bool =
   for i, x in xs:

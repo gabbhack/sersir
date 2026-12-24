@@ -1,5 +1,5 @@
 ## Validate sample identity and completeness before calculating any statistics.
-import common, compilebench, options, std/parsecsv
+import common, compilebench, metrics, options, std/parsecsv
 
 type
   Series* = seq[float]
@@ -25,7 +25,8 @@ proc median*(values: Series): float {.raises.} =
   require values.len > 0, "Empty sample"
   var xs = values
   xs.sort()
-  result = (xs[(xs.len - 1) div 2] + xs[xs.len div 2]) / 2.0
+  let lower = xs[(xs.len - 1) div 2]
+  result = lower + (xs[xs.len div 2] - lower) / 2.0
 
 proc deviation(xs: Series; center: float): float {.raises.} =
   var diffs: Series = @[]
@@ -80,7 +81,9 @@ proc compileRows(path: string; meta: JsonNode): Groups {.raises.} =
     let sample = key & "/" & $rep
     require result.hasKey(key) and rep in 1 .. reps and not seen.hasKey(sample), "Unexpected or duplicate sample: " & sample
     for col, value in row:
-      if col notin ["backend", "case", "phase", "rep"]: discard number(value)
+      if col in ["backend", "case", "phase", "rep"]: continue
+      if col == "ms" or col in Tools or col.endsWith("_mib"): discard number(value)
+      else: discard counter(value)
     result[key].add row
     seen[sample] = true
   for key, rows in result: require rows.len == reps, "Incomplete sample: " & key
@@ -121,8 +124,8 @@ proc validateOutput*(sigs: var Signatures; row: Fields; allowChanges: bool): str
   result = row["backend"] & "/" & row["fixture"] & "/" & row["case"]
   let key = if allowChanges: result & "/" & row["version"] else: result
   let signature = row["ops"] & ":" & row["checksum"]
-  require row["case"].len > 0 and integer(row["ns"]) >= 0 and integer(row["allocs"]) >= 0 and
-    integer(row["ops"]) > 0 and integer(row["checksum"]) >= 0, "Invalid runtime row: " & result
+  require row["case"].len > 0 and counter(row["ops"]) > 0, "Invalid runtime row: " & result
+  for name in ["ns", "allocs", "checksum"]: discard counter(row[name])
   require sigs.checks.getOrDefault(result, signature) == signature, "Changed output: " & result
   require sigs.allocations.getOrDefault(key, row["allocs"]) == row["allocs"], "Allocation count changed: " & result
   sigs.checks[result] = signature
