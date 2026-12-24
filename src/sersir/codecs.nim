@@ -1,6 +1,7 @@
 ## Standard single-value codecs, available through `sersir` and `sersir/core`.
 ## Use [complete-message calls](core.html) at the outer boundary only.
 ## See also [numeric ranges](numbers.html) and [input-relative spans](borrow.html).
+{.feature: "staticContracts".}
 import std/opt
 import sersir/[protocol, numbers]
 export numbers

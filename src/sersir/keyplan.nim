@@ -1,5 +1,6 @@
 ## Shared by the compiler plugin and sersir/keys. A plan is [seed, slots...]
 ## with a power-of-two number of slots. A one-element plan requests fallback.
+{.feature: "staticContracts".}
 func bucket*(key: openArray[char]; seed, mask: int): int {.inline.} =
   ## Pick a candidate bucket for one spelling.
   # Prefer length alone. Otherwise mix in a prefix and two suffix bytes;
@@ -24,13 +25,14 @@ when defined(nimonyPlugin):
     var table = newSeq[int](size + 1)
     while size <= names.len * 4:
       table.setLen(size + 1)
+      if table.len == 0: return
       for seed in 0 ..< min(size, 64):
-        for i in 1 .. size: table[i] = -1
+        for i in 1 ..< table.len: table[i] = -1
         table[0] = seed
         var perfect = true
         for i, key in names:
           let slot = 1 + bucket(key, seed, size - 1)
-          if table[slot] >= 0:
+          if slot <= 0 or slot >= table.len or table[slot] >= 0:
             perfect = false
             break
           table[slot] = i

@@ -1,5 +1,6 @@
 ## Structural markers for the optional record layout and key lookup operations.
 ## Accept both a void namedFields procedure and a bool marker template.
+{.feature: "staticContracts".}
 import sersir/[protocol, keys]
 
 type

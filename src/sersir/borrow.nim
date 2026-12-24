@@ -6,6 +6,7 @@
 ## Use `seq[TextSpan]`, never `seq[openArray[char]]`. Nimony 0.6.5 does not
 ## track nested borrows behind `seq`, `ref` or `ptr`. Do not wrap read-only
 ## accessors in templates. A borrow does not promise zero allocations.
+{.feature: "staticContracts".}
 import sersir/core
 
 type

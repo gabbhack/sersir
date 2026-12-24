@@ -1,3 +1,4 @@
+{.feature: "staticContracts".}
 ## Only transparent forwarding and a present std/opt can revisit the
 ## same value without consuming it. Check the concrete declarations first;
 ## only a closed path needs overload resolution in the client.

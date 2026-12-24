@@ -2,6 +2,7 @@
 ## building a `seq`. The caller owns the state, cursor and message finalization.
 ## Callbacks run synchronously. Failure stops traversal and adds the item index;
 ## effects of earlier callbacks are not rolled back.
+{.feature: "staticContracts".}
 import sersir/[protocol, codecs]
 
 proc readSeries*[D: Deserializer; T: Deserializable[D]; C](d: var D; t: typedesc[T]; state: var C;
