@@ -26,14 +26,24 @@ def display(key, before, after):
     print(f'{"/".join(key):36} {a:9.1f} {da:7.1f} {b:9.1f} {db:7.1f} {ratio:>8}')
 
 
-def compile_runs(args):
-    paths = (args.before, args.after)
-    a, b = map(metadata, paths)
+def verify_settings(a, b):
+    a, b = a.copy(), b.copy()
+    pair = {'before': a['pins'], 'after': b['pins']}
     for meta in (a, b):
         meta.pop('date')
-        meta['pins'].pop('sersir')
+        if 'pair' in meta:
+            if meta['pair'] != pair:
+                raise ValueError('Not the configured before/after pair')
+            meta.pop('pins')
+        else:
+            meta['pins'] = {k: v for k, v in meta['pins'].items() if k != 'sersir'}
     if a != b:
         raise ValueError('Compile settings or tools differ')
+
+
+def compile_runs(args):
+    paths = (args.before, args.after)
+    verify_settings(*map(metadata, paths))
     old, new = map(load, paths)
     for key in old:
         if args.phase and key[2] not in args.phase:
@@ -45,13 +55,17 @@ def runtime(path):
     meta = metadata(path)
     samples = defaultdict(dict)
     checks = {}
+    allocations = {}
     with (path / 'raw.csv').open() as raw:
         for row in csv.DictReader(raw):
             key = row['backend'], row['fixture'], row['case']
             sample = row['version'], int(row['rep'])
-            sig = row['ops'], row['checksum'], row['allocs']
+            sig = row['ops'], row['checksum']
+            arm = row['version'] if meta.get('compare_allocations') else 'both'
+            if allocations.setdefault((key, arm), row['allocs']) != row['allocs']:
+                raise ValueError(f'Changed allocation count: {key}')
             if sample in samples[key] or checks.setdefault(key, sig) != sig:
-                raise ValueError(f'Duplicate sample or changed output/allocation count: {key}')
+                raise ValueError(f'Duplicate sample or changed output: {key}')
             samples[key][sample] = int(row['ns'])
     expected = {(backend, label) for backend in ('c', 'n') for _, label, _, _ in meta['fixtures']}
     if {key[:2] for key in samples} != expected:
@@ -61,6 +75,10 @@ def runtime(path):
         if times.keys() != {(v, r) for v in ('before', 'after') for r in reps}:
             raise ValueError(f'Incomplete runtime samples: {key}')
         display(key, *([times[v, r] for r in reps] for v in ('before', 'after')))
+        if meta.get('compare_allocations'):
+            a, b = (allocations[key, v] for v in ('before', 'after'))
+            if a != b:
+                print(f'  allocations per {checks[key][0]} ops: {a} -> {b}')
 
 
 def main():

@@ -31,7 +31,8 @@ PINS = {
 NIMONY = 'e5cbbd7794d574cfa4be22057ba1f9c851d80b74'
 TOOLS = 'pluginbuild nimsem hexer dceLive dceEmit arkham lengc cc link'.split()
 OPS = ('writeFlag', 'readFlag', 'ssWriteBody', 'ssReadBody', 'ssBindExpr',
-       'ssCheckBinding', 'ssHasMarker', 'keyLiteral', 'ssRegister', 'deriveSerde', 'deriveSerialize', 'deriveDeserialize')
+       'ssCheckBinding', 'ssHasMarker', 'keyLiteral', 'ssRegister',
+       'deriveSerde', 'deriveSerialize', 'deriveDeserialize')
 PROFILE = re.compile(r'^    (\w+) +(\d+\.\d+)s +\((\d+) invocations\)', re.M)
 
 
@@ -61,7 +62,7 @@ def export_sources(work, roots, paths=('src', 'tests'), pins=PINS):
             files.extractall(work / key, filter='data')
 
 
-def setup(args, work, pins):
+def setup(args, work, pins, pair=None):
     compiler = pinned_compiler()
     export_sources(work, vars(args), pins=pins)
     cmd = [str(compiler), '--silentMake', '--profile', '--report',
@@ -80,6 +81,8 @@ def setup(args, work, pins):
                 command=[s.replace(str(work), '$TMP') for s in cmd] + ['BACKEND', '-o:build/program', 'app.nim'],
                 suite=args.suite, cases=args.cases, backends=args.backends, jobs=args.jobs,
                 seed=args.seed, reps=args.reps)
+    if pair:
+        meta['pair'] = pair
     (args.out / 'meta.json').write_text(json.dumps(meta, indent=2) + '\n')
     return cmd
 
@@ -318,8 +321,9 @@ def add_revisions(parser, core_default):
     add_roots(parser)
     parser.add_argument('--base-ref', help='paired core baseline (default: Protocol 2 pin)')
     parser.add_argument('--core-ref', default=core_default, help='core revision (default: %(default)s)')
-    parser.add_argument('--json-ref', default=PINS['sersir_json'], help='JSON revision for both sides')
-    parser.add_argument('--msgpack-ref', default=PINS['sersir_msgpack'], help='MessagePack revision for both sides')
+    for name in ('json', 'msgpack'):
+        parser.add_argument('--' + name + '-ref', default=PINS['sersir_' + name])
+        parser.add_argument('--base-' + name + '-ref', help='override the baseline adapter (set both together)')
 
 
 def commit(root, ref):
@@ -327,14 +331,22 @@ def commit(root, ref):
 
 
 def revisions(args, paired):
-    # Resolve moving refs once. Both sides use exactly the same adapter commits.
+    # Same adapters by default. Change complete triplets explicitly, never
+    # silently compare one old adapter to an incompatible new core.
+    if args.base_json_ref is not None or args.base_msgpack_ref is not None:
+        if not (paired and args.base_ref and args.base_json_ref and args.base_msgpack_ref):
+            raise ValueError('Specify all three baseline refs for a paired protocol comparison')
     pins = dict(sersir=commit(args.sersir, args.core_ref),
                 sersir_json=commit(args.sersir_json, args.json_ref),
                 sersir_msgpack=commit(args.sersir_msgpack, args.msgpack_ref))
     if not paired:
         return {'': pins}
     base = commit(args.sersir, args.base_ref or PINS['sersir'])
-    return {'before': dict(pins, sersir=base), 'after': pins}
+    before = dict(pins, sersir=base)
+    if args.base_json_ref:
+        before.update(sersir_json=commit(args.sersir_json, args.base_json_ref),
+                      sersir_msgpack=commit(args.sersir_msgpack, args.base_msgpack_ref))
+    return {'before': before, 'after': pins}
 
 
 def run(args):
@@ -342,11 +354,12 @@ def run(args):
     # gives the same order within a repetition. Alternate whole repetitions.
     with ExitStack() as stack:
         runners = []
-        for name, pins in revisions(args, args.paired).items():
+        versions = revisions(args, args.paired)
+        for name, pins in versions.items():
             config = argparse.Namespace(**dict(vars(args), out=args.out / name))
             config.out.mkdir(parents=True)
             tmp = stack.enter_context(tempfile.TemporaryDirectory(prefix='sersir-'))
-            cmd = setup(config, Path(tmp), pins)
+            cmd = setup(config, Path(tmp), pins, versions if args.base_json_ref else None)
             runners.append((tmp, stack.enter_context(closing(trials(config, cmd)))))
         for rep in range(args.reps + 1):  # zero primes both runs
             for tmp, runner in (runners if rep % 2 else reversed(runners)):
