@@ -229,7 +229,9 @@ Statistics: median, median absolute deviation (`mad`), minimum and maximum.
 No trimming. Change = after / before − 1.
 
 - `ms`: monotonic wall time from spawning Nimony to exit; includes profiling,
-  excludes generation, cleanup, inspection and execution. Other time columns
+  excludes generation, cleanup, inspection and execution. The driver starts the
+  executable directly with an isolated cache environment, drains stdout and
+  stderr together and enforces the deadline in the parent. Other time columns
   are `--profile` sums in ms by command across all outer nifmake DAGs;
   `_n` is the invocation count. These times overlap; **do not sum to wall**.
   `--report` alone omits stdlib jobs. `pluginbuild` includes nested validation

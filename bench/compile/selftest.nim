@@ -1,4 +1,4 @@
-## Synthetic evidence only. No compiler invocations, repositories or timers.
+## Functional checks only. No compilers, live repositories or performance assertions.
 import common, evidence, host, memoryreport, metrics, options, reports, runtime
 
 template rejects(body: untyped) {.untyped.} =
@@ -222,7 +222,31 @@ proc offline() {.raises.} =
   corrupt(root, "raw.csv", rows[^1], "")
   corrupt(root, "raw.csv", rows[^1], rows[^2])
 
+proc processes() {.raises.} =
+  # Refuse helpers in PATH so an env/timeout wrapper cannot silently return.
+  let dir = work() / "child"
+  mkdir(dir)
+  let log = dir / "log"
+  let old = getEnv("PATH")
+  putEnv("PATH", dir)
+  defer: putEnv("PATH", old)
+  let script = """test "$XDG_CACHE_HOME" = "$PWD/xdg" && test "$PATH" = "$PWD" || exit 1
+/usr/bin/head -c 262144 /dev/zero
+printf tail >&2"""
+  let full = invoke(dir, log, @["/bin/sh", "-c", script])
+  require full.text.len == 262148 and full.text.endsWith("tail") and readFile(log) == full.text,
+    "Lost stdout/stderr or final partial line"
+  rejects: discard invoke(dir, log, @["/bin/sh", "-c", "printf error >&2; exit 7"])
+  require readFile(log) == "error", "Missing failure log"
+  var timedOut = false
+  try: discard invoke(dir, log, @["/bin/sh", "-c", "printf partial; /bin/sleep 10"], 1)
+  except ErrorCode:
+    timedOut = "timed out" in problem
+    problem = ""
+  require timedOut and readFile(log) == "partial", "Missing timeout or partial output"
+
 proc selftest*() {.raises.} =
+  processes()
   settings()
   plugins()
   samples()
