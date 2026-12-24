@@ -6,11 +6,13 @@ import io
 import json
 from contextlib import redirect_stdout
 from pathlib import Path
+from struct import pack
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 import compare
+import plugin_bif
 import run
 import runtime
 
@@ -91,36 +93,90 @@ nifmake-report nimsem=1 total=1'''
         row = run.profile(profile)
         self.assertEqual((row['nimsem'], row['nimsem_mib'], row['rss_bound_mib']), (300, 22, 27))
 
+
+def bif(tokens, tags, strings=()):
+    """Tiny BIF v5 fixtures: one-byte counts, no symbols, files or index entries."""
+    counts = bytes([len(tokens), len(tags), len(strings), 0, 0])
+    block = pack(f'<{len(tokens)}I', *tokens)
+    pools = b''.join(bytes([len(s)]) + s.encode('ascii') for s in (*tags, *strings))
+    body = counts + bytes(3) + block + pools
+    return b'NIFBIN\x00\x05' + pack('<Q', 16 + len(body)) + body + b'\0'
+
+
+def tag(index, children=0):
+    return 9 | index << 4 | children << 13
+
+
+def ident(index):
+    return 8 | index << 5
+
+
+def request(name, model='EntryPayloadX'):
+    # (unusedname ...) (stmts NAME MODEL), including line info on stmts.
+    return bif([tag(1, 1), ident(1), tag(2, 2), 11, ident(2), ident(1)],
+               ['unusedname', 'stmts'], [model, name])
+
+
+class PluginMetrics(unittest.TestCase):
     def test_operations(self):
         with TemporaryDirectory() as tmp:
             paths = []
             names = ('keyLiteral', 'ssHasMarker', 'ssRegister', 'ssWriteBody', 'ssBindExpr', 'ssCheckBinding')
+            reply = bif([0], [])  # dot, not a tagged marker
             for i, op in enumerate(names):
-                (Path(tmp) / f'{i}.in.nif').write_text(op)
+                (Path(tmp) / f'{i}.in.nif').write_bytes(request(op))
                 path = Path(tmp) / f'{i}.out.nif'
-                path.write_bytes(b'abc')
+                path.write_bytes(reply)
                 paths.append(path)
             out = run.outputs(paths)
             cols = ('key_literal', 'marker', 'derive', 'write', 'body_bytes', 'binding', 'stdops')
-            self.assertEqual([out[k] for k in cols], [1, 1, 1, 1, 3, 2, 0])
+            self.assertEqual([out[k] for k in cols], [1, 1, 1, 1, len(reply), 2, 0])
 
     def test_stdops(self):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / 'plugin.out.nif'
             for name in ('optSome', 'tableLookup', 'tableStore'):
-                (Path(tmp) / 'plugin.in.nif').write_text(name)
-                for payload, column in [('needtypes', 'need'), ('deferexpansion', 'defer'), ('done', 'stdops')]:
-                    with self.subTest(name=name, payload=payload):
-                        path.write_text(payload)
+                (Path(tmp) / 'plugin.in.nif').write_bytes(request(name, 'readFlagValue'))
+                for root, column in [('needtypes', 'need'), ('deferexpansion', 'defer'), ('stmts', 'stdops')]:
+                    with self.subTest(name=name, root=root):
+                        path.write_bytes(bif([tag(1, 1), ident(1), tag(2)],
+                                             ['dependency', root], ['needtypesDemo']))
                         out = run.outputs([path])
-                        for key in ('need', 'defer', 'stdops', 'binding'):
+                        for key in ('need', 'defer', 'stdops', 'binding', 'flag'):
                             self.assertEqual(out[key], int(key == column), key)
+
+    def test_user_names_and_nested_markers(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'plugin.out.nif'
+            for model in ('readFlagValue', 'readFlag', 'needtypesDemo', 'deferexpansionDemo'):
+                with self.subTest(model=model):
+                    (Path(tmp) / 'plugin.in.nif').write_bytes(request('ssReadBody', model))
+                    reply = bif([tag(3, 3), ident(1), tag(1), tag(2)],
+                                ['needtypes', 'deferexpansion', 'stmts'], [model])
+                    path.write_bytes(reply)
+                    out = run.outputs([path])
+                    self.assertEqual((out['read'], out['body_bytes']), (1, len(reply)))
+                    self.assertEqual((out['flag'], out['need'], out['defer']), (0, 0, 0))
 
     def test_unknown_operation(self):
         with TemporaryDirectory() as tmp:
-            (Path(tmp) / 'plugin.in.nif').write_text('newPluginOp')
+            (Path(tmp) / 'plugin.in.nif').write_bytes(request('optSomeOther', 'tableStore'))
             with self.assertRaisesRegex(ValueError, 'Unrecognized plugin input'):
                 run.op(Path(tmp) / 'plugin.out.nif')
+
+    def test_wide_token_count(self):
+        # Token count 2288 uses a three-byte varint instead of a single byte.
+        counts = bytes([249, 0, 0, 1, 1, 0, 0, 0])
+        block = pack('<II', tag(1, 2287), ident(1)) + bytes(2286 * 4)
+        body = counts + block + b'\x05stmts\x07optSome'
+        data = b'NIFBIN\x00\x05' + pack('<Q', 16 + len(body)) + body + b'\0'
+        self.assertEqual(plugin_bif.header(data, request=True), 'optSome')
+
+    def test_invalid_envelope(self):
+        for data in (b'readFlag', request('optSome')[:-2], bif([tag(1, 1)], ['stmts']),
+                     bif([tag(1), ident(1)], ['stmts'], ['tableLookup'])):
+            with self.assertRaises(ValueError):
+                plugin_bif.header(data, request=True)
 
 
 class Samples(unittest.TestCase):

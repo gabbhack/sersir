@@ -236,8 +236,11 @@ No trimming. Change = after / before − 1.
   **upper bound** computed by nifmake from overlapping jobs, not an observed
   peak for the whole process tree. Zero means no peak was reported.
 - `new_out` / `out_bytes`: new or rewritten top-level plugin answers, not
-  requests, cache hits or an exact process trace. The pinned BIF string pool
-  identifies `needtypes` (`need`), `deferexpansion` (`defer`), final `flag`,
+  requests, cache hits or an exact process trace. The driver reads the first
+  `stmts` identifier in a BIF v5 request and the root tag of its reply,
+  skipping the `unusedname` and `dependency` sidecars. Names in arguments
+  and nested expressions cannot select an operation or change cache eviction.
+  Counters distinguish `needtypes` (`need`), `deferexpansion` (`defer`), final `flag`,
   `marker`, `derive`, `binding`, `key_literal`, `read`, `write` and `stdops`
   answers. `stdops` counts completed `optSome`, `tableLookup` and `tableStore`
   calls, not `need` or `defer` replies. `binding` is only `ssBindExpr` and
