@@ -34,7 +34,7 @@ func binarySearch(key: openArray[char]; names: openArray[string]): int =
   result = -1
 
 func matches(key: openArray[char]; name: string): bool {.inline.} =
-  key.len == name.len and (key.len == 0 or cmpMem(addr key[0], readRawData(name), key.len) == 0)
+  key == name.toOpenArray()
 
 func plannedIndex*(key: openArray[char]; names: openArray[string]; plan: openArray[int]): int =
   ## Return a spelling index or -1. Pass the unmodified names and lookup
@@ -53,7 +53,7 @@ func matchField*(key: openArray[char]; names: openArray[string]): FieldKey =
   ## Search a byte-sorted, unique list of accepted names including aliases.
   ## `ByIndex` is the spelling index, not the field ordinal. `ByName` owns an
   ## unknown spelling for diagnostics and hooks. No slice escapes the call.
-  let i = binarySearch(key, names)
+  let i = plannedIndex(key, names, [])
   if i >= 0: return ByIndex(index: i)
   var name = ""
   name.add key

@@ -59,6 +59,18 @@ type
     participant*: int
     validators*: seq[Options]
 
+proc `=copy`(dest: var Layout; src: Layout) {.error.}
+proc `=dup`(src: Layout): Layout {.error.}
+
+proc `=copy`(dest: var Record; src: Record) {.error.}
+proc `=dup`(src: Record): Record {.error.}
+proc `=copy`(dest: var Choice; src: Choice) {.error.}
+proc `=dup`(src: Choice): Choice {.error.}
+proc `=copy`(dest: var Arm; src: Arm) {.error.}
+proc `=dup`(src: Arm): Arm {.error.}
+proc `=copy`(dest: var Schema; src: Schema) {.error.}
+proc `=dup`(src: Schema): Schema {.error.}
+
 proc bad*(n: NifCursor; msg: string) {.raises: SchemaError, noreturn.} =
   raise SchemaError(msg: "sersir: " & msg, where: n.info)
 
@@ -362,6 +374,9 @@ type
     declarations: NifCursor
     origin, direction, registration: string
 
+proc `=copy`(dest: var Context; src: Context) {.error.}
+proc `=dup`(src: Context): Context {.error.}
+
 proc parts(ctx: Context; hierarchy: seq[TypeDecl]): seq[Part] {.raises: SchemaError.} =
   result = @[]
   for i in countdown(hierarchy.high, 0):
@@ -392,7 +407,7 @@ proc requireRecord(decl: TypeDecl; operation: string) {.raises: SchemaError.} =
     if p.pragmaKind in {UnionP, IncompleteStructP}:
       bad(p, operation & " requires independent fields, not union or incomplete storage on " & spelling(decl.name))
 
-proc expandRecord(m: var Layout; ctx: Context; field: Field) {.raises: SchemaError.} =
+proc expandRecord(m: var Layout; ctx: Context; field: sink Field) {.raises: SchemaError.} =
   # The container has no key. Its leaves share the enclosing layout's
   # slots, gate and collision domain, not its naming or default policy.
   let label = field.opts.label
@@ -416,14 +431,15 @@ proc expandRecord(m: var Layout; ctx: Context; field: Field) {.raises: SchemaErr
     arg = decl.recordBase
   var ancestor = field.parent
   while ancestor != 0:
-    let container = m.records[ancestor].field
+    template container: Field = m.records[ancestor].field
     if container.decl.typ.symId == field.decl.typ.symId: bad(loc, "cyclic flatten on " & label)
     ancestor = container.parent
   let parent = m.records.len
   m.records[field.parent].members.add Member(nested: true, index: parent)
-  m.records.add Record(field: field)
+  let gate = field.gate
+  m.records.add Record(field: ensureMove(field))
   let parts = ctx.parts(hierarchy)
-  let child = parts[^1].owner
+  template child: Options = parts[^1].owner
   for part in parts:
     if part.owner.validator.hasMore: bad(loc, "cannot flatten a validated model on " & label)
   if child.fromHook.hasMore or child.intoHook.hasMore:
@@ -436,7 +452,7 @@ proc expandRecord(m: var Layout; ctx: Context; field: Field) {.raises: SchemaErr
     skip item
     while item.hasMore:
       if item.stmtKind == CaseS: bad(loc, "cannot flatten an optional or variant record on " & label)
-      m.addField(ctx, owner, item, field.gate, false, parent = parent)
+      m.addField(ctx, owner, item, gate, false, parent = parent)
       skip item
 
 proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: int;
@@ -487,21 +503,23 @@ proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: i
     for a in o.aliases:
       if a notin inputs: inputs.add a
   else: inputs.add(if o.renameRead: o.readName else: normal)
-  let field = Field(name: name, decl: decl, opts: o, inputs: inputs, output: output,
-    gate: gate, discriminator: discriminator, payload: payload, parent: parent)
-  if o.flatten:
-    m.expandRecord(ctx, field)
-    return
-  if not m.transparent:
+  if not o.flatten and not m.transparent:
     for other in m.fields:
       template conflict: string = " (first field: " & other.opts.label & "; conflicting field: " & o.label & ")"
       if not other.opts.noWrite and not o.noWrite and output == other.output:
         bad(n, "duplicate write name: " & output & conflict)
       for key in inputs:
         if key in other.inputs: bad(n, "duplicate read name: " & key & conflict)
-  if o.noRead != o.noWrite or o.predicate.hasMore: m.namedOnly = true
+  let flatten = o.flatten
+  let named = o.noRead != o.noWrite or o.predicate.hasMore
+  let field = Field(name: name, decl: decl, opts: o, inputs: inputs, output: output,
+    gate: gate, discriminator: discriminator, payload: payload, parent: parent)
+  if flatten:
+    m.expandRecord(ctx, ensureMove(field))
+    return
+  if named: m.namedOnly = true
   m.records[parent].members.add Member(index: m.fields.len)
-  m.fields.add field
+  m.fields.add ensureMove(field)
 
 proc ident(name: string): NifCursor =
   var t = createTree()
@@ -565,7 +583,7 @@ proc addCase(m: var Layout; ctx: Context; owner: Options;
       var anchored = false
       arm.empty = true
       for i in first ..< m.fields.len:
-        let f = m.fields[i]
+        template f: Field = m.fields[i]
         if f.opts.noRead and f.opts.noWrite: continue
         arm.empty = false
         if f.gate == arm.id and not f.opts.noRead and not f.opts.noWrite and
