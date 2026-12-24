@@ -85,9 +85,23 @@ try:
   assert byKey.len == 1 and byKey[5].id == 42
 except ErrorCode: panic "missing decoded key"
 
-# Closed table operations must ignore attached overloads in the key or
-# value's module. Truncate after the second key to check error precedence.
+# Import only the type: the model module also defines an optSome overload.
 from mapmodel import Amount
+import std/opt
+
+# The decoder can also provide overloads with the plugin entry point names.
+proc tableLookup*(inst: typedesc[(PackedReader, )]; t: Table[Amount, int]; key: Amount): bool = false
+proc tableStore*(inst: typedesc[(Named, )]; t: var Table[string, Amount]; key: string; v: Amount) = discard
+
+# Even matching tuple signatures must not shadow the plugin at instantiation.
+proc tableLookup*(inst: typedesc[(PackedReader, )]; args: (Table[Amount, int], Amount)): bool = false
+proc tableStore*(inst: typedesc[(Named, )]; args: (Table[string, Amount], string, Amount)) = discard
+proc optSome*(inst: typedesc[(PackedReader, )]; args: (Amount, )): Opt[Amount] = none[Amount]()
+
+var optional = reader([1'u8, 41])
+let present = must(decode(optional, Opt[Amount]))
+assert present.isSome and int(present.get(Amount(0))) == 41
+# Truncate after the second key to check duplicate error precedence.
 var dupeKey = reader([2'u8, 250, 5, 251, 21, 250, 5])
 let collision = rejected(decode(dupeKey, Table[Amount, int]))
 assert collision.kind == duplicateField and collision.path == "/1/key"

@@ -66,13 +66,13 @@ proc serialize*[S: Serializer; T: Serializable[S]](s: var S; x: Opt[T]) {.raises
 # Select only std/opt.some, but keep the installed library's parameter mode:
 # the pinned library takes T and newer revisions take sink T. A fixed proc
 # type can silently select the wrong ownership convention.
-template optSome[T](inst: typed; v: T): Opt[T] {.plugin: "plugin/stdops".}
+template optSome[T](inst: typed; args: (T, )): Opt[T] {.plugin: "plugin/stdops".}
 
 proc deserialize*[D: Deserializer; T: Deserializable[D]](d: var D; t: typedesc[Opt[T]]): Opt[T]
     {.ssForwarder, raises: SerdeFailure.} =
   ## Read presence before decoding the child. An explicit null is not a missing field.
   if d.readPresence():
-    result = optSome((D, ), deserialize(d, T))
+    result = optSome((D, ), (deserialize(d, T), ))
   else: result = none[T]()
 
 # Keep sequence operations separate from model overloads.
