@@ -94,14 +94,33 @@ nifmake-report nimsem=1 total=1'''
     def test_operations(self):
         with TemporaryDirectory() as tmp:
             paths = []
-            for i, op in enumerate(('keyLiteral', 'ssHasMarker', 'ssRegister', 'ssWriteBody')):
+            names = ('keyLiteral', 'ssHasMarker', 'ssRegister', 'ssWriteBody', 'ssBindExpr', 'ssCheckBinding')
+            for i, op in enumerate(names):
                 (Path(tmp) / f'{i}.in.nif').write_text(op)
                 path = Path(tmp) / f'{i}.out.nif'
                 path.write_bytes(b'abc')
                 paths.append(path)
             out = run.outputs(paths)
-            self.assertEqual([out[k] for k in ('key_literal', 'marker', 'derive', 'write', 'body_bytes')],
-                             [1, 1, 1, 1, 3])
+            cols = ('key_literal', 'marker', 'derive', 'write', 'body_bytes', 'binding', 'stdops')
+            self.assertEqual([out[k] for k in cols], [1, 1, 1, 1, 3, 2, 0])
+
+    def test_stdops(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'plugin.out.nif'
+            for name in ('optSome', 'tableLookup', 'tableStore'):
+                (Path(tmp) / 'plugin.in.nif').write_text(name)
+                for payload, column in [('needtypes', 'need'), ('deferexpansion', 'defer'), ('done', 'stdops')]:
+                    with self.subTest(name=name, payload=payload):
+                        path.write_text(payload)
+                        out = run.outputs([path])
+                        for key in ('need', 'defer', 'stdops', 'binding'):
+                            self.assertEqual(out[key], int(key == column), key)
+
+    def test_unknown_operation(self):
+        with TemporaryDirectory() as tmp:
+            (Path(tmp) / 'plugin.in.nif').write_text('newPluginOp')
+            with self.assertRaisesRegex(ValueError, 'Unrecognized plugin input'):
+                run.op(Path(tmp) / 'plugin.out.nif')
 
 
 class Samples(unittest.TestCase):
