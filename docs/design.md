@@ -224,8 +224,12 @@ resolved type for the overload. Only an `object` or `ref object` owns a
 layout. Aliases of the same type share one overload.
 
 Both paths identify the specializing module by the compiler's `CodecSite[T]`
-instance, not an import name. Internal requests carry the model as a tuple
-typedesc `(T,)` so model routines cannot intercept registration.
+instance, not an import name. Internal requests use structural tuples for
+both type witnesses `(T,)`, `(A,)` and the operands `(adapter, value)`.
+Neither the model nor the adapter can attach an overload to intercept the
+body plugin. The plugin extracts the original symbols without constructing
+a runtime tuple, so reads advance the same cursor and initialize `result`
+directly.
 
 The plugin requests semantic type declarations, including specialized
 ancestors and enum selectors. Nimony 0.6.5 can drop a field pragma during
