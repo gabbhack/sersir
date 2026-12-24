@@ -195,7 +195,10 @@ control does not measure runtime or link time.
 
 `run.py` and `runtime.py` write `meta.json` and `raw.csv`. Compile runs include
 tool hashes, command, machine, one row per timed compiler invocation and `logs/` with the
-original profiles. `summary.py` rejects missing or duplicate compile samples.
+original profiles. Both halves of a `--paired` compilation must come from the
+same invocation (matching `run_id` and ordered `pair` pins). Regenerate older
+paired metadata without an ID. Two standalone runs still support comparison
+with fixed adapters. All three source revisions are required. `summary.py` rejects missing or duplicate compile samples.
 `compare.py` checks compile settings, tools and adapter revisions or, for
 runtime pairs, repetitions, operations, checksums and allocation counts.
 Statistics: median, median absolute deviation (`mad`), minimum and maximum.
@@ -208,7 +211,7 @@ No trimming. Change = after / before − 1.
   `--report` alone omits stdlib jobs. `pluginbuild` includes nested validation
   and host compilation; plugin execution is inside `nimsem`.
 - `<tool>_mib`: maximum reported RSS for one command of that kind across
-  the outer DAGs (MiB, not cumulative). `rss_bound_mib` is the maximum
+  the outer DAGs (MiB, not cumulative; GiB converted at the precision reported by nifmake). `rss_bound_mib` is the maximum
   **upper bound** computed by nifmake from overlapping jobs, not an observed
   peak for the whole process tree. Zero means no peak was reported.
 - `new_out` / `out_bytes`: new or rewritten top-level plugin answers, not
