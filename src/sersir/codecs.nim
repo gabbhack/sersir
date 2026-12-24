@@ -34,13 +34,22 @@ proc serialize*[S: Serializer](s: var S; x: openArray[char]) {.raises: SerdeFail
   ## Borrow for this call. Never assume an arbitrary slice is pre-escaped.
   s.writeChars(x)
 
-proc writeBytes[S: Serializer](s: var S; x: openArray[byte]) {.raises: SerdeFailure.} =
+# Resolve the implementation before adapter/model overloads enter the call.
+# Arrays, including byte arrays, always emit elements; only the byte slice
+# and byte sequence overloads may select native binary framing.
+proc writeSequence[S: Serializer; T: Serializable[S]](s: var S; x: openArray[T]) {.raises: SerdeFailure.} =
   s.beginSeq(x.len)
-  for i, b in x:
+  for i, element in x:
     atPath($i):
       s.writeElement(ElementPosition(i))
-      serialize(s, b)
+      serialize(s, element)
   s.endSeq()
+
+type SeqWriter[S, T] = proc(s: var S; x: openArray[T]) {.nimcall, raises: SerdeFailure.}
+func sequenceWriter[S: Serializer; T: Serializable[S]](): SeqWriter[S, T] {.inline.} = writeSequence[S, T]
+
+proc writeBytes[S: Serializer](s: var S; x: openArray[byte]) {.raises: SerdeFailure.} =
+  sequenceWriter[S, byte]()(s, x)
 
 proc serialize*[S: Serializer](s: var S; x: openArray[byte]) {.raises: SerdeFailure.} =
   ## Borrow bytes for the call. Use native bytes if available, otherwise a sequence.
@@ -70,12 +79,7 @@ proc serialize*[S: Serializer](s: var S; x: seq[byte]) {.raises: SerdeFailure.} 
 
 proc serialize*[S: Serializer; T: Serializable[S]](s: var S; x: seq[T]) {.raises: SerdeFailure.} =
   ## Write the exact sequence length and elements. A `seq[byte]` prefers native bytes.
-  s.beginSeq(seqLen(x))
-  for i, element in x:
-    atPath($i):
-      s.writeElement(ElementPosition(i))
-      serialize(s, element)
-  s.endSeq()
+  sequenceWriter[S, T]()(s, seqView(x))
 
 # Resolve add before a model-owned T participates in overload lookup.
 # A sink takes ownership of the fresh item; grow would duplicate it.
@@ -159,14 +163,7 @@ proc finishFixed(more: bool; index: int) {.inline, raises: SerdeFailure.} =
 proc serialize*[S: Serializer; N: static[int]; T: Serializable[S]](s: var S; x: array[N, T])
     {.raises: SerdeFailure.} =
   ## Write a sequence of exactly `N` elements, including for a byte array.
-  s.beginSeq(N)
-  var i = 0
-  while i < N:
-    atPath($i):
-      s.writeElement(ElementPosition(i))
-      serialize(s, x[i])
-    inc i
-  s.endSeq()
+  sequenceWriter[S, T]()(s, x)
 
 proc deserialize*[D: Deserializer; N: static[int]; T: Deserializable[D] and HasDefault](d: var D;
     t: typedesc[array[N, T]]): array[N, T] {.raises: SerdeFailure.} =
