@@ -155,9 +155,11 @@ template untagged*() {.pragma.}
 # of this type is constructed.
 type CodecSite*[T] = object
 
-template ssWriteBody*[T](model: typedesc[T]; site: static[string]; context, adapter, value, adapterType: typed)
+template ssWriteBody*[T, A](model: typedesc[(T, )]; site: static[string]; context: typedesc[CodecSite[T]];
+    operands: (A, T); adapterType: typedesc[(A, )])
     {.plugin: "derivecodec".}
-template ssReadBody*[T](model: typedesc[T]; site: static[string]; context, adapter, value, adapterType: typed)
+template ssReadBody*[T, A](model: typedesc[(T, )]; site: static[string]; context: typedesc[CodecSite[T]];
+    operands: (A, T); adapterType: typedesc[(A, )])
     {.plugin: "derivecodec".}
 template ssHasMarker*(candidate: typed; marker: untyped): bool {.plugin: "derivecodec".}
 template ssCheckBinding*(owner, label: static[string]; candidate: typed; head: varargs[typed])

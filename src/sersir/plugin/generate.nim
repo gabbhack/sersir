@@ -1036,14 +1036,14 @@ proc register*(dest: var NifBuilder; arg: NifCursor; siteInfo: LineInfo; decl, t
     c.base = 2
     c.line(0, "proc serialize*[ssAdapter: Serializer" & params &
         "](ssWriter: var ssAdapter; ssObj: " & typ & ")" & body)
-    c.line(2, "ssWriteBody((" & typ & ",), " & site & ", CodecSite[" & typ & "], ssWriter, ssObj, (ssAdapter, ))")
+    c.line(2, "ssWriteBody((" & typ & ",), " & site & ", CodecSite[" & typ & "], (ssWriter, ssObj), (ssAdapter, ))")
     c.base = 0
   if reading:
     c.guard(model, target, source, refs, "deserialize")
     c.base = 2
     c.line(0, "proc deserialize*[ssAdapter: Deserializer" & params &
         "](ssReader: var ssAdapter; ssType: typedesc[" & typ & "]): " & typ & body)
-    c.line(2, "ssReadBody((" & typ & ",), " & site & ", CodecSite[" & typ & "], ssReader, result, (ssAdapter, ))")
+    c.line(2, "ssReadBody((" & typ & ",), " & site & ", CodecSite[" & typ & "], (ssReader, result), (ssAdapter, ))")
     c.base = 0
   let code = parseStmt(c.text, model.info)
   if code.stmtKind == StmtsS:
