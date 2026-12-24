@@ -22,6 +22,9 @@ type Counts = Table[int, seq[int]]
 proc writeMap*(w: var PackedWriter; xs: Counts) = panic "writeMap"
 proc readMap*(d: var PackedReader; t: typedesc[Counts]): Counts = panic "readMap"
 proc readKey*(d: var PackedReader; xs: Counts): int = panic "readKey"
+proc contains*[K, V](t: Counts; k: int): bool = false
+proc contains*(t: Counts; k: int): bool = false
+proc hasKeyOrPut*(t: var Counts; k: int; v: seq[int]): bool = true
 var counts = initTable[int, seq[int]]()
 counts[5] = @[1, 2]
 var w = default(PackedWriter)
@@ -62,3 +65,22 @@ var wrappedWriter = default(PackedWriter)
 assert must(encode(wrappedWriter, WrappedCounts(counts))) == buf
 var wrappedReader = reader(buf)
 assert Counts(must(decode(wrappedReader, WrappedCounts))).getOrDefault(5, @[]) == @[1, 2]
+
+# Decoding into either kind of table transfers ownership to std/tables.
+import named
+
+type Ticket = object
+  id: int
+proc `=copy`(dest: var Ticket; src: Ticket) {.error.}
+proc `=dup`(src: Ticket): Ticket {.error.}
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[Ticket]): Ticket {.raises: SerdeFailure.} =
+  Ticket(id: int(d.readInt()))
+
+var namedInput = script(@["a", "b"], @[12, 13])
+let byName = must(decode(namedInput, Table[string, Ticket]))
+var mapInput = reader([1'u8, 250, 5, 251, 42, 252])
+let byKey = must(decode(mapInput, Table[int, Ticket]))
+try:
+  assert byName.len == 2 and byName["a"].id == 12 and byName["b"].id == 13
+  assert byKey.len == 1 and byKey[5].id == 42
+except ErrorCode: panic "missing decoded key"

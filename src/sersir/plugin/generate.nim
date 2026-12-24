@@ -207,10 +207,9 @@ proc hook(c: var Code; n: NifCursor; opts: Options; role: string): string =
 func gate(id: GateId; prefix = "ssGate"): string =
   if id == Shared: "true" else: prefix & $id
 
-proc dot(tree: var NifBuilder; m: Layout; f: Field; base = default(NifCursor); root = "ssObj") =
+proc dot(tree: var NifBuilder; m: Layout; f: Field; root: SymId) =
   tree.withTree DotX, f.decl.name.info:
-    if base.hasMore: tree.addSubtree base
-    elif f.parent == RootRecord: tree.addIdent root
+    if f.parent == RootRecord: tree.addSymUse(root, f.decl.name.info)
     else: tree.dot(m, m.records[f.parent].field, root = root)
     if f.opts.owner == "" and not (f.role == Payload and f.decl.exported.kind != DotToken):
       tree.addIdent f.name
@@ -222,8 +221,8 @@ proc dot(tree: var NifBuilder; m: Layout; f: Field; base = default(NifCursor); r
 
 proc access(c: var Code; m: Layout; f: Field; root = "ssObj"): string =
   var tree = createTree()
-  tree.dot(m, f, root = root)
-  result = c.slot(snapshot(tree), skeleton = true)
+  tree.dot(m, f, c.locals.getOrQuit(root))
+  result = c.slot(snapshot(tree))
 
 func tagPrefix(m: Layout): bool = m.choices.len != 0 and not m.namedOnly
 
@@ -367,14 +366,14 @@ proc cycleGuard(c: var Code; path: ForwardPath; m: Layout; writing: bool): strin
       var access = createTree()
       access.withTree DotX, f.decl.name.info:
         if receiver.hasMore: access.addSubtree receiver
-        else: access.addIdent "ssObj"
+        else: access.addSymUse(c.locals.getOrQuit("ssObj"), f.decl.name.info)
         if f.owner == "": access.addIdent f.name
         else:
           access.addSymUse(f.decl.name.symId, f.decl.name.info)
           access.addIntLit f.depth
           access.addStrLit f.owner
       receiver = snapshot(access)
-      call = "serialize(ssWriter, " & c.slot(receiver, skeleton = true) & ")"
+      call = "serialize(ssWriter, " & c.slot(receiver) & ")"
     else:
       call = "deserialize(ssReader, " & c.slot(f.decl.typ) & ")"
     test.add "(when ssHasMarker(" & call & ", ssForwarderMarker): "
