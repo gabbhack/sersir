@@ -13,7 +13,7 @@ in effect.
 |---|---|---|
 | Application model | `sersir` | [Registration](../README.md#model-defaults), [annotations](annotations.md), [layouts](models.md) and [conversions](conversions.md) |
 | Manual codec | `sersir/core` | `serialize` and `deserialize` handle one value. `encode` and `decode` finish one message. |
-| Format adapter | `sersir/protocol` | [Protocol 2](design.md#compatibility-boundary), diagnostics and [decode limits](limits.md) |
+| Format adapter | `sersir/protocol` | [Protocol 3](design.md#compatibility-boundary), diagnostics and [decode limits](limits.md) |
 | Optional capability | `sersir/maps`, `sersir/series`, `sersir/keys` | Native maps, incremental sequences and static key matching |
 | Adapter tests | `sersir/conformance` | [Independent reader and writer checks](conformance.md) |
 
@@ -25,7 +25,29 @@ no format imports. Keep `sersir_json/io` for streams and
 |---|---|---|---|
 | [JSON](https://github.com/gabbhack/sersir_json) | `fromJson(input, T)` | `toJson(value)` | `toJsonInto(output, value)` |
 | [MessagePack](https://github.com/gabbhack/sersir_msgpack) | `fromMsgPack(input, T)` | `toMsgPack(value)` | `toMsgPackInto(output, value)` |
-| [Sersir Postcard](https://github.com/gabbhack/sersir_postcard) | `fromPostcard(input, T)` | `toPostcard(value)` | Use the returned bytes |
+| [Sersir Postcard](https://github.com/gabbhack/sersir_postcard) | `fromPostcard(input, T)` | `toPostcard(value)` | `toPostcardInto(output, value)` |
+
+### Moving from Protocol 2 to 3
+
+Update core and adapter checkouts together. This is a source break, not a
+new wire format. Model entry points stay the same. In hand-written adapters:
+
+1. Replace raw event indices with `RecordPosition`, `ElementPosition` or
+   `PairPosition` as appropriate. Record widths and write counts stay `int`.
+   Return `ContainerSize` from `openSeq` and `openMap`, passing it back through
+   `nextElement` / `nextKey`. Replace `-1` with `UnknownCount()`.
+2. Use `ByIndex(index: RecordPosition(i))` only for positional records.
+   Optional named hooks return `KnownKey` / `PlanMatch`; use `SpellingId`
+   only with sorted spellings. Remove the planned lookup's out parameter.
+   See [key matching](design.md#generated-key-dispatch) for all cases.
+3. Pass live readers and writers as `var`, never as snapshots. Use one fresh
+   reader per attempt and a separate output buffer for `*Into`.
+4. Check [annotation binding](annotations.md#hooks). Write factory calls
+   explicitly, e.g. `defaultValue: initial[int]()`. Qualify `system.default`
+   when a model defines its own `default`. Supply `deserializeWith(read[int])`
+   for an explicit specialization: the generated call takes just the reader.
+5. Check `SersirProtocolVersion == 3` and run the [adapter suite](conformance.md).
+   Keep wire fixtures for signedness, optional values and native bytes.
 
 ### What stays compatible
 
@@ -34,7 +56,7 @@ no format imports. Keep `sersir_json/io` for streams and
   add opt-in capabilities and annotations. Breaking public changes require
   a major version and instructions for updating clients. Recompile clients
   together. There is no binary ABI guarantee.
-- Protocol 2 has its own version. Existing adapter concepts, events, call
+- Protocol 3 has its own version. Existing adapter concepts, events, call
   order and fallback behavior remain valid. A new required event or changed
   meaning requires a protocol bump. The protocol number never appears on
   the wire.
