@@ -10,21 +10,54 @@ type
     where*: LineInfo
   NameStyle = enum
     Unchanged, CamelCase, CobolCase, KebabCase, PascalCase, PathCase, SnakeCase, PlainCase, TrainCase, UpperSnakeCase
+  MissingKind* = enum
+    Required, ImplicitDefault, ExplicitDefault
+  MissingPolicy* = object
+    case kind*: MissingKind
+    of ExplicitDefault: expression*: NifCursor
+    else: discard
+  UnknownKind* = enum
+    IgnoreExtras, RejectExtras, ReportExtras
+  UnknownPolicy* = object
+    case kind*: UnknownKind
+    of ReportExtras: callback*: NifCursor
+    else: discard
+  ReadConversion* = object
+    case enabled*: bool
+    of true:
+      wire*, hook*: NifCursor
+      fallible*: bool
+    else: discard
+  WriteConversion* = object
+    case enabled*: bool
+    of true:
+      hook*: NifCursor
+      fallible*: bool
+    else: discard
+  TagKind* = enum
+    ExternalTag, InferTag, InternalTag, AdjacentTag
+  TagLayout* = object
+    case kind*: TagKind
+    of ExternalTag, InferTag: discard
+    of InternalTag: internal*: string
+    of AdjacentTag: tag*, content*: string
   Options* = object
     writeName, readName, origin: string
     style: NameStyle
     owner*, source*, label*: string
-    tag*, content*: string
+    tagging*: TagLayout
     transparent*: bool
     flatten: bool
     generic, instance: NifCursor
     depth*: int
     renameWrite, renameRead, privateWrite, privateRead, reading: bool
     aliases: seq[string]
-    strict*, noWrite*, noRead*, hasDefault*, untagged*: bool
-    validator*, wire*, fromHook*, intoHook*: NifCursor
-    tryRead*, tryWrite*: bool
-    fallback*, predicate*, writer*, reader*, codec*, unknown*: NifCursor
+    noWrite*, noRead*: bool
+    missing*: MissingPolicy
+    extras*: UnknownPolicy
+    input*: ReadConversion
+    output*: WriteConversion
+    validator*, predicate*, writer*, reader*, codec*: NifCursor
   FieldRole* = enum
     Ordinary, Discriminator, Payload
   Field* = object
@@ -80,6 +113,17 @@ proc `=copy`(dest: var Arm; src: Arm) {.error.}
 proc `=dup`(src: Arm): Arm {.error.}
 proc `=copy`(dest: var Schema; src: Schema) {.error.}
 proc `=dup`(src: Schema): Schema {.error.}
+
+func hasDefault*(opts: Options): bool = opts.missing.kind != Required
+func untagged*(opts: Options): bool = opts.tagging.kind == InferTag
+func tag*(opts: Options): string =
+  case opts.tagging.kind
+  of AdjacentTag: result = opts.tagging.tag
+  of InternalTag: result = opts.tagging.internal
+  of InferTag, ExternalTag: result = ""
+func content*(opts: Options): string =
+  if opts.tagging.kind == AdjacentTag: result = opts.tagging.content
+  else: result = ""
 
 proc bad*(n: NifCursor; msg: string) {.raises: SchemaError, noreturn.} =
   raise SchemaError(msg: "sersir: " & msg, where: n.info)
@@ -164,6 +208,11 @@ proc sourceModule*(decl: TypeDecl): string =
     result = moduleId(decl.name.symText)
 
 proc options(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""): Options {.raises: SchemaError.} =
+  var tagName = ""
+  var contentName = ""
+  var infer = false
+  var deny = false
+  var report = default(NifCursor)
   let label = if onType: name else: owner & "." & name
   result = Options(origin: origin, label: label)
   template invalid(where: NifCursor; message: string) = bad(where, message & " on " & label)
@@ -213,19 +262,16 @@ proc options(pragmas: NifCursor; name, origin: string; onType: bool; owner = "")
     case key
     of "validate": result.validator = args[0]
     of "fromWire", "tryFrom":
-      if result.fromHook.hasMore: invalid(p, "conflicting read conversions")
-      result.wire = args[0]
-      result.fromHook = args[1]
-      result.tryRead = key == "tryFrom"
+      if result.input.enabled: invalid(p, "conflicting read conversions")
+      result.input = ReadConversion(enabled: true, wire: args[0], hook: args[1], fallible: key == "tryFrom")
     of "into", "tryInto":
-      if result.intoHook.hasMore: invalid(p, "conflicting write conversions")
-      result.intoHook = args[0]
-      result.tryWrite = key == "tryInto"
+      if result.output.enabled: invalid(p, "conflicting write conversions")
+      result.output = WriteConversion(enabled: true, hook: args[0], fallible: key == "tryInto")
     of "transparent": result.transparent = true
     of "tag", "content":
       if args[0].kind != StrLit or args[0].stringValue == "": invalid(p, key & " requires a nonempty string literal")
-      if key == "tag": result.tag = args[0].stringValue
-      else: result.content = args[0].stringValue
+      if key == "tag": tagName = args[0].stringValue
+      else: contentName = args[0].stringValue
     of "flatten":
       if nodes.len != 1: invalid(p, "flatten excludes other field annotations")
       result.flatten = true
@@ -256,31 +302,36 @@ proc options(pragmas: NifCursor; name, origin: string; onType: bool; owner = "")
     of "serializeWith": result.writer = args[0]
     of "deserializeWith": result.reader = args[0]
     of "deserWith": result.codec = args[0]
-    of "denyUnknownFields": result.strict = true
-    of "onUnknownKeys": result.unknown = args[0]
+    of "denyUnknownFields": deny = true
+    of "onUnknownKeys": report = args[0]
     of "defaultValue":
-      result.hasDefault = true
-      if args.len == 1: result.fallback = args[0]
+      if args.len == 1: result.missing = MissingPolicy(kind: ExplicitDefault, expression: args[0])
+      else: result.missing = MissingPolicy(kind: ImplicitDefault)
     of "untagged":
       if not onType and nodes.len != 1: invalid(p, "untagged excludes other tag annotations")
-      result.untagged = true
+      infer = true
     else: invalid(p, "unknown pragma " & key)
-  if result.content != "":
-    if result.tag == "": invalid(pragmas, "content requires tag")
-    if result.tag == result.content: invalid(pragmas, "tag and content require distinct keys")
-  if result.untagged and result.tag != "": invalid(pragmas, "untagged conflicts with tag")
-  if result.fromHook.hasMore and (result.noRead or result.reader.hasMore or result.codec.hasMore):
+  if contentName != "":
+    if tagName == "": invalid(pragmas, "content requires tag")
+    if tagName == contentName: invalid(pragmas, "tag and content require distinct keys")
+  if infer and tagName != "": invalid(pragmas, "untagged conflicts with tag")
+  if result.input.enabled and (result.noRead or result.reader.hasMore or result.codec.hasMore):
     invalid(pragmas, "read conversion conflicts with read hook or skip")
-  if result.intoHook.hasMore and (result.noWrite or result.writer.hasMore or result.codec.hasMore):
+  if result.output.enabled and (result.noWrite or result.writer.hasMore or result.codec.hasMore):
     invalid(pragmas, "write conversion conflicts with write hook or skip")
-  if onType and (result.fromHook.hasMore or result.intoHook.hasMore) and
-      (result.transparent or result.strict or result.unknown.hasMore or result.style != Unchanged or
-       result.privateRead or result.privateWrite or result.hasDefault or result.untagged or result.tag != ""):
+  if onType and (result.input.enabled or result.output.enabled) and
+      (result.transparent or deny or report.hasMore or result.style != Unchanged or
+       result.privateRead or result.privateWrite or result.hasDefault or infer or tagName != ""):
     invalid(pragmas, "model conversions exclude record options")
-  if result.transparent and (result.strict or result.unknown.hasMore or result.style != Unchanged):
+  if result.transparent and (deny or report.hasMore or result.style != Unchanged):
     invalid(pragmas, "transparent has no keys; remove record naming and unknown-key options")
-  if result.strict and result.unknown.hasMore:
+  if deny and report.hasMore:
     bad(pragmas, "conflicting annotations on " & name & ": denyUnknownFields cannot be combined with onUnknownKeys")
+  if deny: result.extras = UnknownPolicy(kind: RejectExtras)
+  elif report.hasMore: result.extras = UnknownPolicy(kind: ReportExtras, callback: report)
+  if infer: result.tagging = TagLayout(kind: InferTag)
+  elif contentName != "": result.tagging = TagLayout(kind: AdjacentTag, tag: tagName, content: contentName)
+  elif tagName != "": result.tagging = TagLayout(kind: InternalTag, internal: tagName)
   if result.renameRead and result.aliases.len != 0:
     invalid(pragmas, "aliases conflicts with renameDeserialize or renamed")
   if result.codec.hasMore and (result.writer.hasMore or result.reader.hasMore):
@@ -290,7 +341,7 @@ proc checkAlias*(alias: TypeDecl; origin: string; isRef: bool) {.raises: SchemaE
   let name = spelling(alias.name)
   let opts = options(alias.pragmas, name, origin, true)
   if opts.tag != "" or opts.untagged: bad(alias.pragmas, "sum layout on alias " & name & "; annotate the target object")
-  if opts.validator.hasMore or opts.fromHook.hasMore or opts.intoHook.hasMore:
+  if opts.validator.hasMore or opts.input.enabled or opts.output.enabled:
     bad(alias.pragmas, "annotate the target object of " & name)
   if opts.transparent:
     if isRef:
@@ -364,16 +415,17 @@ proc specialize(opts: var Options; generic, instance: NifCursor) =
       var tree = createTree()
       tree.specialize(expr, parameters, instance)
       expr = snapshot(tree)
-  substitute(opts.fallback)
-  substitute(opts.unknown)
+  if opts.missing.kind == ExplicitDefault: substitute(opts.missing.expression)
+  if opts.extras.kind == ReportExtras: substitute(opts.extras.callback)
   substitute(opts.writer)
   substitute(opts.reader)
   substitute(opts.predicate)
   substitute(opts.codec)
   substitute(opts.validator)
-  substitute(opts.wire)
-  substitute(opts.fromHook)
-  substitute(opts.intoHook)
+  if opts.input.enabled:
+    substitute(opts.input.wire)
+    substitute(opts.input.hook)
+  if opts.output.enabled: substitute(opts.output.hook)
 
 type
   Part = object
@@ -451,17 +503,15 @@ proc expandRecord(m: var Layout; ctx: Context; field: sink Field) {.raises: Sche
   template child: Options = parts[^1].owner
   for part in parts:
     if part.owner.validator.hasMore: bad(loc, "cannot flatten a validated model on " & label)
-  if child.fromHook.hasMore or child.intoHook.hasMore:
+  if child.input.enabled or child.output.enabled:
     bad(loc, "cannot flatten a converted model on " & label)
   if child.transparent: bad(loc, "cannot flatten a transparent wrapper on " & label)
   for part in parts:
-    var owner = part.owner
-    owner.label = label
     var item = part.body.firstChild
     skip item
     while item.hasMore:
       if item.stmtKind == CaseS: bad(loc, "cannot flatten an optional or variant record on " & label)
-      m.addField(ctx, owner, item, gate, Ordinary, parent = parent)
+      m.addField(ctx, part.owner, item, gate, Ordinary, parent = parent)
       skip item
 
 proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: GateId;
@@ -470,7 +520,8 @@ proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: G
   if n.otherKind notin {FldU, GfldU}: bad(n, "expected a field")
   let decl = n.asLocal
   let name = spelling(decl.name)
-  var o = options(decl.annotations(owner.generic), name, owner.origin, false, owner.label)
+  let prefix = if parent == RootRecord: owner.label else: m.records[parent].field.opts.label
+  var o = options(decl.annotations(owner.generic), name, owner.origin, false, prefix)
   o.specialize(owner.generic, owner.instance)
   o.source = owner.source
   if decl.exported.kind == DotToken:
@@ -485,7 +536,7 @@ proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: G
             "; use an accessible value record, not opaque storage")
       bad(n, "private field " & o.label & "; register the model in its declaring module or export the field")
   o.depth = owner.depth
-  if (o.fromHook.hasMore and o.noRead) or (o.intoHook.hasMore and o.noWrite):
+  if (o.input.enabled and o.noRead) or (o.output.enabled and o.noWrite):
     bad(n, "conversion on excluded field " & o.label)
   if o.validator.hasMore and o.noRead and o.noWrite:
     bad(n, "validate on excluded field " & o.label)
@@ -503,8 +554,7 @@ proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: G
     if o.hasDefault and not o.noRead:
       bad(n, "transparent input is never missing; defaultValue requires an excluded field on " & o.label)
   if not o.hasDefault and not discriminator and not o.flatten:
-    o.hasDefault = owner.hasDefault
-    o.fallback = owner.fallback
+    o.missing = owner.missing
   let normal = restyle(name, owner.style)
   let output = if o.renameWrite: o.writeName else: normal
   var inputs: seq[string] = @[]
@@ -655,11 +705,11 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
   let ctx = Context(declarations: declarations, origin: origin, direction: direction, registration: registration)
   let parts = ctx.parts(hierarchy)
   result.opts = parts[^1].owner
-  let customSum = result.opts.tag != "" or result.opts.untagged
+  let customSum = result.opts.tagging.kind != ExternalTag
   for part in parts:
     if part.owner.validator.hasMore: result.validators.add part.owner
-  if (result.opts.reading and result.opts.fromHook.hasMore) or
-      (not result.opts.reading and result.opts.intoHook.hasMore):
+  if (result.opts.reading and result.opts.input.enabled) or
+      (not result.opts.reading and result.opts.output.enabled):
     for part in parts: checkConverted(part.body, part.owner)
     return
   var sum = default(NifCursor)
@@ -702,7 +752,7 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
       for ctor in arm.firstChild.children:
         let branch = layout(parts, ctx, ctor, payload)
         let tag = result.opts.tag
-        if tag != "" and result.opts.content == "":
+        if result.opts.tagging.kind == InternalTag:
           for f in branch.fields:
             if tag in f.inputs or (not f.opts.noWrite and tag == f.output):
               bad(f.decl.name, "internal tag conflicts with field " & f.opts.label & ": " & tag)
@@ -716,13 +766,26 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
       for decl in hierarchy: decl.requireRecord("flatten")
       break
 
-proc forwardedField*(model, defs: NifCursor; hierarchy: seq[TypeDecl]; origin, direction: string): Field =
+type ForwardStep* = object
+  ## Only the access path and the type participate in the recursion check.
+  decl*: Local
+  name*, label*, owner*: string
+  depth*: int
+
+func step*(f: Field; reading: bool): ForwardStep =
+  if f.opts.codec.hasMore: return ForwardStep()
+  if reading:
+    if f.opts.reader.hasMore or f.opts.input.enabled: return ForwardStep()
+  elif f.opts.writer.hasMore or f.opts.output.enabled: return ForwardStep()
+  result = ForwardStep(decl: f.decl, name: f.name, label: f.opts.label, owner: f.opts.owner, depth: f.opts.depth)
+
+proc forwardedField*(model, defs: NifCursor; hierarchy: seq[TypeDecl]; origin, direction: string): ForwardStep =
   # This is a potential edge, not a request to derive the next type. A
   # custom overload can own it instead. Leave diagnostics to its own body.
-  result = Field()
+  result = ForwardStep()
   let decl = hierarchy[0]
   try:
     if not options(decl.pragmas, spelling(decl.name), origin, true).transparent: return
     let next = analyze(model, defs, hierarchy, origin, direction, "")
-    result = next.layouts[RootLayout].fields[next.participant]
+    result = next.layouts[RootLayout].fields[next.participant].step(next.opts.reading)
   except SchemaError: discard

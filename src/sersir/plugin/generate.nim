@@ -226,10 +226,10 @@ proc select(c: var Code; choice: Choice; selector: string; indent: int; prefix =
     c.line(indent, "of " & labels.join(", ") & ": " & gate(arm.id, prefix) & " = true")
 
 proc conversion(c: var Code; opts: Options; value: string; reading: bool): string =
-  let fallible = if reading: opts.tryRead else: opts.tryWrite
+  let fallible = if reading: opts.input.fallible else: opts.output.fallible
   let role = if reading: (if fallible: "tryFrom" else: "fromWire")
              else: (if fallible: "tryInto" else: "into")
-  let op = c.hook((if reading: opts.fromHook else: opts.intoHook), opts, role)
+  let op = c.hook((if reading: opts.input.hook else: opts.output.hook), opts, role)
   if fallible: result = op & "(" & value & ")"
   else: result = "convertValue(" & op & ")(" & value & ")"
 
@@ -256,7 +256,7 @@ proc validateValue(c: var Code; opts: Options; value: string; indent: int) =
 proc writeValue(c: var Code; m: Layout; f: Field; indent: int) =
   let v = c.access(m, f)
   c.validateValue(f.opts, v, indent)
-  if f.opts.intoHook.hasMore:
+  if f.opts.output.enabled:
     let call = c.convertedOutput(f.opts, v, m.transparent)
     c.line(indent, call)
   elif f.opts.codec.hasMore:
@@ -356,7 +356,14 @@ proc cycleGuard(c: var Code; path: ForwardPath; m: Layout; writing: bool): strin
     var call: string
     if writing:
       var access = createTree()
-      access.dot(m, f, receiver)
+      access.withTree DotX, f.decl.name.info:
+        if receiver.hasMore: access.addSubtree receiver
+        else: access.addIdent "ssObj"
+        if f.owner == "": access.addIdent f.name
+        else:
+          access.addSymUse(f.decl.name.symId, f.decl.name.info)
+          access.addIntLit f.depth
+          access.addStrLit f.owner
       receiver = snapshot(access)
       call = "serialize(ssWriter, " & c.slot(receiver, skeleton = true) & ")"
     else:
@@ -368,9 +375,9 @@ proc cycleGuard(c: var Code; path: ForwardPath; m: Layout; writing: bool): strin
   else: test.add "true"
   test.add repeat(" else: false)", path.steps.len)
   if path.optional: return test
-  template first: Field = path.steps[0]
+  template first: ForwardStep = path.steps[0]
   let direction = if writing: "serialize" else: "deserialize"
-  let msg = c.literal("sersir: transparent cannot forward to itself on " & first.opts.label & " (" & direction & " cycle)")
+  let msg = c.literal("sersir: transparent cannot forward to itself on " & first.label & " (" & direction & " cycle)")
   c.line(2, c.slot(parseStmt("when " & test & ": {.error: " & msg & ".}", first.decl.name.info), skeleton = true))
   result = ""
 
@@ -386,12 +393,12 @@ proc emitWriter(c: var Code; schema: Schema; path: ForwardPath) =
   # Match the resolved enum symbol. A binding pattern re-resolves the label
   # by name and fails if a client imports the type without its constructors.
   # Guard every payload read with the exact branch declaring the field.
-  let tagged = schema.opts.tag != ""
+  let tagged = schema.opts.tagging.kind in {InternalTag, AdjacentTag}
   if tagged: c.line(2, "requireNamed(ssWriter)")
   c.line(2, "case ssObj")
   for index, m in schema.layouts:
     c.line(2, "of " & c.slot(m.ctor) & ":")
-    if tagged and schema.opts.content == "":
+    if schema.opts.tagging.kind == InternalTag:
       c.indented(2):
         c.writeRecord(m, c.literal(schema.opts.tag))
       continue
@@ -559,7 +566,7 @@ proc plan(m: Layout): ReadPlan =
   var groups: seq[Pool[GroupOffset, FieldId]] = @[]
   for i, f in m.fields:
     result.locations.add Storage(grouped: false)
-    if f.opts.reader.hasMore or f.opts.codec.hasMore or f.opts.fromHook.hasMore or f.opts.validator.hasMore: continue
+    if f.opts.reader.hasMore or f.opts.codec.hasMore or f.opts.input.enabled or f.opts.validator.hasMore: continue
     let key = scalarKey(f.decl.typ)
     if key == "": continue
     let j = keys.find(key)
@@ -596,7 +603,7 @@ proc readValue(c: var Code; f: Field; dest: string; indent: int; guard = "") =
   let direct = dest == ""
   let store = if direct: "let ssInner: " & typ & " = " else: dest & " = " & slot
   let close = if direct: "" else: ")"
-  if f.opts.fromHook.hasMore:
+  if f.opts.input.enabled:
     let expr = c.convertedInput(f.opts, direct)
     c.line(indent, store & expr & close)
   elif f.opts.codec.hasMore:
@@ -672,14 +679,14 @@ proc emitRead(c: var Code; schema: Schema; m: Layout; p: ReadPlan) =
     else: c.readValue(f, value(i), 8)
   let indent = if m.fields.len == 0: 6 else: 8
   if m.fields.len != 0: c.line(6, "else:")
-  if schema.opts.tag != "" and schema.opts.content == "":
+  if schema.opts.tagging.kind == InternalTag:
     c.line(indent, "case ssPath")
     c.line(indent, "of " & c.literal(schema.opts.tag) & ": reject(duplicateField, \"duplicate tag\")")
     c.line(indent, "else: discard")
-  if schema.opts.unknown.hasMore:
-    let callback = c.hook(schema.opts.unknown, schema.opts, "onUnknownKeys") & "(" & c.literal(schema.name) & ", ssPath)"
+  if schema.opts.extras.kind == ReportExtras:
+    let callback = c.hook(schema.opts.extras.callback, schema.opts, "onUnknownKeys") & "(" & c.literal(schema.name) & ", ssPath)"
     c.line(indent, callback)
-  if schema.opts.strict: c.line(indent, "reject(unknownField, \"unknown field\")")
+  if schema.opts.extras.kind == RejectExtras: c.line(indent, "reject(unknownField, \"unknown field\")")
   else: c.line(indent, "ignoreValue(ssReader)")
   c.line(4, "inc ssIndex")
 
@@ -689,10 +696,10 @@ proc fieldValue(c: var Code; f: Field; i: FieldId; indent: int; staged = ""): st
     let typ = c.slot(f.decl.typ)
     let slot = "filled[" & typ & "]("
     var fallback = ""
-    if not f.opts.fallback.hasMore:
+    if f.opts.missing.kind != ExplicitDefault:
       fallback = c.slot(c.bindings.implicitDefault(f))
     else:
-      fallback = c.slot(c.bindings.defaultExpr(f.opts.fallback, f.opts))
+      fallback = c.slot(c.bindings.defaultExpr(f.opts.missing.expression, f.opts))
     # Ignored inputs keep just a presence bit. Construct their own default
     # only for the selected branch, never from the discarded wire value.
     if f.opts.noRead: return fallback
@@ -899,7 +906,7 @@ proc readRecord(c: var Code; schema: Schema; m: Layout; model: string) =
         c.line(2, "var " & value(i) & " = emptySlot(" & c.slot(f.decl.typ) & ")")
       inc count
   if m.tagPrefix: c.readPrefix(m, count)
-  let internal = schema.opts.tag != "" and schema.opts.content == ""
+  let internal = schema.opts.tagging.kind == InternalTag
   if internal:
     c.line(2, "var ssIndex = 1")
   else:
@@ -907,7 +914,7 @@ proc readRecord(c: var Code; schema: Schema; m: Layout; model: string) =
     c.line(2, "var ssIndex = 0")
   let spellings = c.emitKeyTable(m)
   c.line(2, "while true:")
-  c.emitKey(m, count, spellings, not (internal or schema.opts.strict or schema.opts.unknown.hasMore))
+  c.emitKey(m, count, spellings, not internal and schema.opts.extras.kind == IgnoreExtras)
   c.emitRead(schema, m, p)
   c.line(2, "ssReader.closeRecord()")
   if p.batch: c.constructBatch(m, model, p)
@@ -931,8 +938,8 @@ proc emitReader(c: var Code; schema: Schema; path: ForwardPath) =
     return
   var names = default(Pool[LayoutId, string])
   for m in schema.layouts: names.add c.literal(m.wire)
-  let tagged = schema.opts.tag != ""
-  let adjacent = schema.opts.content != ""
+  let tagged = schema.opts.tagging.kind in {InternalTag, AdjacentTag}
+  let adjacent = schema.opts.tagging.kind == AdjacentTag
   let tag = c.literal(schema.opts.tag)
   let content = c.literal(schema.opts.content)
   if tagged:
@@ -959,11 +966,11 @@ proc generate*(dest: var NifBuilder; m: Schema; writing: bool; client: string; p
   code.locals[if writing: "ssObj" else: "result"] = value
   if writing:
     for opts in m.validators: code.validateValue(opts, "ssObj", 2)
-    if m.opts.intoHook.hasMore:
+    if m.opts.output.enabled:
       code.line(2, code.convertedOutput(m.opts, "ssObj", true))
     else: code.emitWriter(m, path)
   else:
-    if m.opts.fromHook.hasMore:
+    if m.opts.input.enabled:
       code.line(2, "result = " & code.convertedInput(m.opts, true))
     else: code.emitReader(m, path)
     for opts in m.validators: code.validateValue(opts, "result", 2)
