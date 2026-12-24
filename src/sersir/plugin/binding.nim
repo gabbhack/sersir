@@ -622,7 +622,7 @@ proc hook*(c: var Bindings; node: NifCursor; opts: Options; role: string): NifCu
     c.checks.verify(c.anchor, result, "[]", role & " on " & s.label)
 
 proc wireType*(c: var Bindings; opts: Options): NifCursor =
-  c.expression(opts.wire, c.scope(opts.fromHook, opts, "wire type"))
+  c.expression(opts.input.wire, c.scope(opts.input.hook, opts, "wire type"))
 
 proc defaultExpr*(c: var Bindings; n: NifCursor; opts: Options): NifCursor =
   c.expression(n, c.scope(n, opts, "defaultValue"))
