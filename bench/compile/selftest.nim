@@ -107,7 +107,7 @@ proc samples() {.raises.} =
   require initial.len == 3 and "--mm:../sersir/bench/counted.nim" in flags("sersir_postcard"), "Unexpected timers"
   writeFile(dir / "sersir/bench/measure.nim", "b")
   require quoted(initial) != quoted(inputs(dir, @["postcard"])), "Timer hash not checked"
-  var tree = parseJson("""{"fixtures":[["sersir","core","codecs",[]]],"reps":2,"compare_allocations":true}""")
+  var tree = parseJson("""{"cases":{"core":["read","write"]},"fixtures":[["sersir","core","codecs",[]]],"reps":2,"compare_allocations":true}""")
   var rows = @[RuntimeCols.replace(' ', ',')]
   var sigs, strict = default(Signatures)
   for rep in 1 .. 2:
@@ -120,9 +120,21 @@ proc samples() {.raises.} =
         else:
           rejects: discard strict.sample(line, prefix, false)
         rows.add sigs.sample(line, prefix, true)
+        rows.add sigs.sample(line.replace("read", "write"), prefix, true)
   let path = dir / "raw.csv"
   writeFile(path, rows.join("\n"))
   compareRuntime(dir, tree.root, true)
+  # Without a manifest, an archive can only validate series still in the CSV.
+  var legacy = parseJson("""{"fixtures":[["sersir","core","codecs",[]]],"reps":2,"compare_allocations":true}""")
+  compareRuntime(dir, legacy.root, true)
+  for drop in [",c,core,\"read\"", ",core,\"read\""]:
+    var partial: Strings = @[]
+    for row in rows:
+      if drop notin row: partial.add row
+    writeFile(path, partial.join("\n"))
+    rejects: compareRuntime(dir, tree.root, true)
+  writeFile(path, rows.join("\n").replace("\"read\"", "\"other\""))
+  rejects: compareRuntime(dir, tree.root, true)
   for bad in ["0,7,43", "0,6,42", "1,7,42"]:
     writeFile(path, rows.join("\n").replace("2,after,n,core,\"read\",80,0,7,42", "2,after,n,core,\"read\",80," & bad))
     rejects: compareRuntime(dir, tree.root, true)
