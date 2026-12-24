@@ -1,3 +1,4 @@
+{.feature: "staticContracts".}
 ## Typed plugin: register explicit overloads, decide marker constraints, or
 ## instantiate one codec body. All requests use Nimony's declaration cache.
 import plugins, schema, generate, markers, binding, forwarding
@@ -162,11 +163,21 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
     return registration(input, op)
   if op == "ssRegister": return registerModels(input, defs)
   # A structural tuple has no nominal owner to contribute attached
-  # overloads. Direct requests can also pass the model type itself.
+  # overloads. Keep both the model and the body operands structural.
   let request = callArgs(input)
   let model = if request.typeKind == TupleT: request.firstChild else: request
   var anchor = request
   skip anchor
+  if op in ["ssWriteBody", "ssReadBody"]:
+    # The model can be concrete before the adapter. Do not select field
+    # operations until both are known. The final tuple carries the adapter type.
+    var adapterType = anchor
+    for i in 0 ..< 3: skip adapterType # site, context, operand pair
+    let adapter = adapterType.firstChild
+    if adapter.kind == Symbol:
+      let ad = findDecl(defs, adapter.symId)
+      if not ad.hasMore: return needTypes(adapter.symId)
+      if isTypevarDecl(ad): return deferExpansion()
   let origin = markerModule()
   let writing = op in ["writeFlag", "ssWriteBody"]
   let direction = if writing: "serialize" else: "deserialize"
@@ -208,6 +219,7 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
     arg = decl.recordBase
   if missing.len != 0: return needTypes(missing)
   if anchor.kind != StrLit: bad(input, "expected registration site")
+  if hierarchy.len == 0: bad(input, "expected a model declaration")
   let schema = analyze(model, defs, hierarchy, origin, direction, anchor.stringValue)
   let path = schema.forwarding(hierarchy[0].name.symId, refs, defs, origin, direction, missing)
   if missing.len != 0: return needTypes(missing)
@@ -216,7 +228,18 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   # module. Reuse its module suffix; no import-name lookup is needed.
   skip anchor
   if anchor.kind != Symbol: bad(input, "expected instantiation module")
-  result.generate(schema, writing, moduleId(anchor.symText), path)
+  let client = moduleId(anchor.symText)
+  skip anchor
+  let operands = anchor
+  # Splice the original symbols, not a runtime pair. In particular, reading
+  # must initialize the caller's result and advance the actual adapter.
+  if operands.exprKind != TupconstrX: bad(operands, "expected adapter and value tuple")
+  var value = operands.firstChild
+  skip value # tuple type
+  let adapter = value
+  skip value
+  if adapter.kind != Symbol or value.kind != Symbol: bad(operands, "expected argument symbols")
+  result.generate(schema, writing, client, path, adapter.symId, value.symId)
 
 try: saveTree expand(loadPluginInput(), loadTypeDefinitions())
 except SchemaError as e: saveTree errorTree(e.msg, e.where)

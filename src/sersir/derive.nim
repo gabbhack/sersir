@@ -17,8 +17,9 @@
 ## instead of `deriveSerde(Box)` to register just one. Aliases of the same type
 ## share a registration, but the value and its `ref` can register separately.
 ## See [annotations](plugin/markers.html) for naming, defaults and field hooks.
+{.feature: "staticContracts".}
 import sersir/[core, borrow, layout]
-import sersir/plugin/[markers, probes]
+import sersir/plugin/markers
 from sersir/codecs import ssForwarder
 export markers except CodecSite, ssRegister, ssWriteBody, ssReadBody, ssCheckBinding, ssBindExpr, ssHasMarker
 export core, borrow
@@ -36,14 +37,14 @@ template readFlag[T, R](model: typedesc[T]; token: typedesc[R]): typedesc
 # the model opts into that direction. Never install a catch-all object codec.
 # Pass (T,) rather than T: a tuple typedesc has no module of attached
 # model operations. The plugin unwraps it without instantiating a value.
-proc ssWriteFlag*[T: object](x: T): writeFlag((T, ), Registration) {.untyped.} =
-  default(writeFlag((T, ), Registration))
-proc ssReadFlag*[T: object](x: T): readFlag((T, ), Registration) {.untyped.} =
-  default(readFlag((T, ), Registration))
-proc ssWriteFlag*[T: object](x: ref T): writeFlag((ref T, ), Registration) {.untyped.} =
-  default(writeFlag((ref T, ), Registration))
-proc ssReadFlag*[T: object](x: ref T): readFlag((ref T, ), Registration) {.untyped.} =
-  default(readFlag((ref T, ), Registration))
+proc ssWriteFlag*[T: object](x: T): writeFlag((T, ), Registration) =
+  discard
+proc ssReadFlag*[T: object](x: T): readFlag((T, ), Registration) =
+  discard
+proc ssWriteFlag*[T: object](x: ref T): writeFlag((ref T, ), Registration) =
+  discard
+proc ssReadFlag*[T: object](x: ref T): readFlag((ref T, ), Registration) =
+  discard
 
 type
   WriteMarked = concept
@@ -52,14 +53,14 @@ type
     proc ssReadFlag(x: Self): Registration
 
 proc serialize*[ssAdapter: Serializer; T: WriteMarked](ssWriter: var ssAdapter; ssObj: T)
-    {.untyped, ssForwarder, raises: SerdeFailure.} =
+    {.ssForwarder, raises: SerdeFailure.} =
   ## Write one value of a model marked with `serde` or `serialize`.
-  ssWriteBody((T, ), "", CodecSite[T])
+  ssWriteBody((T, ), "", CodecSite[T], (ssWriter, ssObj), (ssAdapter, ))
 
 proc deserialize*[ssAdapter: Deserializer; T: ReadMarked](ssReader: var ssAdapter; ssType: typedesc[T]): T
-    {.untyped, ssForwarder, raises: SerdeFailure.} =
+    {.ssForwarder, raises: SerdeFailure.} =
   ## Read one value of a model marked with `serde` or `deserialize`.
-  ssReadBody((T, ), "", CodecSite[T])
+  ssReadBody((T, ), "", CodecSite[T], (ssReader, result), (ssAdapter, ))
 
 # Register named types, generic families or individual specializations.
 # Preserve the name of a specialized alias for the typed ssRegister call.

@@ -5,10 +5,10 @@ import sersir
 # A named adapter need not support skipping. Only fail if asked to skip.
 include packed
 proc namedFields*(d: PackedReader) = discard
-proc nextKnownField*(d: var PackedReader; i: int; names: openArray[string]): FieldKey =
-  if i == 0: result = ByIndex(index: 0)
-  elif i == 1: result = ByName(name: "extra")
-  else: result = NoField()
+proc nextKnownField*(d: var PackedReader; i: RecordPosition; names: openArray[string]): KnownKey =
+  if int(i) == 0: result = KnownHit(spelling: SpellingId(0))
+  elif int(i) == 1: result = KnownUnknown(name: "extra")
+  else: result = KnownEnd()
 
 type
   Marked {.serde.} = object

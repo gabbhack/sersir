@@ -2,91 +2,88 @@
 ## String keys prefer named records. All other keys require native map
 ## support; they are never converted to strings. Missing capabilities raise
 ## `unsupportedValue`.
+{.feature: "staticContracts".}
 import std/tables
 import sersir/[protocol, codecs]
-include dispatch
+from sersir/fields import NamedFields
 
-# Iteration over Table is library-owned. Only protocol operations and
-# ordinary key/value codecs need caller lookup.
-proc writeNamed[S: Serializer; T: Serializable[S]](s: var S; x: Table[string, T]) {.raises: SerdeFailure.} =
-  s.beginRecord(x.len)
-  var i = 0
-  for name, value in x.pairs:
-    atPath(name):
-      s.writeField(i, name)
-      serialize(s, value)
-    inc i
-  s.endRecord()
+# Checked generics check the map branch even when only Serializer is
+# known. Supply private defaults for that check. Specialize at the operation,
+# not on the public Table overload: callers may not yet know the adapter.
+proc noMap() {.noreturn, raises: SerdeFailure.} =
+  reject(unsupportedValue, "format cannot handle maps")
 
-proc writeMap[S: MapSerializer; K: Keyable and Serializable[S]; T: Serializable[S]](
-    s: var S; x: Table[K, T]) {.raises: SerdeFailure.} =
-  s.beginMap(x.len)
-  var i = 0
-  for key, value in x.pairs:
-    atPath($i):
-      atPath("key"):
-        s.writeKey(i)
-        serialize(s, key)
-      atPath("value"):
-        s.writeValue(i)
-        serialize(s, value)
-    inc i
-  s.endMap()
+proc beginMap[S: Serializer](s: var S; n: int) {.raises: SerdeFailure.} = noMap()
+proc writeKey[S: Serializer](s: var S; i: PairPosition) {.raises: SerdeFailure.} = noMap()
+proc writeValue[S: Serializer](s: var S; i: PairPosition) {.raises: SerdeFailure.} = noMap()
+proc endMap[S: Serializer](s: var S) {.raises: SerdeFailure.} = noMap()
+proc openMap[D: Deserializer](d: var D): ContainerSize {.raises: SerdeFailure.} = noMap()
+proc nextKey[D: Deserializer](d: var D; i: PairPosition; n: ContainerSize): bool {.raises: SerdeFailure.} = noMap()
+proc nextValue[D: Deserializer](d: var D; i: PairPosition) {.raises: SerdeFailure.} = noMap()
+proc closeMap[D: Deserializer](d: var D) {.raises: SerdeFailure.} = noMap()
 
 proc serialize*[S: Serializer; K: Keyable and Serializable[S]; T: Serializable[S]](
-    s: var S; x: Table[K, T]) {.untyped, raises: SerdeFailure.} =
-  ## Write one pair per entry. Table iteration order is not canonical.
-  when K is string:
-    when compiles(s.namedFields()):
-      closed(writeNamed[S, T])(s, x)
-      return
-  when S is MapSerializer: closed(writeMap[S, K, T])(s, x)
-  else: reject(unsupportedValue, "format cannot encode these map keys")
-
-proc readNamed[D: Deserializer; T: Deserializable[D]](
-    d: var D): Table[string, T] {.untyped, raises: SerdeFailure.} =
-  from std/tables import nil
-  result = tables.initTable[string, T]()
-  d.openRecord()
-  while true:
-    case d.nextField(tables.len(result), 0)
-    of NoField(): break
-    of ByName(name):
+    s: var S; x: Table[K, T]) {.raises: SerdeFailure.} =
+  ## String keys prefer records. Iteration order is not canonical.
+  when K is string and S is NamedFields:
+    s.beginRecord(x.len)
+    var i = 0
+    for key, value in x.pairs:
+      let name = string(key)
       atPath(name):
-        if tables.contains(result, name): reject(duplicateField, "duplicate key")
-        tables.`[]=`(result, name, deserialize(d, T))
-    of ByIndex(i): reject(invalidValue, "expected a named field")
-  d.closeRecord()
+        s.writeField(RecordPosition(i), name)
+        serialize(s, value)
+      inc i
+    s.endRecord()
+  elif S is MapSerializer:
+    s.beginMap(x.len)
+    var i = 0
+    for key, value in x.pairs:
+      atPath($i):
+        atPath("key"):
+          s.writeKey(PairPosition(i))
+          serialize(s, key)
+        atPath("value"):
+          s.writeValue(PairPosition(i))
+          serialize(s, value)
+      inc i
+    s.endMap()
+  else: noMap()
 
-proc readKey[D: Deserializer; K: Keyable and Deserializable[D]; T](
-    d: var D; table: Table[K, T]): K {.untyped, raises: SerdeFailure.} =
-  from std/tables import nil
-  atPath("key"):
-    result = deserialize(d, K)
-    if tables.contains(table, result): reject(duplicateField, "duplicate key")
-
-proc readMap[D: MapDeserializer; K: Keyable and Deserializable[D]; T: Deserializable[D]](
-    d: var D): Table[K, T] {.untyped, raises: SerdeFailure.} =
-  from std/system import nil
-  from std/tables import nil
-  result = tables.initTable[K, T]()
-  let count = d.openMap()
-  var i = 0
-  while d.nextKey(i, count):
-    atPath(system.`$`(i)):
-      let key = closed(readKey[D, K, T])(d, result)
-      atPath("value"):
-        d.nextValue(i)
-        tables.`[]=`(result, key, deserialize(d, T))
-    system.inc i
-  d.closeMap()
+# Keep lookup and insertion bound to std/tables while the element codec stays
+# open. Even tables.`[]=`[K, T](...) admits model overloads at instantiation.
+template tableLookup[K: Keyable; T](inst: typed; args: (Table[K, T], K)): bool {.plugin: "plugin/stdops".}
+template tableStore[K: Keyable; T](inst: typed; args: (Table[K, T], K, T)) {.plugin: "plugin/stdops".}
 
 proc deserialize*[D: Deserializer; K: Keyable and Deserializable[D]; T: Deserializable[D]](
-    d: var D; t: typedesc[Table[K, T]]): Table[K, T] {.untyped, raises: SerdeFailure.} =
+    d: var D; t: typedesc[Table[K, T]]): Table[K, T] {.raises: SerdeFailure.} =
   ## Reject duplicate keys before decoding the repeated value.
-  ## Named paths use the actual key. Native map paths use `/i/key` and
-  ## `/i/value`, where `i` is the zero-based pair index.
-  when K is string:
-    when compiles(d.namedFields()): return closed(readNamed[D, T])(d)
-  when D is MapDeserializer: result = closed(readMap[D, K, T])(d)
-  else: reject(unsupportedValue, "format cannot decode these map keys")
+  when K is string and D is NamedFields:
+    result = tables.initTable[K, T]()
+    d.openRecord()
+    while true:
+      case d.nextField(RecordPosition(tables.len(result)), 0)
+      of NoField(): break
+      of ByName(name):
+        atPath(name):
+          let key = K(name)
+          if tableLookup((D, ), (result, key)): reject(duplicateField, "duplicate key")
+          tableStore((D, ), (result, key, deserialize(d, T)))
+      of ByIndex(i): reject(invalidValue, "expected a named field")
+    d.closeRecord()
+  elif D is MapDeserializer:
+    result = tables.initTable[K, T]()
+    let count = d.openMap()
+    var i = 0
+    while d.nextKey(PairPosition(i), count):
+      atPath(system.`$`(i)):
+        var key: K
+        atPath("key"):
+          key = deserialize(d, K)
+          if tableLookup((D, ), (result, key)): reject(duplicateField, "duplicate key")
+        atPath("value"):
+          d.nextValue(PairPosition(i))
+          tableStore((D, ), (result, key, deserialize(d, T)))
+      system.inc i
+    d.closeMap()
+  else: noMap()

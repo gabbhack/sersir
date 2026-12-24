@@ -13,6 +13,13 @@ import memory_report as report
 
 
 class Evidence(unittest.TestCase):
+    def test_exception_protocol(self):
+        self.assertFalse(memory.uses_exceptions('const SersirProtocolVersion* = 1'))
+        for version in (2, 3):
+            self.assertTrue(memory.uses_exceptions(f'const\n  SersirProtocolVersion* = {version}'))
+        with self.assertRaises(ValueError):
+            memory.uses_exceptions('# SersirProtocolVersion* = 2')
+
     def test_offline_evidence(self):
         # One complete, compiler-free run. Only mutate one piece at a time.
         with tempfile.TemporaryDirectory() as tmp:

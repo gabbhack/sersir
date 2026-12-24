@@ -1,53 +1,97 @@
+{.feature: "staticContracts".}
 ## Validate a specialized, semantic NIF declaration. Keep field types and
 ## constructor symbols intact, including those from other modules.
 import plugins
 import std/strutils
+import indices
+export indices
 
 type
   SchemaError* = ref object of Exception
     where*: LineInfo
+  NameStyle = enum
+    Unchanged, CamelCase, CobolCase, KebabCase, PascalCase, PathCase, SnakeCase, PlainCase, TrainCase, UpperSnakeCase
+  MissingKind* = enum
+    Required, ImplicitDefault, ExplicitDefault
+  MissingPolicy* = object
+    case kind*: MissingKind
+    of ExplicitDefault: expression*: NifCursor
+    else: discard
+  UnknownKind* = enum
+    IgnoreExtras, RejectExtras, ReportExtras
+  UnknownPolicy* = object
+    case kind*: UnknownKind
+    of ReportExtras: callback*: NifCursor
+    else: discard
+  ReadConversion* = object
+    case enabled*: bool
+    of true:
+      wire*, hook*: NifCursor
+      fallible*: bool
+    else: discard
+  WriteConversion* = object
+    case enabled*: bool
+    of true:
+      hook*: NifCursor
+      fallible*: bool
+    else: discard
+  TagKind* = enum
+    ExternalTag, InferTag, InternalTag, AdjacentTag
+  TagLayout* = object
+    case kind*: TagKind
+    of ExternalTag, InferTag: discard
+    of InternalTag: internal*: string
+    of AdjacentTag: tag*, content*: string
   Options* = object
-    writeName, readName, style, origin: string
+    writeName, readName, origin: string
+    style: NameStyle
     owner*, source*, label*: string
-    tag*, content*: string
+    tagging*: TagLayout
     transparent*: bool
     flatten: bool
     generic, instance: NifCursor
     depth*: int
     renameWrite, renameRead, privateWrite, privateRead, reading: bool
     aliases: seq[string]
-    strict*, noWrite*, noRead*, hasDefault*, untagged*: bool
-    validator*, wire*, fromHook*, intoHook*: NifCursor
-    tryRead*, tryWrite*: bool
-    fallback*, predicate*, writer*, reader*, codec*, unknown*: NifCursor
+    noWrite*, noRead*: bool
+    missing*: MissingPolicy
+    extras*: UnknownPolicy
+    input*: ReadConversion
+    output*: WriteConversion
+    validator*, predicate*, writer*, reader*, codec*: NifCursor
+  FieldRole* = enum
+    Ordinary, Discriminator, Payload
   Field* = object
     decl*: Local
     opts*: Options
     name*, output*: string
     inputs*: seq[string]
-    parent*: int # containing record, 0 at the root
-    gate*: int   # 0 = shared, otherwise an Arm.id
-    discriminator*, payload*: bool
+    parent*: RecordId
+    gate*: GateId
+    role*: FieldRole
   Arm* = object
-    id*: int
+    id*: GateId
     labels*: seq[NifCursor]
     empty*: bool
   Choice* = object
-    tag*: int # field index, or -1 for an inferred native constructor
     arms*: seq[Arm]
+    case native*: bool
+    of true: discard
+    of false: tag*: FieldId
   Member* = object
-    nested*: bool
-    index*: int # into records (nested) or fields (leaf)
+    case
+    of NestedRecord: recordIndex*: RecordId
+    of LeafField: fieldIndex*: FieldId
   Record* = object
     field*: Field # absent at the root
     members*: seq[Member]
   Layout* = object
-    ctor*: NifCursor      # empty for a regular object
+    ctor*: NifCursor                 # empty for a regular object
     wire*: string
-    fields*: seq[Field]
-    records*: seq[Record] # constructor tree, independent of wire slot order
+    fields*: Pool[FieldId, Field]
+    records*: Pool[RecordId, Record] # constructor tree, independent of wire slot order
     transparent*: bool
-    choices*: seq[Choice]
+    choices*: Pool[ChoiceId, Choice]
     gates*: int
     namedOnly*: bool
   Schema* = object
@@ -55,9 +99,32 @@ type
     location*: LineInfo
     name*: string
     opts*: Options
-    layouts*: seq[Layout]
-    participant*: int
+    layouts*: Pool[LayoutId, Layout]
+    participant*: FieldId
     validators*: seq[Options]
+
+proc `=copy`(dest: var Layout; src: Layout) {.error.}
+proc `=dup`(src: Layout): Layout {.error.}
+
+proc `=copy`(dest: var Record; src: Record) {.error.}
+proc `=dup`(src: Record): Record {.error.}
+proc `=copy`(dest: var Choice; src: Choice) {.error.}
+proc `=dup`(src: Choice): Choice {.error.}
+proc `=copy`(dest: var Arm; src: Arm) {.error.}
+proc `=dup`(src: Arm): Arm {.error.}
+proc `=copy`(dest: var Schema; src: Schema) {.error.}
+proc `=dup`(src: Schema): Schema {.error.}
+
+func hasDefault*(opts: Options): bool = opts.missing.kind != Required
+func untagged*(opts: Options): bool = opts.tagging.kind == InferTag
+func tag*(opts: Options): string =
+  case opts.tagging.kind
+  of AdjacentTag: result = opts.tagging.tag
+  of InternalTag: result = opts.tagging.internal
+  of InferTag, ExternalTag: result = ""
+func content*(opts: Options): string =
+  if opts.tagging.kind == AdjacentTag: result = opts.tagging.content
+  else: result = ""
 
 proc bad*(n: NifCursor; msg: string) {.raises: SchemaError, noreturn.} =
   raise SchemaError(msg: "sersir: " & msg, where: n.info)
@@ -71,14 +138,14 @@ proc spelling*(n: NifCursor): string {.raises: SchemaError.} =
     if c.kind == Ident: return c.identText
   bad(n, "expected an identifier")
 
-func restyle(name, style: string): string =
-  if style == "": return name
+func restyle(name: string; style: NameStyle): string =
+  if style == Unchanged: return name
   let delimiter = case style
-    of "SnakeCase", "UpperSnakeCase": "_"
-    of "CobolCase", "KebabCase", "TrainCase": "-"
-    of "PathCase": "/"
-    of "PlainCase": " "
-    else: ""
+    of SnakeCase, UpperSnakeCase: "_"
+    of CobolCase, KebabCase, TrainCase: "-"
+    of PathCase: "/"
+    of PlainCase: " "
+    of CamelCase, PascalCase, Unchanged: ""
   result = ""
   var first = true
   for ch in name:
@@ -87,19 +154,18 @@ func restyle(name, style: string): string =
     else:
       let start = first or ch in {'A'..'Z'}
       if start and result.len != 0: result.add delimiter
-      if style in ["UpperSnakeCase", "CobolCase"] or
-          (start and (style in ["PascalCase", "TrainCase"] or
-           (style == "CamelCase" and result.len != 0))):
+      if style in {UpperSnakeCase, CobolCase} or
+          (start and (style in {PascalCase, TrainCase} or
+           (style == CamelCase and result.len != 0))):
         result.add toUpperAscii(ch)
       else: result.add toLowerAscii(ch)
       first = false
 
-proc styleName(n: NifCursor): string {.raises: SchemaError.} =
-  result = spelling(n)
-  case result
-  of "CamelCase", "CobolCase", "KebabCase", "PascalCase", "PathCase",
-     "SnakeCase", "PlainCase", "TrainCase", "UpperSnakeCase": discard
-  else: bad(n, "unknown name style " & result)
+proc styleName(n: NifCursor): NameStyle {.raises: SchemaError.} =
+  let name = spelling(n)
+  for style in NameStyle:
+    if style != Unchanged and $style == name: return style
+  bad(n, "unknown name style " & name)
 
 proc wireName(n: NifCursor; name: string): string {.raises: SchemaError.} =
   if n.kind == StrLit: return n.stringValue
@@ -142,7 +208,17 @@ proc sourceModule*(decl: TypeDecl): string =
   else:
     result = moduleId(decl.name.symText)
 
+# Arity was checked above; keep indexing local to the validated span.
+proc argument(args: openArray[NifCursor]; i: int; where: NifCursor): NifCursor {.raises: SchemaError.} =
+  if i < 0 or i >= args.len: bad(where, "missing pragma argument")
+  result = args[i]
+
 proc options(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""): Options {.raises: SchemaError.} =
+  var tagName = ""
+  var contentName = ""
+  var infer = false
+  var deny = false
+  var report = default(NifCursor)
   let label = if onType: name else: owner & "." & name
   result = Options(origin: origin, label: label)
   template invalid(where: NifCursor; message: string) = bad(where, message & " on " & label)
@@ -189,28 +265,26 @@ proc options(pragmas: NifCursor; name, origin: string; onType: bool; owner = "")
       if args.len == 0: invalid(p, "aliases requires at least one name")
     else:
       if args.len != 1: invalid(p, key & " requires one argument")
+    template arg(i: int): NifCursor = argument(args, i, p)
     case key
-    of "validate": result.validator = args[0]
+    of "validate": result.validator = arg(0)
     of "fromWire", "tryFrom":
-      if result.fromHook.hasMore: invalid(p, "conflicting read conversions")
-      result.wire = args[0]
-      result.fromHook = args[1]
-      result.tryRead = key == "tryFrom"
+      if result.input.enabled: invalid(p, "conflicting read conversions")
+      result.input = ReadConversion(enabled: true, wire: arg(0), hook: arg(1), fallible: key == "tryFrom")
     of "into", "tryInto":
-      if result.intoHook.hasMore: invalid(p, "conflicting write conversions")
-      result.intoHook = args[0]
-      result.tryWrite = key == "tryInto"
+      if result.output.enabled: invalid(p, "conflicting write conversions")
+      result.output = WriteConversion(enabled: true, hook: arg(0), fallible: key == "tryInto")
     of "transparent": result.transparent = true
     of "tag", "content":
-      if args[0].kind != StrLit or args[0].stringValue == "": invalid(p, key & " requires a nonempty string literal")
-      if key == "tag": result.tag = args[0].stringValue
-      else: result.content = args[0].stringValue
+      if arg(0).kind != StrLit or arg(0).stringValue == "": invalid(p, key & " requires a nonempty string literal")
+      if key == "tag": tagName = arg(0).stringValue
+      else: contentName = arg(0).stringValue
     of "flatten":
       if nodes.len != 1: invalid(p, "flatten excludes other field annotations")
       result.flatten = true
-    of "renameAll": result.style = styleName(args[0])
+    of "renameAll": result.style = styleName(arg(0))
     of "renamed", "renameSerialize", "renameDeserialize":
-      let wire = wireName(args[0], name)
+      let wire = wireName(arg(0), name)
       if key != "renameDeserialize":
         if result.renameWrite: invalid(p, "conflicting write names")
         result.renameWrite = true
@@ -231,35 +305,40 @@ proc options(pragmas: NifCursor; name, origin: string; onType: bool; owner = "")
       result.noRead = true
     of "skipSerializing": result.noWrite = true
     of "skipDeserializing": result.noRead = true
-    of "skipSerializeIf": result.predicate = args[0]
-    of "serializeWith": result.writer = args[0]
-    of "deserializeWith": result.reader = args[0]
-    of "deserWith": result.codec = args[0]
-    of "denyUnknownFields": result.strict = true
-    of "onUnknownKeys": result.unknown = args[0]
+    of "skipSerializeIf": result.predicate = arg(0)
+    of "serializeWith": result.writer = arg(0)
+    of "deserializeWith": result.reader = arg(0)
+    of "deserWith": result.codec = arg(0)
+    of "denyUnknownFields": deny = true
+    of "onUnknownKeys": report = arg(0)
     of "defaultValue":
-      result.hasDefault = true
-      if args.len == 1: result.fallback = args[0]
+      if args.len == 1: result.missing = MissingPolicy(kind: ExplicitDefault, expression: arg(0))
+      else: result.missing = MissingPolicy(kind: ImplicitDefault)
     of "untagged":
       if not onType and nodes.len != 1: invalid(p, "untagged excludes other tag annotations")
-      result.untagged = true
+      infer = true
     else: invalid(p, "unknown pragma " & key)
-  if result.content != "":
-    if result.tag == "": invalid(pragmas, "content requires tag")
-    if result.tag == result.content: invalid(pragmas, "tag and content require distinct keys")
-  if result.untagged and result.tag != "": invalid(pragmas, "untagged conflicts with tag")
-  if result.fromHook.hasMore and (result.noRead or result.reader.hasMore or result.codec.hasMore):
+  if contentName != "":
+    if tagName == "": invalid(pragmas, "content requires tag")
+    if tagName == contentName: invalid(pragmas, "tag and content require distinct keys")
+  if infer and tagName != "": invalid(pragmas, "untagged conflicts with tag")
+  if result.input.enabled and (result.noRead or result.reader.hasMore or result.codec.hasMore):
     invalid(pragmas, "read conversion conflicts with read hook or skip")
-  if result.intoHook.hasMore and (result.noWrite or result.writer.hasMore or result.codec.hasMore):
+  if result.output.enabled and (result.noWrite or result.writer.hasMore or result.codec.hasMore):
     invalid(pragmas, "write conversion conflicts with write hook or skip")
-  if onType and (result.fromHook.hasMore or result.intoHook.hasMore) and
-      (result.transparent or result.strict or result.unknown.hasMore or result.style != "" or
-       result.privateRead or result.privateWrite or result.hasDefault or result.untagged or result.tag != ""):
+  if onType and (result.input.enabled or result.output.enabled) and
+      (result.transparent or deny or report.hasMore or result.style != Unchanged or
+       result.privateRead or result.privateWrite or result.hasDefault or infer or tagName != ""):
     invalid(pragmas, "model conversions exclude record options")
-  if result.transparent and (result.strict or result.unknown.hasMore or result.style != ""):
+  if result.transparent and (deny or report.hasMore or result.style != Unchanged):
     invalid(pragmas, "transparent has no keys; remove record naming and unknown-key options")
-  if result.strict and result.unknown.hasMore:
+  if deny and report.hasMore:
     bad(pragmas, "conflicting annotations on " & name & ": denyUnknownFields cannot be combined with onUnknownKeys")
+  if deny: result.extras = UnknownPolicy(kind: RejectExtras)
+  elif report.hasMore: result.extras = UnknownPolicy(kind: ReportExtras, callback: report)
+  if infer: result.tagging = TagLayout(kind: InferTag)
+  elif contentName != "": result.tagging = TagLayout(kind: AdjacentTag, tag: tagName, content: contentName)
+  elif tagName != "": result.tagging = TagLayout(kind: InternalTag, internal: tagName)
   if result.renameRead and result.aliases.len != 0:
     invalid(pragmas, "aliases conflicts with renameDeserialize or renamed")
   if result.codec.hasMore and (result.writer.hasMore or result.reader.hasMore):
@@ -269,7 +348,7 @@ proc checkAlias*(alias: TypeDecl; origin: string; isRef: bool) {.raises: SchemaE
   let name = spelling(alias.name)
   let opts = options(alias.pragmas, name, origin, true)
   if opts.tag != "" or opts.untagged: bad(alias.pragmas, "sum layout on alias " & name & "; annotate the target object")
-  if opts.validator.hasMore or opts.fromHook.hasMore or opts.intoHook.hasMore:
+  if opts.validator.hasMore or opts.input.enabled or opts.output.enabled:
     bad(alias.pragmas, "annotate the target object of " & name)
   if opts.transparent:
     if isRef:
@@ -338,21 +417,22 @@ proc specialize(dest: var NifBuilder; n, parameters, arguments: NifCursor) =
 proc specialize(opts: var Options; generic, instance: NifCursor) =
   if not generic.hasMore: return
   let parameters = generic.asTypeDecl.typevars
-  template substitute(expr: untyped) =
+  template substitute(expr: var NifCursor) =
     if expr.hasMore:
       var tree = createTree()
       tree.specialize(expr, parameters, instance)
       expr = snapshot(tree)
-  substitute(opts.fallback)
-  substitute(opts.unknown)
+  if opts.missing.kind == ExplicitDefault: substitute(opts.missing.expression)
+  if opts.extras.kind == ReportExtras: substitute(opts.extras.callback)
   substitute(opts.writer)
   substitute(opts.reader)
   substitute(opts.predicate)
   substitute(opts.codec)
   substitute(opts.validator)
-  substitute(opts.wire)
-  substitute(opts.fromHook)
-  substitute(opts.intoHook)
+  if opts.input.enabled:
+    substitute(opts.input.wire)
+    substitute(opts.input.hook)
+  if opts.output.enabled: substitute(opts.output.hook)
 
 type
   Part = object
@@ -361,6 +441,9 @@ type
   Context = object
     declarations: NifCursor
     origin, direction, registration: string
+
+proc `=copy`(dest: var Context; src: Context) {.error.}
+proc `=dup`(src: Context): Context {.error.}
 
 proc parts(ctx: Context; hierarchy: seq[TypeDecl]): seq[Part] {.raises: SchemaError.} =
   result = @[]
@@ -384,15 +467,15 @@ proc parts(ctx: Context; hierarchy: seq[TypeDecl]): seq[Part] {.raises: SchemaEr
     if owner == ctx.registration or decl.marked(ctx.origin, ctx.direction): opts.owner = owner
     result.add Part(owner: opts, body: decl.body)
 
-proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: int;
-              discriminator: bool; payload = false; parent = 0) {.raises: SchemaError.}
+proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: GateId;
+              role: FieldRole; parent = RootRecord) {.raises: SchemaError.}
 
 proc requireRecord(decl: TypeDecl; operation: string) {.raises: SchemaError.} =
   for p in decl.pragmas.children:
     if p.pragmaKind in {UnionP, IncompleteStructP}:
       bad(p, operation & " requires independent fields, not union or incomplete storage on " & spelling(decl.name))
 
-proc expandRecord(m: var Layout; ctx: Context; field: Field) {.raises: SchemaError.} =
+proc expandRecord(m: var Layout; ctx: Context; field: sink Field) {.raises: SchemaError.} =
   # The container has no key. Its leaves share the enclosing layout's
   # slots, gate and collision domain, not its naming or default policy.
   let label = field.opts.label
@@ -415,36 +498,38 @@ proc expandRecord(m: var Layout; ctx: Context; field: Field) {.raises: SchemaErr
     hierarchy.add decl
     arg = decl.recordBase
   var ancestor = field.parent
-  while ancestor != 0:
-    let container = m.records[ancestor].field
+  while ancestor != RootRecord:
+    template container: Field = m.records[ancestor].field
     if container.decl.typ.symId == field.decl.typ.symId: bad(loc, "cyclic flatten on " & label)
     ancestor = container.parent
-  let parent = m.records.len
-  m.records[field.parent].members.add Member(nested: true, index: parent)
-  m.records.add Record(field: field)
+  let parent = m.records.nextId
+  m.records[field.parent].members.add NestedRecord(recordIndex: parent)
+  let gate = field.gate
+  m.records.add Record(field: ensureMove(field))
   let parts = ctx.parts(hierarchy)
-  let child = parts[^1].owner
+  if parts.len == 0: bad(loc, "empty flatten hierarchy")
+  template child: Options = parts[parts.len-1].owner
   for part in parts:
     if part.owner.validator.hasMore: bad(loc, "cannot flatten a validated model on " & label)
-  if child.fromHook.hasMore or child.intoHook.hasMore:
+  if child.input.enabled or child.output.enabled:
     bad(loc, "cannot flatten a converted model on " & label)
   if child.transparent: bad(loc, "cannot flatten a transparent wrapper on " & label)
   for part in parts:
-    var owner = part.owner
-    owner.label = label
     var item = part.body.firstChild
     skip item
     while item.hasMore:
       if item.stmtKind == CaseS: bad(loc, "cannot flatten an optional or variant record on " & label)
-      m.addField(ctx, owner, item, field.gate, false, parent = parent)
+      m.addField(ctx, part.owner, item, gate, Ordinary, parent = parent)
       skip item
 
-proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: int;
-              discriminator: bool; payload = false; parent = 0) {.raises: SchemaError.} =
+proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: GateId;
+              role: FieldRole; parent = RootRecord) {.raises: SchemaError.} =
+  let discriminator = role == Discriminator
   if n.otherKind notin {FldU, GfldU}: bad(n, "expected a field")
   let decl = n.asLocal
   let name = spelling(decl.name)
-  var o = options(decl.annotations(owner.generic), name, owner.origin, false, owner.label)
+  let prefix = if parent == RootRecord: owner.label else: m.records[parent].field.opts.label
+  var o = options(decl.annotations(owner.generic), name, owner.origin, false, prefix)
   o.specialize(owner.generic, owner.instance)
   o.source = owner.source
   if decl.exported.kind == DotToken:
@@ -454,12 +539,12 @@ proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: i
     # Reading constructs even excluded fields. Writing only touches emitted
     # fields and selectors (including an untagged selector used for dispatch).
     if o.owner == "" and (owner.reading or discriminator or not o.noWrite):
-      if parent != 0:
+      if parent != RootRecord:
         bad(m.records[parent].field.decl.name, "cannot flatten private field " & o.label &
             "; use an accessible value record, not opaque storage")
       bad(n, "private field " & o.label & "; register the model in its declaring module or export the field")
   o.depth = owner.depth
-  if (o.fromHook.hasMore and o.noRead) or (o.intoHook.hasMore and o.noWrite):
+  if (o.input.enabled and o.noRead) or (o.output.enabled and o.noWrite):
     bad(n, "conversion on excluded field " & o.label)
   if o.validator.hasMore and o.noRead and o.noWrite:
     bad(n, "validate on excluded field " & o.label)
@@ -477,8 +562,7 @@ proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: i
     if o.hasDefault and not o.noRead:
       bad(n, "transparent input is never missing; defaultValue requires an excluded field on " & o.label)
   if not o.hasDefault and not discriminator and not o.flatten:
-    o.hasDefault = owner.hasDefault
-    o.fallback = owner.fallback
+    o.missing = owner.missing
   let normal = restyle(name, owner.style)
   let output = if o.renameWrite: o.writeName else: normal
   var inputs: seq[string] = @[]
@@ -487,21 +571,23 @@ proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: i
     for a in o.aliases:
       if a notin inputs: inputs.add a
   else: inputs.add(if o.renameRead: o.readName else: normal)
-  let field = Field(name: name, decl: decl, opts: o, inputs: inputs, output: output,
-    gate: gate, discriminator: discriminator, payload: payload, parent: parent)
-  if o.flatten:
-    m.expandRecord(ctx, field)
-    return
-  if not m.transparent:
+  if not o.flatten and not m.transparent:
     for other in m.fields:
       template conflict: string = " (first field: " & other.opts.label & "; conflicting field: " & o.label & ")"
       if not other.opts.noWrite and not o.noWrite and output == other.output:
         bad(n, "duplicate write name: " & output & conflict)
       for key in inputs:
         if key in other.inputs: bad(n, "duplicate read name: " & key & conflict)
-  if o.noRead != o.noWrite or o.predicate.hasMore: m.namedOnly = true
-  m.records[parent].members.add Member(index: m.fields.len)
-  m.fields.add field
+  let flatten = o.flatten
+  let named = o.noRead != o.noWrite or o.predicate.hasMore
+  let field = Field(name: name, decl: decl, opts: o, inputs: inputs, output: output,
+    gate: gate, role: role, parent: parent)
+  if flatten:
+    m.expandRecord(ctx, ensureMove(field))
+    return
+  if named: m.namedOnly = true
+  m.records[parent].members.add LeafField(fieldIndex: m.fields.nextId)
+  m.fields.add ensureMove(field)
 
 proc ident(name: string): NifCursor =
   var t = createTree()
@@ -531,17 +617,20 @@ proc remaining(tag, declarations: NifCursor; arms: seq[Arm]): seq[NifCursor] {.r
     if spelling(name) notin used: result.add name
 
 proc addItem(m: var Layout; ctx: Context; owner: Options;
-             n: NifCursor; gate: int; payload: bool) {.raises: SchemaError.}
+             n: NifCursor; gate: GateId; payload: bool) {.raises: SchemaError.}
 
 proc addCase(m: var Layout; ctx: Context; owner: Options;
-             n: NifCursor; gate: int; native = false) {.raises: SchemaError.} =
+             n: NifCursor; gate: GateId; native = false) {.raises: SchemaError.} =
   var part = n.firstChild
   if part.otherKind != FldU or part.asLocal.name.kind == DotToken:
     bad(n, "native sum case must be at object level")
-  let idx = m.choices.len
-  let tag = if native: -1 else: m.fields.len
-  if not native: m.addField(ctx, owner, part, gate, true)
-  m.choices.add Choice(tag: tag)
+  let idx = m.choices.nextId
+  let tag = m.fields.nextId
+  if native:
+    m.choices.add Choice(native: true)
+  else:
+    m.addField(ctx, owner, part, gate, Discriminator)
+    m.choices.add Choice(native: false, tag: tag)
   let inferred = native or m.fields[tag].opts.untagged
   let label = if native: owner.label else: m.fields[tag].opts.label
   if inferred: m.namedOnly = true
@@ -550,7 +639,7 @@ proc addCase(m: var Layout; ctx: Context; owner: Options;
   while part.hasMore:
     var body = part.firstChild
     inc m.gates
-    var arm = Arm(id: m.gates)
+    var arm = Arm(id: GateId(m.gates))
     if part.tagText == "of":
       for label in body.children: arm.labels.add label
       skip body
@@ -565,7 +654,7 @@ proc addCase(m: var Layout; ctx: Context; owner: Options;
       var anchored = false
       arm.empty = true
       for i in first ..< m.fields.len:
-        let f = m.fields[i]
+        template f: Field = m.fields[FieldId(i)]
         if f.opts.noRead and f.opts.noWrite: continue
         arm.empty = false
         if f.gate == arm.id and not f.opts.noRead and not f.opts.noWrite and
@@ -577,9 +666,9 @@ proc addCase(m: var Layout; ctx: Context; owner: Options;
   if emptyCount > 1: bad(n, "untagged has multiple empty branches on " & label)
 
 proc addItem(m: var Layout; ctx: Context; owner: Options;
-             n: NifCursor; gate: int; payload: bool) {.raises: SchemaError.} =
+             n: NifCursor; gate: GateId; payload: bool) {.raises: SchemaError.} =
   if n.otherKind in {FldU, GfldU}:
-    m.addField(ctx, owner, n, gate, false, payload)
+    m.addField(ctx, owner, n, gate, if payload: Payload else: Ordinary)
   elif n.stmtKind == StmtsS:
     for item in n.children: m.addItem(ctx, owner, item, gate, payload)
   elif n.stmtKind == CaseS and not payload: m.addCase(ctx, owner, n, gate)
@@ -589,18 +678,20 @@ proc native(n: NifCursor): bool =
   result = n.stmtKind == CaseS and n.firstChild.asLocal.name.symId.symBasename == "`kind"
 
 proc layout(parts: seq[Part]; ctx: Context; ctor, payload: NifCursor): Layout {.raises: SchemaError.} =
-  result = Layout(ctor: ctor, records: @[Record()], transparent: parts[^1].owner.transparent)
+  if parts.len == 0: bad(ctor, "empty model layout")
+  result = Layout(ctor: ctor, transparent: parts[parts.len-1].owner.transparent)
+  result.records.add Record()
   for part in parts:
     var item = part.body.firstChild
     skip item
     while item.hasMore:
       if native(item):
-        if parts[^1].owner.untagged:
-          result.addCase(ctx, part.owner, item, 0, true)
+        if parts[parts.len-1].owner.untagged:
+          result.addCase(ctx, part.owner, item, Shared, true)
         else:
           result.wire = restyle(spelling(ctor), part.owner.style)
-          result.addItem(ctx, part.owner, payload, 0, true)
-      else: result.addItem(ctx, part.owner, item, 0, false)
+          result.addItem(ctx, part.owner, payload, Shared, true)
+      else: result.addItem(ctx, part.owner, item, Shared, false)
       skip item
 
 proc checkConverted(body: NifCursor; opts: Options) {.raises: SchemaError.} =
@@ -618,16 +709,18 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
               origin, direction, site: string): Schema {.raises: SchemaError.} =
   # The compiler already instantiated each base, including constrained and
   # static parameters. Visit the base first to preserve positional order.
+  if hierarchy.len == 0: bad(model, "empty model hierarchy")
   let registration = if site == "": hierarchy[0].sourceModule else: site
   result = Schema(model: model, location: hierarchy[0].name.info, name: spelling(hierarchy[0].name))
   let ctx = Context(declarations: declarations, origin: origin, direction: direction, registration: registration)
   let parts = ctx.parts(hierarchy)
-  result.opts = parts[^1].owner
-  let customSum = result.opts.tag != "" or result.opts.untagged
+  if parts.len == 0: bad(model, "empty model layout")
+  result.opts = parts[parts.len-1].owner
+  let customSum = result.opts.tagging.kind != ExternalTag
   for part in parts:
     if part.owner.validator.hasMore: result.validators.add part.owner
-  if (result.opts.reading and result.opts.fromHook.hasMore) or
-      (not result.opts.reading and result.opts.intoHook.hasMore):
+  if (result.opts.reading and result.opts.input.enabled) or
+      (not result.opts.reading and result.opts.output.enabled):
     for part in parts: checkConverted(part.body, part.owner)
     return
   var sum = default(NifCursor)
@@ -653,7 +746,7 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
     result.layouts.add layout(parts, ctx, default(NifCursor), sum)
     if result.opts.transparent:
       var count = 0
-      for i, f in result.layouts[0].fields:
+      for i, f in result.layouts[RootLayout].fields:
         if (if result.opts.reading: f.opts.noRead else: f.opts.noWrite): continue
         inc count
         result.participant = i
@@ -670,7 +763,7 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
       for ctor in arm.firstChild.children:
         let branch = layout(parts, ctx, ctor, payload)
         let tag = result.opts.tag
-        if tag != "" and result.opts.content == "":
+        if result.opts.tagging.kind == InternalTag:
           for f in branch.fields:
             if tag in f.inputs or (not f.opts.noWrite and tag == f.output):
               bad(f.decl.name, "internal tag conflicts with field " & f.opts.label & ": " & tag)
@@ -684,13 +777,27 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
       for decl in hierarchy: decl.requireRecord("flatten")
       break
 
-proc forwardedField*(model, defs: NifCursor; hierarchy: seq[TypeDecl]; origin, direction: string): Field =
+type ForwardStep* = object
+  ## Only the access path and the type participate in the recursion check.
+  decl*: Local
+  name*, label*, owner*: string
+  depth*: int
+
+func step*(f: Field; reading: bool): ForwardStep =
+  if f.opts.codec.hasMore: return ForwardStep()
+  if reading:
+    if f.opts.reader.hasMore or f.opts.input.enabled: return ForwardStep()
+  elif f.opts.writer.hasMore or f.opts.output.enabled: return ForwardStep()
+  result = ForwardStep(decl: f.decl, name: f.name, label: f.opts.label, owner: f.opts.owner, depth: f.opts.depth)
+
+proc forwardedField*(model, defs: NifCursor; hierarchy: seq[TypeDecl]; origin, direction: string): ForwardStep =
   # This is a potential edge, not a request to derive the next type. A
   # custom overload can own it instead. Leave diagnostics to its own body.
-  result = Field()
+  result = ForwardStep()
+  if hierarchy.len == 0: return
   let decl = hierarchy[0]
   try:
     if not options(decl.pragmas, spelling(decl.name), origin, true).transparent: return
     let next = analyze(model, defs, hierarchy, origin, direction, "")
-    result = next.layouts[0].fields[next.participant]
+    result = next.layouts[RootLayout].fields[next.participant].step(next.opts.reading)
   except SchemaError: discard

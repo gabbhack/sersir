@@ -13,8 +13,8 @@ let record = must(decode(empty, Record))
 assert record.member == 7 and record.member == plain()
 assert record.amount == 3 and record.own.cents == 7 and record.named == 4
 let a = must(decode(empty, Account))
-assert a.implicit == Role.user and a.excluded == Role.user
-assert a.explicit == Role.user and a.writeOnly == Role.user
+assert a.implicit == Role.guest and a.excluded == Role.guest
+assert a.explicit == Role.user and a.writeOnly == Role.guest
 assert a.count == 0 and a.pair == (0, 0) and a.nums[1] == 0
 
 func plusOne(n: int): int = system.`+`(n, 1)
