@@ -49,8 +49,11 @@ func reject*(kind: ErrorKind; message: string) {.raises: SerdeFailure, noreturn.
   ## existing nested failure.
   raise SerdeFailure(kind: kind, msg: message)
 
-func diagnostic*(e: SerdeFailure): SerdeError =
+func diagnostic*(e: nil SerdeFailure): SerdeError =
   ## Return an owned diagnostic that outlives the exception.
+  # With a recoverable heap cap, even creating the exception can fail.
+  # Nimony then enters the handler without an exception object.
+  if e == nil: return SerdeError(kind: outOfRange, message: "out of memory")
   SerdeError(kind: e.kind, path: e.path, message: e.msg)
 
 func segment(name: string): string =
@@ -61,7 +64,8 @@ func segment(name: string): string =
     of '/': result.add "~1"
     else: result.add c
 
-proc prepend(e: SerdeFailure; name: string) {.inline.} =
+proc prepend(e: nil SerdeFailure; name: string) {.inline.} =
+  if e == nil: return
   # Keep concatenation out of the caller's overload set.
   e.path = segment(name) & e.path
 

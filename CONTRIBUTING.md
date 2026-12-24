@@ -30,9 +30,9 @@ in `tests/t*.nim` or the diagnostic checks in [tests/check.sh](tests/check.sh).
 
 [Cross-package guards](tests/guards/check.sh) compile deliberately invalid
 programs and check specific diagnostics. They also measure `=copy` and `=dup`
-on payloads. Pinned `std/opt.some` and `std/tables.hasKeyOrPut` currently
-allow one duplicate per present value or inserted key/value. These are
-upper bounds, not required costs. Tighten them if the library changes.
+on payloads. Map insertion must move both keys and values. The only
+exception is pinned `std/opt.some`, whose present value may be duplicated
+once. Tighten that upper bound if the library changes.
 Run `tests/guards/check.sh ../sersir_json ../sersir_msgpack ../sersir_postcard`
 from this checkout with `NIMONY` set to the compiler under test. Run both
 code generators; `check` alone doesn't run all ownership passes.
