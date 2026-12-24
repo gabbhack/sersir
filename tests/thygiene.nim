@@ -75,3 +75,10 @@ var empty = script(@[], @[])
 assert must(decode(empty, Shadows)).b == 27
 var keys: KeyWriter
 assert must(encode(keys, Shadows(a: 19))) == @["b", "c", "d", "e"]
+
+# Field selectors are model syntax, even if they resemble splicer slots.
+type Exported {.serde.} = object
+  ssNifCount*, ssNif42*, ssObj*: int
+var publicWriter: PackedWriter
+let exported = Exported(ssNifCount: 1, ssNif42: 2, ssObj: 3)
+assert must(encode(publicWriter, exported)) == @[1'u8, 2, 3]

@@ -70,7 +70,6 @@ NIM
       NF!=4 || $3!="copies=0" {exit 1}
       {limit=0}
       $1=="opt" && $2=="read" {limit=1}
-      ($1=="map" || $1=="key") && $2=="read" {limit=3}
       $4 !~ /^dups=[0-9]+$/ || substr($4,6)+0>limit {exit 1}
       END {if(NR!=19) exit 1}' "$tmp/counts"
   done
