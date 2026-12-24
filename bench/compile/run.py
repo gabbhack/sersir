@@ -31,9 +31,16 @@ PINS = {
 }
 NIMONY = 'e5cbbd7794d574cfa4be22057ba1f9c851d80b74'
 TOOLS = 'pluginbuild nimsem hexer dceLive dceEmit arkham lengc cc link'.split()
-OPS = ('writeFlag', 'readFlag', 'ssWriteBody', 'ssReadBody', 'ssBindExpr',
-       'ssCheckBinding', 'ssHasMarker', 'keyLiteral', 'ssRegister',
-       'deriveSerde', 'deriveSerialize', 'deriveDeserialize')
+# Input name -> counter for a final answer. No fallback to binding.
+OPS = {
+    'writeFlag': 'flag', 'readFlag': 'flag',
+    'ssWriteBody': 'write', 'ssReadBody': 'read',
+    'ssBindExpr': 'binding', 'ssCheckBinding': 'binding',
+    'ssHasMarker': 'marker', 'keyLiteral': 'key_literal',
+    'ssRegister': 'derive', 'deriveSerde': 'derive',
+    'deriveSerialize': 'derive', 'deriveDeserialize': 'derive',
+    'optSome': 'stdops', 'tableLookup': 'stdops', 'tableStore': 'stdops',
+}
 PROFILE = re.compile(r'^    (\w+) +(\d+\.\d+)s +\((\d+) invocations\)', re.M)
 
 
@@ -139,30 +146,21 @@ def op(f):
 
 
 def outputs(paths):
-    counts = Counter()
+    cols = 'out_bytes need defer flag marker derive binding key_literal write read body_bytes stdops'
+    counts = dict.fromkeys(cols.split(), 0)
     for f in paths:
-        name = op(f)
+        column = OPS[op(f)]
         payload = f.read_bytes()
         counts['out_bytes'] += len(payload)
         if b'needtypes' in payload:
             counts['need'] += 1
         elif b'deferexpansion' in payload:
             counts['defer'] += 1
-        elif name.endswith('Body'):
-            counts['body_bytes'] += len(payload)
-            counts['read' if name == 'ssReadBody' else 'write'] += 1
-        elif name.endswith('Flag'):
-            counts['flag'] += 1
-        elif name == 'keyLiteral':
-            counts['key_literal'] += 1
-        elif name == 'ssHasMarker':
-            counts['marker'] += 1
-        elif name == 'ssRegister' or name.startswith('derive'):
-            counts['derive'] += 1
         else:
-            counts['binding'] += 1
-    cols = 'out_bytes need defer flag marker derive binding key_literal write read body_bytes'.split()
-    return dict(new_out=len(paths), **{key: counts[key] for key in cols})
+            counts[column] += 1
+            if column in ('read', 'write'):
+                counts['body_bytes'] += len(payload)
+    return dict(new_out=len(paths), **counts)
 
 
 def build(cmd, backend, log, expected):
