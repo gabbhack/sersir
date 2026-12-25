@@ -349,16 +349,20 @@ filter by module identity. Never trust a filename alone.
 
 Strip grouping parentheses only from callees. Qualify unambiguous calls
 directly. For other heads, batch declaration requests in one `needTypes`
-round per body. `T()`, `T(x)` and `T[U](x)` take the type itself. An `addr`
-probe in the same dormant template identifies callable variables; call the
-value outside any overload set. Only routine choices get a non-callable
-first symbol to block lookup in the argument type's module.
+round per body. An `addr` probe in the same dormant template identifies
+callable variables; call the value outside any overload set. Only routine
+choices get a non-callable first symbol to block lookup in the argument
+type's module.
 
-Prefer the model namespace by name, not an overload
-competition between groups. Otherwise resolve among the library candidates.
-A bare implicit default is bound to the system declaration. Explicit defaults
-are expressions, including all factory calls. Only the missing-field branch
-executes them. Invalid calls are diagnosed by the compiler at expansion.
+Prefer the model namespace by name, not an overload competition between
+groups. Otherwise resolve among the library candidates. A bare implicit
+default (`defaultValue`) is bound to `system.default(T)`. Explicit
+`defaultValue` accepts only a literal, named constant, or simple enum member
+(including holey enums and enum aliases). Computed defaults use
+`defaultWith(make)` or `defaultWith(m.make[T])`, calling a named zero-argument
+owner factory once only on the missing-field branch (and rejecting type
+constructors, calls with arguments, operators, and lambdas). Invalid bindings
+are diagnosed with source location and a hint to extract a function.
 
 The body plugin receives the actual adapter, value/result and a type witness.
 It can defer expansion while either type is unresolved. The generated body

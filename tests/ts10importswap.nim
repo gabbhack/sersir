@@ -1,6 +1,6 @@
 ## A104 import-order swap control: import owner modules BEFORE sersir/std/named/packed.
 from s10ownerb import DerivedB, makeBCalls
-from s10ownera import ModelA, Mode, OwnedToken, makeACalls, optCalls, ownedCalls
+from s10ownera import ModelA, Mode, HttpStatus, OwnedToken, makeACalls, optCalls, ownedCalls
 from otherpragma import ForeignMarker, ForeignField
 import named, packed
 import sersir/maps, sersir
@@ -32,7 +32,8 @@ assert db.fromB == 19 and db.fromBPlain == 19 and makeBCalls == 2
 var emptyA = script(@[], @[])
 let ma = must(decode(emptyA, ModelA[int]))
 assert ma.implicitInt == 0 and ma.constVal == 17 and ma.constQual == -9
-assert ma.enumVal == Mode.safe and ma.fromFactory == 5 and makeACalls == 2
+assert ma.enumVal == Mode.safe and ma.holeyVal == HttpStatus.ok and ma.holeyQual == HttpStatus.notFound
+assert ma.fromFactory == 5 and makeACalls == 2
 assert ma.fromQualGen == 11 and ma.optAge.isSome and ma.optAge.get(0) == 25 and optCalls == 1
 assert ma.owned.id == 77 and ma.owned.tag == "fresh" and ownedCalls == 1
 

@@ -7,6 +7,11 @@ type
     fast, safe, strict
   ModeAlias* = Mode
 
+  HttpStatus* = enum
+    ok = 200
+    notFound = 404
+  HttpStatusAlias* = HttpStatus
+
   # Move-only payload to verify =copy/=dup ownership transfer (A104).
   OwnedToken* {.serde.} = object
     id*: int
@@ -57,6 +62,10 @@ type
     enumBare* {.defaultValue: strict.}: Mode
     enumAlias* {.defaultValue: ModeAlias.safe.}: Mode
     enumQual* {.defaultValue: s10ownera.Mode.strict.}: Mode
+    holeyVal* {.defaultValue: HttpStatus.ok.}: HttpStatus
+    holeyAlias* {.defaultValue: HttpStatusAlias.notFound.}: HttpStatus
+    holeyQual* {.defaultValue: s10ownera.HttpStatus.notFound.}: HttpStatus
+    holeyBare* {.defaultValue: ok.}: HttpStatus
     fromFactory* {.defaultWith(make).}: int
     fromQualGen* {.defaultWith(s10ownera.makeGen[T]).}: T
     optAge* {.defaultWith(makeOptAge).}: Opt[int]
