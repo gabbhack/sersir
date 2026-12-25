@@ -83,7 +83,7 @@ type
     of Yes: selected {.flatten.}: Pair
     of No: other: int
   SparseIn = object
-    opt: Opt[int]
+    opt {.omitNone.}: Opt[int]
     hidden {.skipDeserializing, defaultValue: 8.}: int
   OuterIn {.deserialize.} = object
     sparse {.flatten.}: SparseIn

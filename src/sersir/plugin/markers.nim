@@ -123,6 +123,11 @@ template defaultWith*(factory: typed) {.pragma.}
   ## specialized (for example `defaultWith(make)` or `defaultWith(m.make[T])`).
   ## Mutually exclusive with `defaultValue`.
 
+template omitNone*() {.pragma.}
+  ## Omit an outer `none` value on named writes and restore outer `none` when
+  ## the key is missing on named reads. Applies only to normal `Opt[T]` fields.
+  ## Not supported on positional layouts or combined with defaults/skips.
+
 template skipped*() {.pragma.}
   ## Never emit or load this field. Use its default on read.
   ## Symmetric exclusion removes the slot from a positional record too.

@@ -59,7 +59,7 @@ type Multiple[T] {.deserialize.} = object
   of true: x {.renamed("a/b~").}: T
   else: y {.aliases("old/~"), defaultWith(unused).}: int
   case b {.deserializeWith: flag.}: bool
-  of true: opt: Opt[T]
+  of true: opt {.omitNone.}: Opt[T]
   else: discard
   case c {.untagged.}: bool
   of true: data: int

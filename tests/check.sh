@@ -2316,3 +2316,57 @@ type Inp {.deserialize.} = object
 var r = script(@[], @[])
 discard decode(r, Inp)
 NIM
+
+# S20 (A21, A62): omitNone restrictions.
+reject s20OmitNoneNonOpt 'sersir: omitNone requires an Opt[T] field on Row.n' <<'NIM'
+import sersir, named
+type Row {.serde.} = object
+  n {.omitNone.}: int
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject s20OmitNoneOnType 'sersir: misplaced pragma omitNone on Row' <<'NIM'
+import sersir, named, std/opt
+type Row {.serde(omitNone).} = object
+  age: Opt[int]
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject s20OmitNoneWithDefault 'sersir: defaultValue conflicts with omitNone on Row.age' <<'NIM'
+import sersir, named, std/opt
+type Row {.serde.} = object
+  age {.omitNone, defaultValue.}: Opt[int]
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject s20OmitNoneWithDefaultWith 'sersir: defaultWith conflicts with omitNone on Row.age' <<'NIM'
+import sersir, named, std/opt
+func makeAge(): Opt[int] = some(1)
+type Row {.serde.} = object
+  age {.omitNone, defaultWith(makeAge).}: Opt[int]
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject s20OmitNoneWithSkipped 'sersir: omitNone conflicts with skip annotations on Row.age' <<'NIM'
+import sersir, named, std/opt
+type Row {.serde.} = object
+  age {.omitNone, skipped.}: Opt[int]
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject s20OmitNoneTransparent 'sersir: transparent has no field keys; remove flatten, renaming, aliases, omitNone or skipSerializeIf on Wrap.age' <<'NIM'
+import sersir, named, std/opt
+type Wrap {.serde(transparent).} = object
+  age {.omitNone.}: Opt[int]
+var r = script(@[], @[])
+discard decode(r, Wrap)
+NIM
+reject s20OmitNoneUntaggedSoleKey 'sersir: untagged branch needs a stable visible key on Item.kind' <<'NIM'
+import sersir, named, std/opt
+type Item {.serde.} = object
+  case kind {.untagged.}: bool
+  of true: age {.omitNone.}: Opt[int]
+  of false: discard
+var r = script(@[], @[])
+discard decode(r, Item)
+NIM
