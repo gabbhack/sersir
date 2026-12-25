@@ -365,7 +365,7 @@ type
     of Nullable: value: Opt[int]
     of Empty: discard
 
-  ReqWithOmit = object
+  ReqWithOmit {.serde(flattenable).} = object
     code: int
     note {.omitNone.}: Opt[string]
 

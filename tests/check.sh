@@ -206,7 +206,7 @@ NIM
 reject tagAlias 'sersir: internal tag conflicts with field' <<'NIM'
 import sersir, named
 type
-  Header = object
+  Header {.flattenable.} = object
     value {.aliases("type").}: string
   Item {.serde(tag("type")).} = object
     case
@@ -594,9 +594,9 @@ import sersir, packed
 type
   Root = object of RootObj
     old: int
-  Part[T] = object
+  Part[T] {.flattenable.} = object
     code {.aliases("old").}: T
-  Group[T] = object
+  Group[T] {.flattenable.} = object
     part {.flatten.}: Part[T]
   Row {.deserialize.} = object of Root
     body {.flatten.}: Group[int]
@@ -608,8 +608,8 @@ import sersir, packed
 type
   Head {.serde(renameAll(SnakeCase)).} = object of RootObj
     itemId: int
-  Left = object of Head
-  Right = object
+  Left {.flattenable.} = object of Head
+  Right {.flattenable.} = object
     id {.renameSerialize("item_id").}: int
   Row {.serialize.} = object
     l {.flatten.}: Left
@@ -620,7 +620,7 @@ NIM
 reject flattenReserved 'duplicate read name: old' <<'NIM'
 import sersir, packed
 type
-  Child = object
+  Child {.flattenable.} = object
     id {.renameDeserialize("old").}: int
   Row {.deserialize.} = object
     old {.skipped.}: int
@@ -631,7 +631,7 @@ NIM
 reject flattenOption 'cannot flatten an optional or variant record on Row.part' <<'NIM'
 import sersir, packed, std/opt
 type
-  Part = object
+  Part {.flattenable.} = object
     id: int
   Row {.serde.} = object
     part {.flatten.}: Opt[Part]
@@ -653,7 +653,7 @@ import sersir, packed
 type
   Base = ref object of RootObj
     x {.aliases("old").}: int
-  Data = object of Base
+  Data {.flattenable.} = object of Base
     y: int
   Row {.serde.} = object
     old: int
@@ -668,7 +668,7 @@ type Row {.serde.} = object
 var d = reader([])
 discard decode(d, Row)
 NIM
-reject flattenOpaque 'cannot flatten private field' <<'NIM'
+reject flattenOpaque 'sersir: cannot flatten string at Row.part; mark string with flattenable' <<'NIM'
 import sersir, packed
 type Row {.serde.} = object
   part {.flatten.}: string
@@ -685,7 +685,7 @@ type
 var d = reader([])
 discard decode(d, Row)
 NIM
-reject flattenCase 'cannot flatten an optional or variant record on Row.part' <<'NIM'
+reject flattenCase 'sersir: cannot flatten Part at Row.part; mark Part with flattenable' <<'NIM'
 import sersir, packed
 type
   Part = object
@@ -700,7 +700,7 @@ NIM
 reject flattenMixed 'flatten excludes other field annotations on Row.part' <<'NIM'
 import sersir, packed
 type
-  Part = object
+  Part {.flattenable.} = object
     id: int
   Row[T] {.serde.} = object
     part {.flatten, defaultValue.}: T
@@ -887,7 +887,7 @@ NIM
 reject conditionalFlatten 'flatten excludes other field annotations' <<'NIM'
 import sersir, packed
 type
-  Part = object
+  Part {.flattenable.} = object
     value: int
   Row[T] {.serde.} = object
     when T is bool: flag: T
@@ -898,7 +898,7 @@ NIM
 reject conditionalCollision 'duplicate read name: pin' <<'NIM'
 import sersir, packed
 type
-  Part[T] = object
+  Part[T] {.flattenable.} = object
     when T is bool: flag: T
     else: token {.defaultValue: 17, aliases("pin").}: T
   Row[T] {.deserialize.} = object
@@ -1511,7 +1511,7 @@ NIM
 reject a57FlattenHidden 'sersir: private field Envelope.flat.cache (owner Hidden) on public boundary requires an explicit owner policy' <<'NIM'
 import sersir, packed
 type
-  Hidden = object
+  Hidden {.flattenable.} = object
     id*: int
     cache: string
   Envelope* {.serde(skipPrivate).} = object
@@ -2362,7 +2362,7 @@ type
 var w: PackedWriter
 discard encode(w, FakeAlias())
 NIM
-reject s04ClientFlattenOpaque 'sersir: cannot flatten private field Wrap.inner.secret; use an accessible value record, not opaque storage' <<'NIM'
+reject s04ClientFlattenOpaque 'sersir: cannot flatten OpaquePrivate at Wrap.inner; mark OpaquePrivate with flattenable' <<'NIM'
 import sersir, packed
 import s04bridge
 type Wrap {.serde.} = object
@@ -2618,7 +2618,7 @@ NIM
 reject s06FlattenCollision 'sersir: duplicate read name: zip (first field: Row.code; conflicting field: Row.addrPart.postalCode) [s06FlattenCollision.nim(6, 5) vs s06FlattenCollision.nim(4, 5)]' <<'NIM'
 import sersir, named
 type
-  Part = object
+  Part {.flattenable.} = object
     postalCode {.aliases("zip").}: int
   Row {.serde.} = object
     code {.renamed("zip").}: int
@@ -2710,7 +2710,7 @@ NIM
 reject s28A63OmitNoneFlattenedNative 'sersir: untagged branch needs a stable visible key' <<'NIM'
 import sersir, named, std/opt
 type
-  OnlyOmit = object
+  OnlyOmit {.serde(flattenable).} = object
     age {.omitNone.}: Opt[int]
   Item {.serde(untagged).} = object
     case
@@ -2722,7 +2722,7 @@ NIM
 reject s28A63OmitNoneFlattenedExplicit 'sersir: untagged branch needs a stable visible key' <<'NIM'
 import sersir, named, std/opt
 type
-  OnlyOmit = object
+  OnlyOmit {.serde(flattenable).} = object
     age {.omitNone.}: Opt[int]
   Item {.serde.} = object
     case kind {.untagged.}: bool
@@ -2959,4 +2959,234 @@ type Bad {.serde(tag("k"), content("k")).} = object
   of B: discard
 var r = script(@[], @[])
 discard decode(r, Bad)
+NIM
+# S21 flattenable structural export rejects (A26, A27, A50, A69, A82, §14).
+reject s21A26NoFlattenable 'sersir: cannot flatten ClosedChild at Host.child; mark ClosedChild with flattenable' <<'NIM'
+import sersir, named, flattenowner
+type Host {.serde.} = object
+  child {.flatten.}: ClosedChild
+var r = script(@[], @[])
+discard decode(r, Host)
+NIM
+reject s21A26AliasCannotGrant 'sersir: cannot flatten ClosedChild at Host.child; mark ClosedChild with flattenable' <<'NIM'
+import sersir, named, flattenowner
+type
+  Alias {.flattenable.} = ClosedChild
+  Host {.serde.} = object
+    child {.flatten.}: Alias
+var r = script(@[], @[])
+discard decode(r, Host)
+NIM
+reject s21A26ClosedAliasNoFlattenable 'sersir: cannot flatten ClosedChild at Host.child; mark ClosedChild with flattenable' <<'NIM'
+import sersir, named, flattenowner
+type Host {.serde.} = object
+  child {.flatten.}: ClosedAlias
+var r = script(@[], @[])
+discard decode(r, Host)
+NIM
+reject s21A27ConflictParent 'sersir: duplicate write name: postal_code (first field: Host.postal_code; conflicting field: Host.address.postalCode)' <<'NIM'
+import sersir, named, flattenowner
+type Host {.serde.} = object
+  postal_code: string
+  address {.flatten.}: Address
+var r = script(@[], @[])
+discard decode(r, Host)
+NIM
+reject s21A50ParentPolicyCannotReplaceChild 'sersir: private field Host.part.secret (owner MissingPrivatePolicy) on public boundary requires an explicit owner policy' <<'NIM'
+import sersir, named, flattenowner
+type Host* {.serde(skipPrivate).} = object
+  part* {.flatten.}: MissingPrivatePolicy
+var r = script(@[], @[])
+discard decode(r, Host)
+NIM
+reject s21A50InaccessibleBase 'sersir: cannot flatten private field' <<'NIM'
+import sersir, named, flattenowner
+type
+  Child {.serde(flattenable).} = object of OpaqueBase
+    x: int
+  Host {.serde.} = object
+    child {.flatten.}: Child
+var r = script(@[], @[])
+discard decode(r, Host)
+NIM
+reject s21A50NoCtorBypass 'undeclared field' <<'NIM'
+import flattenowner
+discard WithPrivateSkip(label: "x", cache: 1)
+NIM
+reject s21A69FlattenWithCodec 'sersir: flatten excludes other field annotations on Host.address' <<'NIM'
+import sersir, named, flattenowner
+type DummyCodec = object
+type Host {.serde.} = object
+  address {.flatten, deserWith(DummyCodec).}: Address
+var r = script(@[], @[])
+discard decode(r, Host)
+NIM
+reject s21A69ChildUnknownPolicy 'sersir: flattenable cannot declare its own unknown-key policy' <<'NIM'
+import sersir, named
+type
+  StrictChild {.serde(flattenable, denyUnknownFields).} = object
+    a: int
+  Host {.serde.} = object
+    child {.flatten.}: StrictChild
+var r = script(@[], @[])
+discard decode(r, Host)
+NIM
+reject s21A69ChildModelConversion 'sersir: model conversions exclude record options' <<'NIM'
+import sersir, named
+func toInt(x: ConvChild): int = x.a
+type
+  ConvChild {.serialize(flattenable, into(toInt)).} = object
+    a: int
+  Host {.serialize.} = object
+    child {.flatten.}: ConvChild
+var w: KeyWriter
+discard encode(w, Host(child: ConvChild(a: 1)))
+NIM
+reject s21A82ChildModelValidator 'sersir: flattenable cannot declare a model validator' <<'NIM'
+import sersir, named
+proc checkChild(x: ValChild) {.raises: SerdeFailure.} = discard
+type
+  ValChild {.serde(flattenable, validate(checkChild)).} = object
+    a: int
+  Host {.serde.} = object
+    child {.flatten.}: ValChild
+var r = script(@[], @[])
+discard decode(r, Host)
+NIM
+reject s21A82FlattenableMisplacedOnField 'sersir: misplaced pragma flattenable' <<'NIM'
+import sersir, named
+type Host {.serde.} = object
+  a {.flattenable.}: int
+var r = script(@[], @[])
+discard decode(r, Host)
+NIM
+reject s21A82FlattenableTransparent 'sersir: flattenable conflicts with transparent' <<'NIM'
+import sersir, named
+type Bad {.serde(flattenable, transparent).} = object
+  a: int
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s21A82CyclicFlatten 'illegal recursion in type' <<'NIM'
+import sersir, named
+type
+  A {.serde(flattenable).} = object
+    b {.flatten.}: B
+  B {.serde(flattenable).} = object
+    a {.flatten.}: A
+var r = script(@[], @[])
+discard decode(r, A)
+NIM
+# S25 direct flatten of native untagged sum rejects (A93, A95, §16).
+reject s25A93ParentFieldCollidesChildArm 'sersir: duplicate write name: chat_id (first field: Bad.target.chatId; conflicting field: Bad.chat_id)' <<'NIM'
+import sersir, named
+type
+  Target {.serde(flattenable, untagged, renameAll(SnakeCase)).} = object
+    case
+    of Common: chatId: int
+    of Inline: inlineId: string
+  Bad {.serde.} = object
+    target {.flatten.}: Target
+    chat_id: int
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s25A93ParentAliasCollidesChildAlias 'sersir: duplicate read name: cid (first field: Bad.target.chatId; conflicting field: Bad.extra)' <<'NIM'
+import sersir, named
+type
+  Target {.serde(flattenable, untagged, renameAll(SnakeCase)).} = object
+    case
+    of Common: chatId {.aliases("cid").}: int
+    of Inline: inlineId: string
+  Bad {.serde.} = object
+    target {.flatten.}: Target
+    extra {.aliases("cid").}: int
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s25A95FlattenExternalSum 'sersir: cannot flatten externally tagged native sum ExtSum at Bad.item; Sersir 1.0 supports flattening only untagged native sums' <<'NIM'
+import sersir, named
+type
+  ExtSum {.serde(flattenable).} = object
+    case
+    of A: a: int
+    of B: b: string
+  Bad {.serde.} = object
+    item {.flatten.}: ExtSum
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s25A95FlattenInternalSum 'sersir: flattenable supports only untagged native sums' <<'NIM'
+import sersir, named
+type
+  IntSum {.serde(flattenable, tag("type")).} = object
+    case
+    of A: a: int
+    of B: b: string
+  Bad {.serde.} = object
+    item {.flatten.}: IntSum
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s25A95FlattenInternalUnmarked 'sersir: cannot flatten internally tagged native sum IntSum at Bad.item; Sersir 1.0 supports flattening only untagged native sums' <<'NIM'
+import sersir, named
+type
+  IntSum {.serde(tag("type")).} = object
+    case
+    of A: a: int
+    of B: b: string
+  Bad {.serde.} = object
+    item {.flatten.}: IntSum
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s25A95FlattenAdjacentUnmarked 'sersir: cannot flatten adjacently tagged native sum AdjSum at Bad.item; Sersir 1.0 supports flattening only untagged native sums' <<'NIM'
+import sersir, named
+type
+  AdjSum {.serde(tag("type"), content("data")).} = object
+    case
+    of A: a: int
+    of B: b: string
+  Bad {.serde.} = object
+    item {.flatten.}: AdjSum
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s25A95UntaggedWithoutFlattenable 'sersir: cannot flatten Target at Bad.item; mark Target with flattenable' <<'NIM'
+import sersir, named
+type
+  Target {.serde(untagged).} = object
+    case
+    of A: a: int
+    of B: b: string
+  Bad {.serde.} = object
+    item {.flatten.}: Target
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s25A95PositionalFlatUntaggedWrite 'sersir: this schema requires a named record format' <<'NIM'
+import sersir, packed
+type
+  Target {.serde(flattenable, untagged).} = object
+    case
+    of A: a: int
+    of B: b: string
+  Host {.serde.} = object
+    item {.flatten.}: Target
+    text: string
+var w: PackedWriter
+discard encode(w, Host(item: Target.A(a: 1), text: "hi"))
+NIM
+reject s25A95PositionalFlatUntaggedRead 'sersir: this schema requires a named record format' <<'NIM'
+import sersir, packed
+type
+  Target {.serde(flattenable, untagged).} = object
+    case
+    of A: a: int
+    of B: b: string
+  Host {.serde.} = object
+    item {.flatten.}: Target
+    text: string
+var d = reader([])
+discard decode(d, Host)
 NIM

@@ -312,7 +312,7 @@ type
   SpecialArray {.serde.} = object
     items: seq[SpecialItem]
 
-  FlatPart = object
+  FlatPart {.serde(flattenable).} = object
     code {.renamed("p/q~"), aliases("alt/z~"), validate(rejectLeaf).}: int
 
   FlatOuter {.serde.} = object
