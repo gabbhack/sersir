@@ -18,6 +18,12 @@ proc `[]`*[T](doc: Borrowed[T, byte]; text: TextSpan): openArray[char] {.readonl
   ## TextSpan is relative to the same input as a binary ByteSpan.
   result = doc.source.chars.slice(text)
 
+func takeBytes*(input: openArray[byte]; pos: var int; count: int): ByteSpan {.raises: SerdeFailure.} =
+  ## Check one byte payload range and advance past it only on success.
+  ## Decode and bound the length in the format reader before calling this.
+  result = span(input, pos, count)
+  pos += count
+
 proc takeUtf8*(input: openArray[byte]; pos: var int; count: int): TextSpan {.raises: SerdeFailure.} =
   ## Check one UTF-8 payload and advance past it only on success.
   ## Decode and bound the length in the format reader before calling this.
