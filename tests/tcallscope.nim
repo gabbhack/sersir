@@ -1,7 +1,7 @@
 ## Only the argument type and the client overloads are visible here.
 import checkcalls
 import sersir, named, packed, std/[assertions, opt]
-from callowner import Converted, Calls, Hooks, deserialize
+from callowner import Converted, Calls, ReadHooks, WriteHooks, deserialize
 from rankowner import Ranked, direct, directNamed, Shared
 
 type Id = distinct int
@@ -36,8 +36,8 @@ try:
 except SerdeFailure as failure: panic diagnostic(failure).message
 
 var input = script(@["n"], @[3])
-let row = must(decode(input, Hooks[int]))
+let row = must(decode(input, ReadHooks[int]))
 assert row.n == 5
 template namedFields*(s: PackedWriter): bool = true
 var writer: PackedWriter
-assert must(encode(writer, row)) == @[]
+assert must(encode(writer, WriteHooks[int](n: row.n))) == @[]

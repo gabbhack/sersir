@@ -65,7 +65,7 @@ type
     n {.defaultValue: 0, validate(positive).}: int
   Numbers {.serde(transparent).} = object
     n {.tryFrom(int, checked), tryInto(checked), validate(positive).}: int
-  Blob {.serde.} = object
+  Blob {.deserialize.} = object
     bytes {.tryFrom(seq[byte], nonempty), validate(checkSize).}: seq[byte]
 
 proc checked(x: int): int {.raises: SerdeFailure.} =
@@ -102,7 +102,7 @@ proc required(x: Opt[int]) {.raises: SerdeFailure.} =
 type
   Optional {.serde.} = object
     n {.validate(required).}: Opt[int]
-  WithSkip {.serde.} = object
+  WithSkip {.deserialize.} = object
     n {.skipDeserializing, defaultValue: 0, validate(positive).}: int
   Base {.serde(validate(nonzero)).} = object of RootObj
     a: int

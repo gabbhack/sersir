@@ -64,7 +64,7 @@ failure(rejected(decode(past, Row)), invalidValue, "")
 failure(rejected(decode(duplicate, Row)), duplicateField, "/old")
 var keys, omitted: KeyWriter
 same(must(encode(keys, row)), @["x", "y"])
-same(must(encode(omitted, Row(x: 2, y: 0))), @["x"])
+same(must(encode(omitted, RowOut(x: 2, y: 0))), @["x"])
 
 var positional = reader([0'u8, 41, 42])
 try:

@@ -14,21 +14,39 @@ type
   Number* {.serde(transparent).} = object
     n* {.serializeWith(put), deserializeWith(get).}: int
     cache* {.skipped, defaultValue: preset[9]().}: int
-  Head*[N: static[int]] {.serde(renameAll(SnakeCase)).} = object of RootObj
+  Head*[N: static[int]] {.serdeOptions(renameAll(SnakeCase)).} = object of RootObj
     userId* {.aliases("old", SnakeCase), deserWith(Shift).}: int
-    count* {.defaultValue: preset[N](), skipSerializeIf(omit).}: int
-  Detail*[N: static[int]] {.serde(defaultValue(N)).} = object of Head[N]
+    count* {.defaultValue: preset[N]().}: int
+  Detail*[N: static[int]] {.serdeOptions(defaultValue(N)).} = object of Head[N]
     local: int
     number* {.defaultValue.}: Number
-  Nested*[T] {.serde.} = object
+  Nested*[T] = object
     detail* {.flatten.}: Detail[7]
     token*: T
-  Envelope*[T] {.serde(denyUnknownFields, renameAll(KebabCase)).} = object
+  Envelope*[T] {.deserialize(denyUnknownFields, renameAll(KebabCase)).} = object
     rowId*: int
     nested {.flatten.}: Nested[T]
+  HeadOut*[N: static[int]] {.serdeOptions(renameAll(SnakeCase)).} = object of RootObj
+    userId* {.deserWith(Shift).}: int
+    count* {.skipSerializeIf(omit).}: int
+  DetailOut*[N: static[int]] = object of HeadOut[N]
+    local: int
+    number*: Number
+  NestedOut*[T] = object
+    detail* {.flatten.}: DetailOut[7]
+    token*: T
+  EnvelopeOut*[T] {.serialize(renameAll(KebabCase)).} = object
+    rowId*: int
+    nested {.flatten.}: NestedOut[T]
 
 proc serialize*[S: Serializer](t: typedesc[Shift]; v: int; s: var S) {.raises: SerdeFailure.} = put(v, s)
 proc deserialize*[D: Deserializer](t: typedesc[Shift]; d: var D): int {.raises: SerdeFailure.} = get(d)
+func toOut*[T](e: Envelope[T]): EnvelopeOut[T] =
+  let d = e.nested.detail
+  EnvelopeOut[T](rowId: e.rowId,
+    nested: NestedOut[T](
+      detail: DetailOut[7](userId: d.userId, count: d.count, local: d.local, number: d.number),
+      token: e.nested.token))
 func valid*[T](e: Envelope[T]; n: int): bool =
   let d = e.nested.detail
   result = e.rowId == 1 and d.userId == 2 and d.number.n == 3 and d.number.cache == 9 and

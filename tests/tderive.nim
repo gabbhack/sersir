@@ -21,17 +21,22 @@ proc serialize*[S: Serializer](codec: typedesc[Offset]; v: int; s: var S) {.rais
 proc deserialize*[D: Deserializer](codec: typedesc[Offset]; d: var D): int {.raises: SerdeFailure.} = readShift(d)
 
 type
-  Profile* {.serde(renameAll(SnakeCase), skipPrivate, onUnknownKeys(report)).} = object
+  Profile* {.serialize(renameAll(SnakeCase), skipPrivate).} = object
     firstName* {.aliases("name", SnakeCase).}: string
     id* {.renamed("user-id").}: int
     quota* {.defaultValue: 3, skipSerializeIf(isZero).}: int
     memo* {.skipped.}: string
     secret: string
-  Flags {.serde(defaultValue(defaultFor[int]())).} = object
+  FlagsIn {.deserialize(defaultValue(defaultFor[int]())).} = object
     writeOnly {.skipDeserializing.}: int
-    readOnly {.skipSerializing.}: int
-    oldName {.renameSerialize("new"), renameDeserialize("old").}: int
+    readOnly: int
+    oldName {.renameDeserialize("old").}: int
     note {.defaultValue.}: int
+  FlagsOut {.serialize.} = object
+    writeOnly: int
+    readOnly {.skipSerializing.}: int
+    oldName {.renameSerialize("new").}: int
+    note: int
   Event {.serde.} = object
     stamp {.deserWith(Offset).}: int
     delta {.serializeWith(writeShift), deserializeWith(readShift).}: int
@@ -59,10 +64,10 @@ proc writeNote[S: Serializer](v: Opt[string]; s: var S) {.raises: SerdeFailure.}
 proc readNote[D: Deserializer](d: var D): Opt[string] {.raises: SerdeFailure.} = deserialize(d, Opt[string])
 
 type
-  Redacted {.serde(skipPrivateSerializing).} = object
+  Redacted {.serialize(skipPrivateSerializing).} = object
     title*: string
     private: int
-  PublicInput {.serde(skipPrivateDeserializing).} = object
+  PublicInput {.deserialize(skipPrivateDeserializing).} = object
     title*: string
     private: int
   Notes {.serde.} = object
@@ -94,10 +99,11 @@ assert must(encode(styleWriter, default(Names))) == styles
 var styleReader = script(styles, newSeq[int](styles.len))
 discard must(decode(styleReader, Names))
 var flags = script(@["old", "unknown", "readOnly", "writeOnly"], @[4, 6, 7, 8])
-let f = must(decode(flags, Flags))
+let f = must(decode(flags, FlagsIn))
 assert f.oldName == 4 and f.note == 0 and f.readOnly == 7 and f.writeOnly == 42
 var namesWriter = default(KeyWriter)
-assert must(encode(namesWriter, f)) == @["writeOnly", "new", "note"]
+assert must(encode(namesWriter, FlagsOut(writeOnly: f.writeOnly, readOnly: f.readOnly,
+                                         oldName: f.oldName, note: f.note))) == @["writeOnly", "new", "note"]
 var answer = script(@["value"], @[9])
 let found = must(decode(answer, Answer))
 assert found.success and found.value == 9
@@ -105,8 +111,9 @@ var noKeys = script(@[], @[])
 assert not must(decode(noKeys, Flag)).hasValue
 var priv = default(KeyWriter)
 assert must(encode(priv, default(Redacted))) == @["title"]
-var pub = default(KeyWriter)
-assert must(encode(pub, default(PublicInput))) == @["title", "private"]
+var pub = script(@["title", "private"], @[9], @["ok"])
+let pubVal = must(decode(pub, PublicInput))
+assert pubVal.title == "ok" and pubVal.private == 0
 let notes = Notes(note: some("memo"), more: @[some("text"), none[string]()])
 var notesWriter = default(PackedWriter)
 let data = must(encode(notesWriter, notes))
@@ -121,7 +128,7 @@ proc readPayload[D: Deserializer](d: var D): seq[byte] {.raises: SerdeFailure.} 
   result = deserialize(d, seq[byte])
   if result.len > 0: payloadAddress = cast[uint](addr result[0])
 
-type WithPayload {.serde.} = object
+type WithPayload {.deserialize.} = object
   payload {.deserializeWith(readPayload).}: seq[byte]
   count: int
 let frame = [3'u8, 1, 2, 3, 10]

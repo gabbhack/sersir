@@ -97,20 +97,20 @@ discard decode(input, User)
 NIM
 reject writeCollision 'sersir: duplicate write name' <<'NIM'
 import sersir, packed
-type User {.serde.} = object
+type User {.serialize.} = object
   name {.renameSerialize("nick").}: string
   nick: string
-var input = reader(@[])
-discard decode(input, User)
+var w: PackedWriter
+discard encode(w, User())
 NIM
 reject noKeys 'sersir: untagged branch needs a stable visible key' <<'NIM'
 import sersir, packed
-type Invisible {.serde.} = object
+type Invisible {.serialize.} = object
   case kind {.untagged.}: bool
   of true: hidden {.skipSerializeIf(isZero).}: int
   else: discard
-var input = reader(@[])
-discard decode(input, Invisible)
+var w: PackedWriter
+discard encode(w, Invisible())
 NIM
 reject hiddenTag 'sersir: cannot skip a discriminator' <<'NIM'
 import sersir, packed
@@ -369,7 +369,7 @@ NIM
 reject invalidHandler 'writeId(ssObj.id, ssWriter)' <<'NIM'
 import sersir, packed
 proc writeId(s: string) = discard
-type User {.serde.} = object
+type User {.serialize.} = object
   id {.serializeWith(writeId).}: int
 var w: PackedWriter
 discard encode(w, User(id: 1))
@@ -377,7 +377,7 @@ NIM
 reject wrongReturn 'readId(ssReader)' <<'NIM'
 import sersir, packed
 proc readId(d: var PackedReader): string = "x"
-type User {.serde.} = object
+type User {.deserialize.} = object
   id {.deserializeWith(readId).}: int
 var r = reader(@[])
 discard decode(r, User)
@@ -414,7 +414,7 @@ NIM
 reject invalidPredicate 'expected `bool` but got: int64' <<'NIM'
 import sersir, packed
 proc cb(id: int): int = id
-type User {.serde.} = object
+type User {.serialize.} = object
   id {.skipSerializeIf(cb).}: int
 var w: PackedWriter
 discard encode(w, User(id: 1))
@@ -588,7 +588,7 @@ discard decode(d, Row)
 NIM
 reject predicateSyntax 'sersir: unsupported skipSerializeIf expression on Row.n' <<'NIM'
 import sersir, named
-type Row {.serde.} = object
+type Row {.serialize.} = object
   n {.skipSerializeIf(unknown()).}: int
 var w: KeyWriter
 discard encode(w, Row(n: 1))
@@ -670,7 +670,7 @@ NIM
 # Structural annotations are checked on each concrete codec instantiation.
 reject noParticipant 'transparent requires exactly one field for deserialize on Empty; found 0' <<'NIM'
 import sersir, packed
-type Empty {.serde(transparent).} = object
+type Empty {.deserialize(transparent).} = object
   skipped {.skipDeserializing.}: int
 var d = reader([])
 discard decode(d, Empty)
@@ -688,7 +688,7 @@ discard encode(w, Child())
 NIM
 reject conditionalWrapper 'transparent has no field keys' <<'NIM'
 import sersir, packed
-type Wrap {.serde(transparent).} = object
+type Wrap {.serialize(transparent).} = object
   x {.skipSerializeIf(ignore).}: int
 var w: PackedWriter
 discard encode(w, Wrap())
@@ -739,7 +739,7 @@ type
   Left = object of Head
   Right = object
     id {.renameSerialize("item_id").}: int
-  Row {.serde.} = object
+  Row {.serialize.} = object
     l {.flatten.}: Left
     r {.flatten.}: Right
 var w: PackedWriter
@@ -750,7 +750,7 @@ import sersir, packed
 type
   Child = object
     id {.renameDeserialize("old").}: int
-  Row {.serde.} = object
+  Row {.deserialize.} = object
     old {.skipped.}: int
     child {.flatten.}: Child
 var d = reader([])
@@ -1109,10 +1109,10 @@ NIM
 reject mutualWriters 'serialize cycle' <<'NIM'
 import sersir, packed
 type
-  A {.serde(transparent).} = ref object
+  A {.serialize(transparent).} = ref object
     b: B
-  B {.serde(transparent).} = ref object
-    back {.skipDeserializing.}: A
+  B {.serialize(transparent).} = ref object
+    back: A
     value {.skipSerializing.}: int
 proc write(x: A) {.raises: SerdeFailure.} =
   var w = default(PackedWriter)
@@ -1120,14 +1120,14 @@ proc write(x: A) {.raises: SerdeFailure.} =
 NIM
 reject mixedFrom 'sersir: conflicting read conversions' <<'NIM'
 import sersir, packed
-type X {.serde.} = object
+type X {.deserialize.} = object
   n {.fromWire(int, first), tryFrom(int, second).}: int
 var d = reader([])
 discard decode(d, X)
 NIM
 reject mixedInto 'sersir: write conversion conflicts' <<'NIM'
 import sersir, packed
-type X {.serde.} = object
+type X {.serialize.} = object
   n {.tryInto(first), serializeWith(second).}: int
 var w: PackedWriter
 discard encode(w, X(n: 1))
@@ -1135,14 +1135,14 @@ NIM
 reject falliblePlain '(risky)' <<'NIM'
 import sersir, packed
 proc risky(x: int): int {.raises: SerdeFailure.} = reject(invalidValue, "failed")
-type X {.serde.} = object
+type X {.deserialize.} = object
   n {.fromWire(int, risky).}: int
 var d = reader([])
 discard decode(d, X)
 NIM
 reject selfRead 'sersir: model conversion cannot use itself' <<'NIM'
 import sersir, packed
-type X {.serde(tryFrom(X, same)).} = object
+type X {.deserialize(tryFrom(X, same)).} = object
   n: int
 func same(x: X): X = x
 var d = reader([])
@@ -1150,7 +1150,7 @@ discard decode(d, X)
 NIM
 reject selfWrite 'sersir: model conversion cannot use itself' <<'NIM'
 import sersir, packed
-type X {.serde(into(same)).} = object
+type X {.serialize(into(same)).} = object
   n: int
 func same(x: X): X = x
 var w: PackedWriter
@@ -1180,14 +1180,14 @@ discard decode(d, X)
 NIM
 reject conflictingValidator 'sersir: model conversions exclude field annotations' <<'NIM'
 import sersir, packed
-type X {.serde(tryFrom(int, make)).} = object
+type X {.deserialize(tryFrom(int, make)).} = object
   n {.validate(positive).}: int
 var d = reader([])
 discard decode(d, X)
 NIM
 reject selfTransparentRead 'sersir: model conversion cannot use itself' <<'NIM'
 import sersir, packed
-type Id {.serde(transparent).} = object
+type Id {.deserialize(transparent).} = object
   n {.fromWire(Id, unwrap).}: int
 func unwrap(x: Id): int = x.n
 var d = reader([1'u8])
@@ -1195,7 +1195,7 @@ discard decode(d, Id)
 NIM
 reject selfTransparentWrite 'sersir: model conversion cannot use itself' <<'NIM'
 import sersir, packed
-type Id {.serde(transparent).} = object
+type Id {.serialize(transparent).} = object
   n {.tryInto(wrap).}: int
 func wrap(n: int): Id = Id(n: n)
 var w = PackedWriter()
@@ -1203,7 +1203,7 @@ discard encode(w, Id(n: 1))
 NIM
 reject recursiveOptionRead 'sersir: model conversion cannot use itself' <<'NIM'
 import sersir, packed, std/opt
-type Id {.serde(transparent).} = object
+type Id {.deserialize(transparent).} = object
   n {.fromWire(Opt[Opt[Id]], unwrap).}: int
 template selfConversion(wire: typedesc[Opt[Id]]; model: typedesc[Id]; recurse: untyped): bool = false
 func unwrap(x: Opt[Opt[Id]]): int = 1
@@ -1212,7 +1212,7 @@ discard decode(d, Id)
 NIM
 reject recursiveOptionWrite 'sersir: model conversion cannot use itself' <<'NIM'
 import sersir, packed, std/opt
-type Id {.serde(into(project)).} = object
+type Id {.serialize(into(project)).} = object
   n: int
 func project(x: Id): Opt[Id] = some(x)
 var w: PackedWriter
@@ -1385,4 +1385,290 @@ type
   BadAlias = BadEnum
 var r = reader([])
 discard decode(r, BadAlias)
+NIM
+
+# S09 (A01, A02, A03, A04, A51, A53): local PAIR validation & directional boundaries.
+reject pairSkipSerializeIf 'sersir: skipSerializeIf is not allowed in paired schema Row.n; use {.serialize.} for a write-only model' <<'NIM'
+import sersir, named
+func isZero(x: int): bool = x == 0
+type Row {.serde.} = object
+  n {.skipSerializeIf(isZero).}: int
+var w: KeyWriter
+discard encode(w, Row(n: 0))
+NIM
+reject pairRenameSerialize 'sersir: renameSerialize is not allowed in paired schema Row.n' <<'NIM'
+import sersir, named
+type Row {.serde.} = object
+  n {.renameSerialize("x").}: int
+var w: KeyWriter
+discard encode(w, Row(n: 1))
+NIM
+reject pairRenameDeserialize 'sersir: renameDeserialize is not allowed in paired schema Row.n' <<'NIM'
+import sersir, named
+type Row {.serde.} = object
+  n {.renameDeserialize("x").}: int
+var r = script(@["x"], @[1])
+discard decode(r, Row)
+NIM
+reject pairSkipSerializing 'sersir: skipSerializing is not allowed in paired schema Row.n' <<'NIM'
+import sersir, named
+type Row {.serde.} = object
+  n {.skipSerializing.}: int
+var w: KeyWriter
+discard encode(w, Row(n: 1))
+NIM
+reject pairSkipDeserializing 'sersir: skipDeserializing is not allowed in paired schema Row.n' <<'NIM'
+import sersir, named
+type Row {.serde.} = object
+  n {.skipDeserializing.}: int
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject pairSkipPrivateSerializing 'sersir: skipPrivateSerializing is not allowed in paired schema Row' <<'NIM'
+import sersir, named
+type Row {.serde(skipPrivateSerializing).} = object
+  a*: int
+  b: int
+var w: KeyWriter
+discard encode(w, Row(a: 1, b: 2))
+NIM
+reject pairSkipPrivateDeserializing 'sersir: skipPrivateDeserializing is not allowed in paired schema Row' <<'NIM'
+import sersir, named
+type Row {.serde(skipPrivateDeserializing).} = object
+  a*: int
+  b: int
+var r = script(@["a"], @[1])
+discard decode(r, Row)
+NIM
+reject pairOutputNotInAliases 'sersir: paired schema output key "user_id" on Row.userId is not accepted on read' <<'NIM'
+import sersir, named
+type Row {.serde(renameAll(SnakeCase)).} = object
+  userId {.aliases("old").}: int
+var w: KeyWriter
+discard encode(w, Row(userId: 1))
+NIM
+reject pairOneSidedHook 'sersir: one-sided field hook is not allowed in paired schema Row.n' <<'NIM'
+import sersir, packed
+proc put[S: Serializer](v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v)
+type Row {.serde.} = object
+  n {.serializeWith(put).}: int
+var w: PackedWriter
+discard encode(w, Row(n: 1))
+NIM
+reject pairConflictingMarkers 'sersir: conflicting mode marker deserialize on Row' <<'NIM'
+import sersir, named
+type Row {.serialize(deserialize).} = object
+  n: int
+var w: KeyWriter
+discard encode(w, Row(n: 1))
+NIM
+reject writeOnlyReadPragma 'sersir: skipDeserializing is read-only and not allowed in write-only schema Row.n' <<'NIM'
+import sersir, named
+type Row {.serialize.} = object
+  n {.skipDeserializing.}: int
+var w: KeyWriter
+discard encode(w, Row(n: 1))
+NIM
+reject readOnlyWritePragma 'sersir: skipSerializeIf is write-only and not allowed in read-only schema Row.n' <<'NIM'
+import sersir, named
+func isZero(x: int): bool = x == 0
+type Row {.deserialize.} = object
+  n {.skipSerializeIf(isZero).}: int
+var r = script(@["n"], @[1])
+discard decode(r, Row)
+NIM
+reject pairTransparentTwoFields 'sersir: transparent in paired schema Wrap requires one shared participating field for both directions' <<'NIM'
+import sersir, packed
+type Wrap {.serde(transparent).} = object
+  a: int
+  b: int
+var w: PackedWriter
+discard encode(w, Wrap(a: 1, b: 2))
+NIM
+reject pairTransparentZeroFields 'sersir: transparent in paired schema Wrap requires one shared participating field for both directions' <<'NIM'
+import sersir, packed
+type Wrap {.serde(transparent).} = object
+  a {.skipped.}: int
+var w: PackedWriter
+discard encode(w, Wrap(a: 1))
+NIM
+reject pairWriteOnlyLocalReadConflict 'sersir: duplicate read name: b' <<'NIM'
+import sersir
+type WriteOnly = object
+template namedFields*(w: WriteOnly): bool = true
+proc writeBool*(w: var WriteOnly; v: bool) = discard
+proc writeInt*(w: var WriteOnly; v: int64) = discard
+proc writeString*(w: var WriteOnly; v: string) = discard
+proc writePresence*(w: var WriteOnly; present: bool) = discard
+proc beginSeq*(w: var WriteOnly; count: int) = discard
+proc writeElement*(w: var WriteOnly; index: ElementPosition) = discard
+proc endSeq*(w: var WriteOnly) = discard
+proc beginRecord*(w: var WriteOnly; count: int) = discard
+proc writeField*(w: var WriteOnly; index: RecordPosition; name: string) = discard
+proc endRecord*(w: var WriteOnly) = discard
+proc finishWrite*(w: var WriteOnly): int = 0
+type Bad {.serde.} = object
+  a {.aliases("b").}: int
+  b: int
+var w: WriteOnly
+discard encode(w, Bad(a: 1, b: 2))
+NIM
+reject pairReadOnlyLocalWriteConflict 'sersir: skipSerializeIf is not allowed in paired schema Bad.a' <<'NIM'
+import sersir
+type ReadOnly = object
+template namedFields*(r: ReadOnly): bool = true
+proc readBool*(r: var ReadOnly): bool = false
+proc readInt*(r: var ReadOnly): int64 = 0
+proc readString*(r: var ReadOnly): string = ""
+proc readPresence*(r: var ReadOnly): bool = false
+proc openSeq*(r: var ReadOnly): ContainerSize = ExactCount(length: 0)
+proc nextElement*(r: var ReadOnly; index: ElementPosition; count: ContainerSize): bool = false
+proc closeSeq*(r: var ReadOnly) = discard
+proc openRecord*(r: var ReadOnly) = discard
+proc nextField*(r: var ReadOnly; index: RecordPosition; count: int): FieldKey = NoField()
+proc closeRecord*(r: var ReadOnly) = discard
+proc finishRead*(r: var ReadOnly) = discard
+func isZero(x: int): bool = x == 0
+type Bad {.serde.} = object
+  a {.skipSerializeIf(isZero).}: int
+var r: ReadOnly
+discard decode(r, Bad)
+NIM
+reject pairTwoReadConversions 'sersir: conflicting read conversions on Row.n' <<'NIM'
+import sersir, packed
+func f1(x: int): int = x
+func f2(x: string): int = x.len
+func g(x: int): int = x
+type Row {.serde.} = object
+  n {.fromWire(int, f1), tryFrom(string, f2), into(g).}: int
+var w: PackedWriter
+discard encode(w, Row(n: 1))
+NIM
+reject pairTwoWriteConversions 'sersir: conflicting write conversions on Row.n' <<'NIM'
+import sersir, packed
+func f(x: int): int = x
+func g1(x: int): int = x
+func g2(x: int): int = x
+type Row {.serde.} = object
+  n {.fromWire(int, f), into(g1), tryInto(g2).}: int
+var w: PackedWriter
+discard encode(w, Row(n: 1))
+NIM
+reject pairOneSidedConversion 'sersir: paired schema requires both read and write conversions on Row.n' <<'NIM'
+import sersir, packed
+func f(x: int): int = x
+type Row {.serde.} = object
+  n {.fromWire(int, f).}: int
+var r = reader([1'u8])
+discard decode(r, Row)
+NIM
+reject pairConversionWireMismatchField 'sersir: paired write conversion must return declared wire type on Row.n' <<'NIM'
+import sersir, packed
+func f(x: int): int = x
+func toStr(x: int): string = "x"
+type Row {.serde.} = object
+  n {.fromWire(int, f), into(toStr).}: int
+var w: PackedWriter
+discard encode(w, Row(n: 1))
+NIM
+reject pairConversionWireMismatchModel 'sersir: paired write conversion must return declared wire type on Code' <<'NIM'
+import sersir, packed
+type Code {.serde(fromWire(int, f), into(toStr)).} = object
+  id: int
+func f(x: int): Code = Code(id: x)
+func toStr(x: Code): string = "x"
+var w: PackedWriter
+discard encode(w, Code(id: 1))
+NIM
+reject pairConversionBadReadReturn 'expected: int64 but got: string' <<'NIM'
+import sersir, packed
+func badFrom(x: int): string = "x"
+func goodInto(x: int): int = x
+type Row {.serde.} = object
+  n {.fromWire(int, badFrom), into(goodInto).}: int
+var r = reader([1'u8])
+discard decode(r, Row)
+NIM
+reject pairNestedReadOnlyDirect 'sersir: paired schema Parent cannot structurally include read-only model Child at Parent.child' <<'NIM'
+import sersir, packed
+type
+  Child {.deserialize.} = object
+    id: int
+  Parent {.serde.} = object
+    child: Child
+var r = reader([1'u8])
+discard decode(r, Parent)
+NIM
+reject pairNestedReadOnlySeq 'sersir: paired schema Parent cannot structurally include read-only model Child at Parent.items' <<'NIM'
+import sersir, packed
+type
+  Child {.deserialize.} = object
+    id: int
+  Parent {.serde.} = object
+    items: seq[Child]
+var r = reader([0'u8])
+discard decode(r, Parent)
+NIM
+reject pairNestedReadOnlyOpt 'sersir: paired schema Parent cannot structurally include read-only model Child at Parent.maybe' <<'NIM'
+import sersir, packed, std/opt
+type
+  Child {.deserialize.} = object
+    id: int
+  Parent {.serde.} = object
+    maybe: Opt[Child]
+var r = reader([0'u8])
+discard decode(r, Parent)
+NIM
+reject pairNestedWriteOnlyFlatten 'sersir: paired schema cannot flatten write-only model Part at Parent.part' <<'NIM'
+import sersir, packed
+type
+  Part {.serialize.} = object
+    id: int
+  Parent {.serde.} = object
+    part {.flatten.}: Part
+var w: PackedWriter
+discard encode(w, Parent(part: Part(id: 1)))
+NIM
+reject pairNestedReadOnlyWithManualSerialize 'sersir: paired schema Parent cannot structurally include read-only model Child at Parent.child' <<'NIM'
+import sersir, packed
+type
+  Child {.deserialize.} = object
+    id: int
+  Parent {.serde.} = object
+    child: Child
+proc serialize*[S: Serializer](s: var S; c: Child) {.raises: SerdeFailure.} = serialize(s, c.id)
+var w: PackedWriter
+discard encode(w, Parent(child: Child(id: 1)))
+NIM
+reject pairNestedReadOnlyBase 'sersir: paired schema cannot inherit from read-only base Base' <<'NIM'
+import sersir, packed
+type
+  Base {.deserialize.} = object of RootObj
+    a: int
+  Child {.serde.} = object of Base
+    b: int
+var r = reader([1'u8, 2])
+discard decode(r, Child)
+NIM
+reject pairCodecWrongWriteSig 'serialize(BadCodec' <<'NIM'
+import sersir, packed
+type
+  BadCodec = object
+  Row {.serde.} = object
+    n {.deserWith(BadCodec).}: int
+proc serialize*(c: typedesc[BadCodec]; v: string; s: var PackedWriter) = discard
+proc deserialize*[D: Deserializer](c: typedesc[BadCodec]; d: var D): int {.raises: SerdeFailure.} = deserialize(d, int)
+var w: PackedWriter
+discard encode(w, Row(n: 1))
+NIM
+reject pairCodecWrongReadSig 'deserialize(BadCodec' <<'NIM'
+import sersir, packed
+type
+  BadCodec = object
+  Row {.serde.} = object
+    n {.deserWith(BadCodec).}: int
+proc serialize*[S: Serializer](c: typedesc[BadCodec]; v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v)
+proc deserialize*(c: typedesc[BadCodec]; d: var PackedReader): string = "x"
+var r = reader([1'u8])
+discard decode(r, Row)
 NIM

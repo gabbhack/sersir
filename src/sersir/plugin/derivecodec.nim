@@ -2,6 +2,7 @@
 ## Typed plugin: register explicit overloads, decide marker constraints, or
 ## instantiate one codec body. All requests use Nimony's declaration cache.
 import plugins, schema, plan, generate, markers, binding, forwarding
+import std/strutils
 
 proc markerModule(): string =
   # Match our pragmas by symbol owner, not by spelling at the use site.
@@ -159,23 +160,64 @@ proc requestGeneric(decl: TypeDecl; defs: NifCursor; missing: var seq[SymId]): N
     result = findTypeDecl(defs, head)
     if not result.hasMore and head notin missing: missing.add head
 
-proc requestFields(node, defs, generic: NifCursor; origin: string; visited, missing: var seq[SymId]) =
+proc requestChildTypes(typ, defs: NifCursor; visited, missing: var seq[SymId]) =
+  if typ.typeKind == RefT:
+    requestChildTypes(typ.firstChild, defs, visited, missing)
+    return
+  if typ.typeKind == ArrayT:
+    for child in typ.children: requestChildTypes(child, defs, visited, missing)
+    return
+  if typ.typeKind == TupleT:
+    for child in typ.children:
+      if child.otherKind in {FldU, GfldU}:
+        requestChildTypes(child.asLocal.typ, defs, visited, missing)
+      elif child.kind == TagLit and child.tagText == "kv":
+        var v = child.firstChild
+        skip v
+        if v.hasMore: requestChildTypes(v, defs, visited, missing)
+      else:
+        requestChildTypes(child, defs, visited, missing)
+    return
+  if typ.kind != Symbol or typ.symId in visited: return
+  visited.add typ.symId
+  let n = findTypeDecl(defs, typ.symId)
+  if not n.hasMore:
+    if typ.symId notin missing: missing.add typ.symId
+    return
+  let d = n.asTypeDecl
+  if d.body.kind == Symbol or d.body.typeKind == RefT:
+    requestChildTypes(d.body, defs, visited, missing)
+    return
+  if d.genericHead.hasMore:
+    discard d.requestGeneric(defs, missing)
+    if d.genericHead.symId.symBasename in ["seq", "Opt", "Table"]:
+      var arg = d.genericHead
+      skip arg
+      while arg.hasMore:
+        requestChildTypes(arg, defs, visited, missing)
+        skip arg
+
+proc requestFields(node, defs, generic: NifCursor; origin: string; visited, childVisited, missing: var seq[SymId]) =
   # Batch each frontier of structural fields. Ordinary values (including
   # recursive ones) still go through their open codec, never this walk.
-  if node.otherKind in {FldU, GfldU} and node.asLocal.flattened(generic, origin):
-    var arg = node.asLocal.typ
-    while arg.kind == Symbol and arg.symId notin visited:
-      visited.add arg.symId
-      let n = findTypeDecl(defs, arg.symId)
-      if not n.hasMore:
-        if arg.symId notin missing: missing.add arg.symId
-        break
-      let decl = n.asTypeDecl
-      let head = decl.requestGeneric(defs, missing)
-      arg = decl.body
-      if arg.typeKind == ObjectT:
-        requestFields(arg, defs, head, origin, visited, missing)
-        arg = decl.recordBase
+  if node.otherKind in {FldU, GfldU}:
+    let local = node.asLocal
+    if local.flattened(generic, origin):
+      var arg = local.typ
+      while arg.kind == Symbol and arg.symId notin visited:
+        visited.add arg.symId
+        let n = findTypeDecl(defs, arg.symId)
+        if not n.hasMore:
+          if arg.symId notin missing: missing.add arg.symId
+          break
+        let decl = n.asTypeDecl
+        let head = decl.requestGeneric(defs, missing)
+        arg = decl.body
+        if arg.typeKind == ObjectT:
+          requestFields(arg, defs, head, origin, visited, childVisited, missing)
+          arg = decl.recordBase
+    else:
+      requestChildTypes(local.typ, defs, childVisited, missing)
   # An else arm needs the enum members not mentioned in the explicit arms.
   if node.stmtKind == CaseS:
     let tag = node.firstChild.asLocal.typ
@@ -184,7 +226,7 @@ proc requestFields(node, defs, generic: NifCursor; origin: string; visited, miss
         if arm.otherKind == ElseU and not findDecl(defs, tag.symId).hasMore and tag.symId notin missing:
           missing.add tag.symId
   if node.typeKind == ObjectT or node.stmtKind in {CaseS, StmtsS} or node.otherKind in {OfU, ElseU}:
-    for child in node.children: requestFields(child, defs, generic, origin, visited, missing)
+    for child in node.children: requestFields(child, defs, generic, origin, visited, childVisited, missing)
 
 proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   let op = pluginName(input)
@@ -216,7 +258,7 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   let writing = op in ["writeFlag", "ssWriteBody"]
   let direction = if writing: "serialize" else: "deserialize"
   var hierarchy: seq[TypeDecl] = @[]
-  var seen, visited, missing: seq[SymId] = @[]
+  var seen, visited, childVisited, missing: seq[SymId] = @[]
   var arg = model
   var refs = 0
   while arg.kind != DotToken:
@@ -250,16 +292,12 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
     hierarchy.add decl
     let head = decl.requestGeneric(defs, missing)
     if not decl.badStorage(defs).hasMore:
-      requestFields(decl.body, defs, head, origin, visited, missing)
+      requestFields(decl.body, defs, head, origin, visited, childVisited, missing)
     arg = decl.recordBase
   if missing.len != 0: return needTypes(missing)
   if hierarchy.len == 0: bad(input, "expected a model declaration")
-  let mode =
-    if hierarchy[0].marked(origin, "serialize") and hierarchy[0].marked(origin, "deserialize"): PairedMode
-    elif hierarchy[0].marked(origin, "serialize"): WriteOnlyMode
-    elif hierarchy[0].marked(origin, "deserialize"): ReadOnlyMode
-    else: PairedMode
   if dump:
+    let mode = hierarchy[0].declaredMode(origin)
     let hintText = if anchor.kind == StrLit: anchor.stringValue else: ""
     let hints = parseHints(hintText, anchor)
     let schema = analyze(model, defs, hierarchy, origin, direction, "", mode)
@@ -268,7 +306,19 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
     result.addStrLit dumpPlan(compiled, not hints.semanticOnly)
     return
   if anchor.kind != StrLit: bad(input, "expected registration site")
-  let site = anchor.stringValue
+  var site = anchor.stringValue
+  var mode = PairedMode
+  if site == "":
+    mode = hierarchy[0].declaredMode(origin)
+  elif site.startsWith("paired:"):
+    mode = PairedMode
+    site = site[7 .. ^1]
+  elif site.startsWith("write:"):
+    mode = WriteOnlyMode
+    site = site[6 .. ^1]
+  elif site.startsWith("read:"):
+    mode = ReadOnlyMode
+    site = site[5 .. ^1]
   var hints = default(PlanHints)
   if op == "ssReadBodyWith":
     skip anchor
