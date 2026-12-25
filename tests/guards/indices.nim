@@ -13,7 +13,7 @@ when defined(fail): discard xs[RootRecord]
 
 import sersir/protocol
 when defined(badSpelling):
-  discard KnownHit(spelling: RecordPosition(0))
+  discard MatchHit(spelling: RecordPosition(0))
 when defined(badPair):
   let pos: PairPosition = ElementPosition(0)
   discard pos

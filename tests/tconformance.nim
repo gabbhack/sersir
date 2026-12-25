@@ -21,12 +21,19 @@ checkBytesWriter(pack, rawBytes)
 checkBytesReader(unpack, rawBytes)
 
 include named
-from sersir/keys import matchField
+from sersir/keys import matchField, matchKey
 
-proc nextKnownField*(d: var Named; index: RecordPosition; names: openArray[string]): KnownKey =
+proc nextMatchedField*(d: var Named; index: RecordPosition; names: openArray[string]; expected: SpellingHint;
+    plan: openArray[KeyPlanEntry]; canSkip: bool): MatchedField {.raises: SerdeFailure.} =
   case d.nextField(index, names.len)
-  of ByName(name): result = matchField(name, names)
-  else: result = KnownEnd()
+  of NameEnd(): return MatchEnd()
+  of ByName(name):
+    let hit = matchKey(name, names, plan)
+    if hit.found: return MatchHit(spelling: hit.id)
+    if canSkip:
+      atPath(name): d.skipValue()
+      return MatchSkipped()
+    result = MatchUnknown(name: name)
 
 proc readScript[T: Deserializable[Named]](input: sink Named; t: typedesc[T]): T {.raises: SerdeFailure.} =
   let value = deserialize(input, T)
@@ -37,3 +44,4 @@ checkNamedReader(readScript, script(@["b", "a"], @[2, 1]),
   script(@["a", "a"], @[1, 2]), script(@["a"], @[1]), script(@["a/~"], @[1]))
 checkSkip(readScript, script(@["extra", "a"], @[42, 1]))
 checkFieldLookup(readScript, script(@["b", "a/~"], @[2, 1]))
+checkFieldSkip(readScript, script(@["extra", "a"], @[42, 1]))

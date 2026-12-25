@@ -300,8 +300,9 @@ its selector.
 - See [model layouts](models.md) for native sums, generic parameters,
   inheritance, ordinary tags, nested cases and references. A required field
   does not need `default(T)`. A skipped input or bare `defaultValue` does.
-- `skipSerializeIf`, directional exclusion and `untagged` require the optional
-  `namedFields(adapter)` capability. Packed returns `unsupportedValue` for
-  those layouts. Symmetric exclusion removes a slot in both directions.
+- `skipSerializeIf`, directional exclusion and `untagged` require a named
+  record format (`recordMode -> NamedLayout`). Positional formats reject those
+  layouts at specialization time. Symmetric exclusion removes a slot in both
+  directions.
 - Discarding a value requires `skipValue(var reader)`. See the [shared decode limits](limits.md). Adapters set their
   own depth limits and must reject malformed skipped values.
