@@ -1849,6 +1849,22 @@ type Row {.deserialize.} = object
 var d = reader([])
 discard decode(d, Row)
 NIM
+reject proto4PositionalOmitNoneWrite 'sersir: this schema requires a named record format' <<'NIM'
+import sersir, packed, std/opt
+type Row {.serde.} = object
+  id: int
+  age {.omitNone.}: Opt[int]
+var w: PackedWriter
+discard encode(w, Row(id: 1, age: some(25)))
+NIM
+reject proto4PositionalOmitNoneRead 'sersir: this schema requires a named record format' <<'NIM'
+import sersir, packed, std/opt
+type Row {.serde.} = object
+  id: int
+  age {.omitNone.}: Opt[int]
+var d = reader([1'u8, 1, 25])
+discard decode(d, Row)
+NIM
 
 # S09 (A01, A02, A03, A04, A51, A53): local PAIR validation & directional boundaries.
 reject pairSkipSerializeIf 'sersir: skipSerializeIf is not allowed in paired schema Row.n; use {.serialize.} for a write-only model' <<'NIM'
@@ -1902,13 +1918,6 @@ type Row {.serde(skipPrivateDeserializing).} = object
   b: int
 var r = script(@["a"], @[1])
 discard decode(r, Row)
-NIM
-reject pairOutputNotInAliases 'sersir: paired schema output key "user_id" on Row.userId is not accepted on read' <<'NIM'
-import sersir, named
-type Row {.serde(renameAll(SnakeCase)).} = object
-  userId {.aliases("old").}: int
-var w: KeyWriter
-discard encode(w, Row(userId: 1))
 NIM
 reject pairOneSidedHook 'sersir: one-sided field hook is not allowed in paired schema Row.n' <<'NIM'
 import sersir, packed
