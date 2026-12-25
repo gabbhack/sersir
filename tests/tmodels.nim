@@ -94,8 +94,6 @@ var unselected = reader(@[0'u8, 17])
 assert must(decode(unselected, Nested)).plain == 17
 var job = reader(@[4'u8, 100, 111, 110, 101, 2])
 assert must(decode(job, Job[int])).kind == done
-var inferred = reader(@[1'u8])
-assert rejected(decode(inferred, Event)).kind == unsupportedValue
 
 # Parent order and generic substitution must agree on both adapters.
 var childWriter = default(PackedWriter)

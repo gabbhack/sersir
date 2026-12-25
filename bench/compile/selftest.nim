@@ -160,7 +160,7 @@ proc samples() {.raises.} =
 
 proc checks() {.raises.} =
   require not usesExceptions("const SersirProtocolVersion* = 1"), "Protocol 1"
-  for v in ["2", "3"]: require usesExceptions("const\n  SersirProtocolVersion* = " & v), "Protocol " & v
+  for v in ["2", "3", "4"]: require usesExceptions("const\n  SersirProtocolVersion* = " & v), "Protocol " & v
   rejects: discard usesExceptions("# SersirProtocolVersion* = 2")
   require spread(delta(@[10.0, 90.0, 20.0], @[100.0, 80.0, 25.0])) == "5 [-10, 90]", "Paired differences"
   require spread(delta(@[100.0, 80.0, 25.0], @[101.0, 90.0, 30.0])) == "5 [1, 10]", "Layout differences"

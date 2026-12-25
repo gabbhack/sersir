@@ -15,9 +15,9 @@
 ## | `empty` | `seq[int]` | empty |
 {.feature: "staticContracts".}
 import std/[assertions, opt, tables]
-import sersir, sersir/maps
+import sersir, sersir/[maps, keys]
 export sersir, maps
-from sersir/fields import NamedFields, KnownFields
+from sersir/fields import MatchedFields, Skippable
 
 # Do not hide checks behind `assert`: even -d:noAssertions must run the suite.
 proc fail(test, message: string) {.noreturn.} =
@@ -71,50 +71,55 @@ template checkWriter*(write, expected: untyped) =
 
 # Check framing directly. Inverse codecs alone could agree on the wrong counts,
 # skip a child together or silently treat an invalid negative count as unknown.
-proc field(key: FieldKey; index: int; name: string; named: bool) {.raises: SerdeFailure.} =
-  case key
-  of NoField(): reject(missingField, name)
-  of ByName(k):
-    if not named: reject(invalidValue, "unexpected named field")
-    if k != name: reject(invalidValue, "expected field " & name)
-  of ByIndex(i):
-    if named: reject(invalidValue, "unexpected positional field")
-    if int(i) != index: reject(invalidValue, "incorrect field index")
-
-proc framing[D: Deserializer](d: var D; named: bool): Framing {.raises: SerdeFailure.} =
-  # Only pass library data to the oracle, never the adapter itself.
-  const names = ["ok", "text", "items", "empty"]
+proc framingField[D: Deserializer](d: var D; index: int) {.raises: SerdeFailure.} =
   const expected = [7, 0, 11]
+  case index
+  of 0:
+    if not d.readBool(): reject(invalidValue, "expected true")
+  of 1:
+    if d.readString() != "A\n": reject(invalidValue, "incorrect text")
+  else:
+    let size = if index == 2: expected.len else: 0
+    let n = d.openSeq()
+    case n
+    of UnknownCount(): discard
+    of ExactCount(actual):
+      if actual != size: reject(invalidValue, "incorrect element count")
+    for i in 0 ..< size:
+      if not d.nextElement(ElementPosition(i), n): reject(invalidValue, "early end of sequence")
+      let x = deserialize(d, Opt[int])
+      if expected[i] == 0:
+        if x.isSome: reject(invalidValue, "expected absent value")
+      elif x.get(0) != expected[i]: reject(invalidValue, "incorrect present value")
+    if d.nextElement(ElementPosition(size), n): reject(invalidValue, "extra element")
+    d.closeSeq()
+
+proc deserialize*[D: NamedDeserializer](d: var D; t: typedesc[Framing]): Framing {.raises: SerdeFailure.} =
+  const names = ["ok", "text", "items", "empty"]
   d.openRecord()
   for index, name in names:
-    field(d.nextField(RecordPosition(index), 4), index, name, named)
-    case index
-    of 0:
-      if not d.readBool(): reject(invalidValue, "expected true")
-    of 1:
-      if d.readString() != "A\n": reject(invalidValue, "incorrect text")
-    else:
-      let size = if index == 2: expected.len else: 0
-      let n = d.openSeq()
-      case n
-      of UnknownCount(): discard
-      of ExactCount(actual):
-        if actual != size: reject(invalidValue, "incorrect element count")
-      for i in 0 ..< size:
-        if not d.nextElement(ElementPosition(i), n): reject(invalidValue, "early end of sequence")
-        let x = deserialize(d, Opt[int])
-        if expected[i] == 0:
-          if x.isSome: reject(invalidValue, "expected absent value")
-        elif x.get(0) != expected[i]: reject(invalidValue, "incorrect present value")
-      if d.nextElement(ElementPosition(size), n): reject(invalidValue, "extra element")
-      d.closeSeq()
+    case d.nextField(RecordPosition(index), 4)
+    of NameEnd(): reject(missingField, name)
+    of ByName(k):
+      if k != name: reject(invalidValue, "expected field " & name)
+    framingField(d, index)
   case d.nextField(RecordPosition(4), 4)
-  of NoField(): d.closeRecord()
-  else: reject(invalidValue, "extra field")
+  of NameEnd(): d.closeRecord()
+  of ByName(k): reject(invalidValue, "extra field " & k)
   result = Framing()
 
-proc deserialize*[D: Deserializer](d: var D; t: typedesc[Framing]): Framing {.raises: SerdeFailure.} =
-  result = framing(d, D is NamedFields)
+proc deserialize*[D: PositionalDeserializer](d: var D; t: typedesc[Framing]): Framing {.raises: SerdeFailure.} =
+  d.openRecord()
+  for index in 0 ..< 4:
+    case d.nextField(RecordPosition(index), 4)
+    of IndexEnd(): reject(missingField, "missing positional field")
+    of ByIndex(i):
+      if int(i) != index: reject(invalidValue, "incorrect field index")
+    framingField(d, index)
+  case d.nextField(RecordPosition(4), 4)
+  of IndexEnd(): d.closeRecord()
+  of ByIndex(i): reject(invalidValue, "extra field")
+  result = Framing()
 
 template checkReader*(read, sample, truncated, trailing, overflow: untyped) =
   ## Check the baseline framing and three independent inputs.
@@ -151,6 +156,7 @@ type
     a {.included.}: int
     b {.included.}: int
   Lookup = object
+  LookupSkip = object
   AfterSkip = object
   MapProbe = object
 
@@ -166,46 +172,70 @@ template checkNamedReader*(read, reordered, duplicate, missing, unknown: untyped
     failure("names/missing", read(missing, Pair), missingField, "/b")
     failure("names/unknown", read(unknown, Pair), unknownField, "/a~1~0")
 
-proc deserialize*[D: Deserializer and KnownFields](d: var D; t: typedesc[Lookup]): Lookup {.raises: SerdeFailure.} =
+proc deserialize*[D: MatchedFields](d: var D; t: typedesc[Lookup]): Lookup {.raises: SerdeFailure.} =
   # The first incoming key is the second spelling. Neither numbering is the
-  # model's field ordinal. The second key is absent from the lookup table.
+  # model's field ordinal. The second key is absent from the lookup table and
+  # must not be skipped when `canSkip` is false.
   const names = ["a", "b", "z"]
   d.openRecord()
-  case d.nextKnownField(RecordPosition(0), names)
-  of KnownHit(i):
-    if int(i) != 1 or d.readInt() != 2: reject(invalidValue, "expected spelling 1: 2")
+  case d.nextMatchedField(RecordPosition(0), names, spellingHint(0), EmptyPlan, false)
+  of MatchHit(i):
+    if checkedSpelling(i, names.len) != 1 or d.readInt() != 2: reject(invalidValue, "expected spelling 1: 2")
   else: reject(invalidValue, "expected spelling index")
-  case d.nextKnownField(RecordPosition(1), names)
-  of KnownUnknown(key):
+  case d.nextMatchedField(RecordPosition(1), names, spellingHint(2), EmptyPlan, false)
+  of MatchUnknown(key):
     if key != "a/~" or d.readInt() != 1: reject(invalidValue, "lost unknown key or value")
+  of MatchSkipped(): reject(invalidValue, "skipped when canSkip was false")
   else: reject(invalidValue, "expected unknown spelling")
-  case d.nextKnownField(RecordPosition(2), names)
-  of KnownEnd(): d.closeRecord()
+  case d.nextMatchedField(RecordPosition(2), names, spellingHint(-1), EmptyPlan, false)
+  of MatchEnd(): d.closeRecord()
   else: reject(invalidValue, "extra field after lookup")
   result = Lookup()
 
+proc deserialize*[D: MatchedFields and Skippable](d: var D; t: typedesc[
+    LookupSkip]): LookupSkip {.raises: SerdeFailure.} =
+  # Verify early skip consumes exactly one unknown value and leaves the next field intact.
+  const names = ["a"]
+  d.openRecord()
+  case d.nextMatchedField(RecordPosition(0), names, spellingHint(0), EmptyPlan, true)
+  of MatchSkipped(): discard
+  of MatchUnknown(key):
+    if key != "extra": reject(invalidValue, "expected extra")
+    d.skipValue()
+  else: reject(invalidValue, "expected unknown or skipped field")
+  case d.nextMatchedField(RecordPosition(1), names, spellingHint(0), EmptyPlan, true)
+  of MatchHit(i):
+    if checkedSpelling(i, names.len) != 0 or d.readInt() != 1: reject(invalidValue, "lost field after early skip")
+  else: reject(invalidValue, "expected a: 1 after early skip")
+  case d.nextMatchedField(RecordPosition(2), names, spellingHint(-1), EmptyPlan, true)
+  of MatchEnd(): d.closeRecord()
+  else: reject(invalidValue, "extra field after early skip")
+  result = LookupSkip()
+
 template checkFieldLookup*(read, input: untyped) =
-  ## For the optional nextKnownField fast path only. Read {b: 2, "a/~": 1}.
+  ## For the optional `nextMatchedField` fast path only. Read `{b: 2, "a/~": 1}`.
   discard success("names/lookup", read(input, Lookup))
 
-type Skippable = concept of Deserializer
-  proc skipValue(d: var Self) {.raises: SerdeFailure.}
+template checkFieldSkip*(read, nested: untyped) =
+  ## Check `nextMatchedField` with `canSkip = true` on `{extra: <nested>, a: 1}`.
+  discard success("names/lookupSkip", read(nested, LookupSkip))
 
-proc deserialize*[D: Skippable](d: var D; t: typedesc[AfterSkip]): AfterSkip {.raises: SerdeFailure.} =
+proc deserialize*[D: NamedDeserializer and Skippable](d: var D; t: typedesc[
+    AfterSkip]): AfterSkip {.raises: SerdeFailure.} =
   d.openRecord()
   # The width is the number of known fields, not the incoming field count.
   case d.nextField(RecordPosition(0), 1)
   of ByName(key):
     if key != "extra": reject(invalidValue, "expected extra")
     d.skipValue()
-  else: reject(invalidValue, "expected a named field")
+  of NameEnd(): reject(invalidValue, "expected a named field")
   case d.nextField(RecordPosition(1), 1)
   of ByName(key):
     if key != "a" or d.readInt() != 1: reject(invalidValue, "expected a: 1 after skip")
-  else: reject(invalidValue, "lost field after skip")
+  of NameEnd(): reject(invalidValue, "lost field after skip")
   case d.nextField(RecordPosition(2), 1)
-  of NoField(): d.closeRecord()
-  else: reject(invalidValue, "extra field after skip")
+  of NameEnd(): d.closeRecord()
+  of ByName(key): reject(invalidValue, "extra field after skip: " & key)
   result = AfterSkip()
 
 template checkSkip*(read, nested: untyped) =

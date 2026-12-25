@@ -8,11 +8,11 @@ var
   perfect {.threadvar.}: int
   fallback {.threadvar.}: int
 
-proc nextPlannedField*(d: var Named; index: RecordPosition; names: openArray[string]; expected: SpellingHint;
-    plan: openArray[int]; canSkip: bool): PlanMatch {.raises: SerdeFailure.} =
+proc nextMatchedField*(d: var Named; index: RecordPosition; names: openArray[string]; expected: SpellingHint;
+    plan: openArray[KeyPlanEntry]; canSkip: bool): MatchedField {.raises: SerdeFailure.} =
   inc planned
   for i, name in names:
-    let match = plannedIndex(name, names, plan)
+    let match = matchKey(name, names, plan)
     assert match.found and int(match.id) == i
   if names.len == 16:
     assert plan.len > 1
@@ -21,22 +21,21 @@ proc nextPlannedField*(d: var Named; index: RecordPosition; names: openArray[str
     assert plan.len == 1
     inc fallback
   case d.nextField(index, names.len)
-  of NoField(): return PlanEnd()
+  of NameEnd(): return MatchEnd()
   of ByName(key):
     if key == "extra": assert expected.found and names[int(expected.id)] == "extra"
-    if key == "past": return PlanHit(spelling: SpellingId(names.len))
-    if key == "negative": return PlanHit(spelling: SpellingId(-4))
-    if key == "illegal": return PlanSkipped()
+    if key == "past": return MatchHit(spelling: SpellingId(names.len))
+    if key == "negative": return MatchHit(spelling: SpellingId(-4))
+    if key == "illegal": return MatchSkipped()
     if key == "expected":
       assert int(index) == 0 and expected.found and names[int(expected.id)] == "id"
-      return PlanHit(spelling: expected.id)
-    let match = plannedIndex(key, names, plan)
-    if match.found: return PlanHit(spelling: match.id)
+      return MatchHit(spelling: expected.id)
+    let match = matchKey(key, names, plan)
+    if match.found: return MatchHit(spelling: match.id)
     if canSkip:
       atPath(key): d.skipValue()
-      return PlanSkipped()
-    result = PlanUnknown(name: key)
-  else: panic "unexpected ordinal"
+      return MatchSkipped()
+    result = MatchUnknown(name: key)
 
 template writeStaticField*(w: var KeyWriter; index: RecordPosition; key: static[string]) {.untyped.} =
   const spelling = key

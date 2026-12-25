@@ -1811,3 +1811,241 @@ var w: PackedWriter
 discard encode(w, Hidden(id: 1, cache: "local"))
 discard encode(w, Envelope(items: @[Middle(maybe: some(Hidden(id: 2, cache: "pub")))]))
 NIM
+# Protocol 4 static mode and event-type checks (S22: A32, A65, A85, §18).
+reject proto4BoolWriter 'sersir: serializer must declare recordMode returning NamedLayout or PositionalLayout' <<'NIM'
+import sersir
+type BadWriter = object
+func recordMode(s: BadWriter): bool = false
+proc writeBool(s: var BadWriter; x: bool) = discard
+proc writeInt(s: var BadWriter; x: int64) = discard
+proc writeString(s: var BadWriter; x: string) = discard
+proc writePresence(s: var BadWriter; present: bool) = discard
+proc beginSeq(s: var BadWriter; count: int) = discard
+proc writeElement(s: var BadWriter; index: ElementPosition) = discard
+proc endSeq(s: var BadWriter) = discard
+proc beginRecord(s: var BadWriter; count: int) = discard
+proc writeField(s: var BadWriter; index: RecordPosition; name: string) = discard
+proc endRecord(s: var BadWriter) = discard
+proc finishWrite(s: var BadWriter): int = 0
+type Row {.serde.} = object
+  a: int
+var w: BadWriter
+discard encode(w, Row(a: 1))
+NIM
+reject proto4OldNamedFields 'sersir: serializer must declare recordMode returning NamedLayout or PositionalLayout' <<'NIM'
+import sersir
+type OldWriter = object
+template namedFields(s: OldWriter): bool = false
+proc writeBool(s: var OldWriter; x: bool) = discard
+proc writeInt(s: var OldWriter; x: int64) = discard
+proc writeString(s: var OldWriter; x: string) = discard
+proc writePresence(s: var OldWriter; present: bool) = discard
+proc beginSeq(s: var OldWriter; count: int) = discard
+proc writeElement(s: var OldWriter; index: ElementPosition) = discard
+proc endSeq(s: var OldWriter) = discard
+proc beginRecord(s: var OldWriter; count: int) = discard
+proc writeField(s: var OldWriter; index: RecordPosition; name: string) = discard
+proc endRecord(s: var OldWriter) = discard
+proc finishWrite(s: var OldWriter): int = 0
+type Row {.serde.} = object
+  a: int
+var w: OldWriter
+discard encode(w, Row(a: 1))
+NIM
+reject proto4DualWriter 'sersir: serializer declares both NamedLayout and PositionalLayout recordMode' <<'NIM'
+import sersir
+type DualWriter = object
+func recordMode(s: DualWriter): NamedLayout = NamedLayout()
+func recordMode(s: DualWriter): PositionalLayout = PositionalLayout()
+proc writeBool(s: var DualWriter; x: bool) = discard
+proc writeInt(s: var DualWriter; x: int64) = discard
+proc writeString(s: var DualWriter; x: string) = discard
+proc writePresence(s: var DualWriter; present: bool) = discard
+proc beginSeq(s: var DualWriter; count: int) = discard
+proc writeElement(s: var DualWriter; index: ElementPosition) = discard
+proc endSeq(s: var DualWriter) = discard
+proc beginRecord(s: var DualWriter; count: int) = discard
+proc writeField(s: var DualWriter; index: RecordPosition; name: string) = discard
+proc endRecord(s: var DualWriter) = discard
+proc finishWrite(s: var DualWriter): int = 0
+type Row {.serde.} = object
+  a: int
+var w: DualWriter
+discard encode(w, Row(a: 1))
+NIM
+reject proto4MissingReadMode 'sersir: deserializer must declare one recordMode' <<'NIM'
+import sersir
+type NoMode = object
+proc readBool(d: var NoMode): bool = false
+proc readInt(d: var NoMode): int64 = 0
+proc readString(d: var NoMode): string = ""
+proc readPresence(d: var NoMode): bool = false
+proc openSeq(d: var NoMode): ContainerSize = UnknownCount()
+proc nextElement(d: var NoMode; index: ElementPosition; count: ContainerSize): bool = false
+proc closeSeq(d: var NoMode) = discard
+proc openRecord(d: var NoMode) = discard
+proc nextField(d: var NoMode; index: RecordPosition; count: int): NamedField = NameEnd()
+proc closeRecord(d: var NoMode) = discard
+proc finishRead(d: var NoMode) = discard
+type Row {.serde.} = object
+  a: int
+var d: NoMode
+discard decode(d, Row)
+NIM
+reject proto4NamedPosMismatch 'sersir: deserializer must declare one recordMode' <<'NIM'
+import sersir
+type Mismatch = object
+func recordMode(d: Mismatch): NamedLayout = NamedLayout()
+proc readBool(d: var Mismatch): bool = false
+proc readInt(d: var Mismatch): int64 = 0
+proc readString(d: var Mismatch): string = ""
+proc readPresence(d: var Mismatch): bool = false
+proc openSeq(d: var Mismatch): ContainerSize = UnknownCount()
+proc nextElement(d: var Mismatch; index: ElementPosition; count: ContainerSize): bool = false
+proc closeSeq(d: var Mismatch) = discard
+proc openRecord(d: var Mismatch) = discard
+proc nextField(d: var Mismatch; index: RecordPosition; count: int): PositionalField = IndexEnd()
+proc closeRecord(d: var Mismatch) = discard
+proc finishRead(d: var Mismatch) = discard
+type Row {.serde.} = object
+  a: int
+var d: Mismatch
+discard decode(d, Row)
+NIM
+reject proto4PosNamedMismatch 'sersir: deserializer must declare one recordMode' <<'NIM'
+import sersir
+type Mismatch = object
+func recordMode(d: Mismatch): PositionalLayout = PositionalLayout()
+proc readBool(d: var Mismatch): bool = false
+proc readInt(d: var Mismatch): int64 = 0
+proc readString(d: var Mismatch): string = ""
+proc readPresence(d: var Mismatch): bool = false
+proc openSeq(d: var Mismatch): ContainerSize = UnknownCount()
+proc nextElement(d: var Mismatch; index: ElementPosition; count: ContainerSize): bool = false
+proc closeSeq(d: var Mismatch) = discard
+proc openRecord(d: var Mismatch) = discard
+proc nextField(d: var Mismatch; index: RecordPosition; count: int): NamedField = NameEnd()
+proc closeRecord(d: var Mismatch) = discard
+proc finishRead(d: var Mismatch) = discard
+type Row {.serde.} = object
+  a: int
+var d: Mismatch
+discard decode(d, Row)
+NIM
+reject proto4OldFieldKey 'undeclared identifier' <<'NIM'
+import sersir/protocol
+var x: FieldKey
+discard x
+NIM
+reject proto4DualReadMode 'sersir: deserializer declares both NamedLayout and PositionalLayout recordMode' <<'NIM'
+import sersir
+type DualReader = object
+func recordMode(d: DualReader): NamedLayout = NamedLayout()
+func recordMode(d: DualReader): PositionalLayout = PositionalLayout()
+proc readBool(d: var DualReader): bool = false
+proc readInt(d: var DualReader): int64 = 0
+proc readString(d: var DualReader): string = ""
+proc readPresence(d: var DualReader): bool = false
+proc openSeq(d: var DualReader): ContainerSize = UnknownCount()
+proc nextElement(d: var DualReader; index: ElementPosition; count: ContainerSize): bool = false
+proc closeSeq(d: var DualReader) = discard
+proc openRecord(d: var DualReader) = discard
+proc nextField(d: var DualReader; index: RecordPosition; count: int): NamedField = NameEnd()
+proc nextField(d: var DualReader; index: RecordPosition; count: int): PositionalField = IndexEnd()
+proc closeRecord(d: var DualReader) = discard
+proc finishRead(d: var DualReader) = discard
+type Row {.serde.} = object
+  a: int
+var d: DualReader
+discard decode(d, Row)
+NIM
+reject proto4AccelWithoutNextField 'sersir: deserializer must declare one recordMode' <<'NIM'
+import sersir
+type AccelOnly = object
+func recordMode(d: AccelOnly): NamedLayout = NamedLayout()
+proc readBool(d: var AccelOnly): bool = false
+proc readInt(d: var AccelOnly): int64 = 0
+proc readString(d: var AccelOnly): string = ""
+proc readPresence(d: var AccelOnly): bool = false
+proc openSeq(d: var AccelOnly): ContainerSize = UnknownCount()
+proc nextElement(d: var AccelOnly; index: ElementPosition; count: ContainerSize): bool = false
+proc closeSeq(d: var AccelOnly) = discard
+proc openRecord(d: var AccelOnly) = discard
+proc nextMatchedField(d: var AccelOnly; index: RecordPosition; names: openArray[string]; expected: SpellingHint;
+    plan: openArray[KeyPlanEntry]; canSkip: bool): MatchedField = MatchEnd()
+proc closeRecord(d: var AccelOnly) = discard
+proc finishRead(d: var AccelOnly) = discard
+type Row {.serde.} = object
+  a: int
+var d: AccelOnly
+discard decode(d, Row)
+NIM
+reject proto4MismatchSum 'sersir: deserializer must declare one recordMode' <<'NIM'
+import sersir
+type BadSumReader = object
+func recordMode(d: BadSumReader): NamedLayout = NamedLayout()
+proc readBool(d: var BadSumReader): bool = false
+proc readInt(d: var BadSumReader): int64 = 0
+proc readString(d: var BadSumReader): string = ""
+proc readPresence(d: var BadSumReader): bool = false
+proc openSeq(d: var BadSumReader): ContainerSize = UnknownCount()
+proc nextElement(d: var BadSumReader; index: ElementPosition; count: ContainerSize): bool = false
+proc closeSeq(d: var BadSumReader) = discard
+proc openRecord(d: var BadSumReader) = discard
+proc nextField(d: var BadSumReader; index: RecordPosition; count: int): PositionalField = IndexEnd()
+proc closeRecord(d: var BadSumReader) = discard
+proc finishRead(d: var BadSumReader) = discard
+type Sum {.serde.} = object
+  case
+  of A: x: int
+  of B: discard
+var d: BadSumReader
+discard deserialize(d, Sum)
+NIM
+reject proto4VersionMismatch 'requires Sersir Protocol 3' <<'NIM'
+import sersir/protocol
+when SersirProtocolVersion != 3:
+  {.error: "requires Sersir Protocol 3".}
+NIM
+reject proto4PositionalInternalTagWrite 'sersir: this schema requires a named record format' <<'NIM'
+import sersir, packed
+type Signal {.serde(tag("type")).} = object
+  case
+  of Off: discard
+  of On: level: int
+var w: PackedWriter
+discard encode(w, Signal.Off())
+NIM
+reject proto4PositionalInternalTagRead 'sersir: this schema requires a named record format' <<'NIM'
+import sersir, packed
+type Signal {.serde(tag("type")).} = object
+  case
+  of Off: discard
+  of On: level: int
+var d = reader([])
+discard decode(d, Signal)
+NIM
+reject proto4PositionalUntaggedRead 'sersir: this schema requires a named record format' <<'NIM'
+import sersir, packed
+type Bare {.serde(untagged).} = object
+  case
+  of A: x: int
+  of B: discard
+var d = reader([])
+discard decode(d, Bare)
+NIM
+reject proto4PositionalSkipIfWrite 'sersir: this schema requires a named record format' <<'NIM'
+import sersir, packed
+func zero(x: int): bool = x == 0
+type Row {.serde.} = object
+  a {.skipSerializeIf(zero).}: int
+var w: PackedWriter
+discard encode(w, Row(a: 0))
+NIM
+reject proto4PositionalOneSidedSkip 'sersir: this schema requires a named record format' <<'NIM'
+import sersir, packed
+type Row {.serde.} = object
+  a {.skipDeserializing, defaultValue: 1.}: int
+var d = reader([])
+discard decode(d, Row)
+NIM
