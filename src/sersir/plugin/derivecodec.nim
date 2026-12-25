@@ -227,13 +227,11 @@ proc requestFields(node, defs, generic: NifCursor; origin: string; visited, chil
           arg = decl.recordBase
     else:
       requestChildTypes(local.typ, defs, childVisited, missing)
-  # An else arm needs the enum members not mentioned in the explicit arms.
+  # Request enum tag types for else-arm completion and untagged selector checks.
   if node.stmtKind == CaseS:
     let tag = node.firstChild.asLocal.typ
-    if tag.kind == Symbol:
-      for arm in node.children:
-        if arm.otherKind == ElseU and not findDecl(defs, tag.symId).hasMore and tag.symId notin missing:
-          missing.add tag.symId
+    if tag.kind == Symbol and not findDecl(defs, tag.symId).hasMore and tag.symId notin missing:
+      missing.add tag.symId
   if node.typeKind == ObjectT or node.stmtKind in {CaseS, StmtsS} or node.otherKind in {OfU, ElseU}:
     for child in node.children: requestFields(child, defs, generic, origin, visited, childVisited, missing)
 
