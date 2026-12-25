@@ -213,7 +213,7 @@ proc argument(args: openArray[NifCursor]; i: int; where: NifCursor): NifCursor {
   if i < 0 or i >= args.len: bad(where, "missing pragma argument")
   result = args[i]
 
-proc options(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""): Options {.raises: SchemaError.} =
+proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""): Options {.raises: SchemaError.} =
   var tagName = ""
   var contentName = ""
   var infer = false
@@ -470,10 +470,32 @@ proc parts(ctx: Context; hierarchy: seq[TypeDecl]): seq[Part] {.raises: SchemaEr
 proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: GateId;
               role: FieldRole; parent = RootRecord) {.raises: SchemaError.}
 
-proc requireRecord(decl: TypeDecl; operation: string) {.raises: SchemaError.} =
-  for p in decl.pragmas.children:
-    if p.pragmaKind in {UnionP, IncompleteStructP}:
-      bad(p, operation & " requires independent fields, not union or incomplete storage on " & spelling(decl.name))
+proc sourceName*(decl: TypeDecl): string {.raises: SchemaError.} =
+  result = spelling(decl.name)
+  if decl.innerObject and result.endsWith(".Obj"):
+    result = result[0 .. ^5]
+
+proc storagePragma(pragmas: NifCursor): NifCursor =
+  for p in pragmas.children:
+    if p.pragmaKind in {UnionP, IncompleteStructP}: return p
+  result = default(NifCursor)
+
+proc badStorage*(decl: TypeDecl; declarations: NifCursor): NifCursor =
+  result = storagePragma(decl.pragmas)
+  if not result.hasMore and decl.genericHead.hasMore:
+    let head = findTypeDecl(declarations, decl.genericHead.symId)
+    if head.hasMore: result = storagePragma(head.asTypeDecl.pragmas)
+
+proc requireRecord*(decl: TypeDecl; declarations: NifCursor; operation: string; via = "") {.raises: SchemaError.} =
+  let p = decl.badStorage(declarations)
+  if not p.hasMore: return
+  let name = decl.sourceName
+  let context = if via != "" and via != name: " via " & via else: ""
+  if p.pragmaKind == UnionP:
+    bad(p, operation & " cannot structurally traverse union " & name & context &
+        "; write a manual whole-value projection (explicit serialize/deserialize or whole-model conversion)")
+  bad(p, operation & " requires independent fields, not incomplete storage on " & name & context &
+      "; write a manual whole-value projection")
 
 proc expandRecord(m: var Layout; ctx: Context; field: sink Field) {.raises: SchemaError.} =
   # The container has no key. Its leaves share the enclosing layout's
@@ -494,7 +516,7 @@ proc expandRecord(m: var Layout; ctx: Context; field: sink Field) {.raises: Sche
       arg = decl.body
       continue
     if decl.body.typeKind != ObjectT: bad(loc, "flatten requires a value record on " & label)
-    decl.requireRecord("flatten")
+    decl.requireRecord(ctx.declarations, "flatten", label)
     hierarchy.add decl
     arg = decl.recordBase
   var ancestor = field.parent
@@ -723,9 +745,12 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
       (not result.opts.reading and result.opts.output.enabled):
     for part in parts: checkConverted(part.body, part.owner)
     return
+  let rootName = hierarchy[0].sourceName
+  let modelName = if model.kind == Symbol: spelling(model) else: rootName
+  for decl in hierarchy:
+    let via = if decl.name.symId == hierarchy[0].name.symId: modelName else: rootName
+    decl.requireRecord(declarations, direction, via)
   var sum = default(NifCursor)
-  if result.opts.transparent:
-    for decl in hierarchy: decl.requireRecord("transparent")
   for part in parts:
     var explicitCase = false
     var field = part.body.firstChild
@@ -772,10 +797,6 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
               " (" & spelling(prev.ctor) & ", " & spelling(ctor) & ")")
         result.layouts.add branch
       skip arm
-  for shape in result.layouts:
-    if shape.records.len > 1:
-      for decl in hierarchy: decl.requireRecord("flatten")
-      break
 
 type ForwardStep* = object
   ## Only the access path and the type participate in the recursion check.
