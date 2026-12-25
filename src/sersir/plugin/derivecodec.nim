@@ -1,7 +1,7 @@
 {.feature: "staticContracts".}
 ## Typed plugin: register explicit overloads, decide marker constraints, or
 ## instantiate one codec body. All requests use Nimony's declaration cache.
-import plugins, schema, generate, markers, binding, forwarding
+import plugins, schema, plan, generate, markers, binding, forwarding
 
 proc markerModule(): string =
   # Match our pragmas by symbol owner, not by spelling at the use site.
@@ -200,17 +200,19 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   let model = if request.typeKind == TupleT: request.firstChild else: request
   var anchor = request
   skip anchor
-  if op in ["ssWriteBody", "ssReadBody"]:
+  if op in ["ssWriteBody", "ssReadBody", "ssReadBodyWith"]:
     # The model can be concrete before the adapter. Do not select field
     # operations until both are known. The final tuple carries the adapter type.
     var adapterType = anchor
-    for i in 0 ..< 3: skip adapterType # site, context, operand pair
+    let skips = if op == "ssReadBodyWith": 4 else: 3 # site, [hints,] context, operand pair
+    for i in 0 ..< skips: skip adapterType
     let adapter = adapterType.firstChild
     if adapter.kind == Symbol:
       let ad = findDecl(defs, adapter.symId)
       if not ad.hasMore: return needTypes(adapter.symId)
       if isTypevarDecl(ad): return deferExpansion()
   let origin = markerModule()
+  let dump = op == "ssPlanDump"
   let writing = op in ["writeFlag", "ssWriteBody"]
   let direction = if writing: "serialize" else: "deserialize"
   var hierarchy: seq[TypeDecl] = @[]
@@ -242,7 +244,7 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
         return
       # Only explicit overloads supply a site. Never authorize a body based
       # on structural concept satisfaction alone.
-      if anchor.kind == StrLit and anchor.stringValue == "" and not marked:
+      if not dump and anchor.kind == StrLit and anchor.stringValue == "" and not marked:
         bad(model, "missing " & direction & " registration for " & spelling(decl.name))
     if decl.body.typeKind != ObjectT: bad(arg, "expected an object or ref object")
     hierarchy.add decl
@@ -251,9 +253,29 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
       requestFields(decl.body, defs, head, origin, visited, missing)
     arg = decl.recordBase
   if missing.len != 0: return needTypes(missing)
-  if anchor.kind != StrLit: bad(input, "expected registration site")
   if hierarchy.len == 0: bad(input, "expected a model declaration")
-  let schema = analyze(model, defs, hierarchy, origin, direction, anchor.stringValue)
+  let mode =
+    if hierarchy[0].marked(origin, "serialize") and hierarchy[0].marked(origin, "deserialize"): PairedMode
+    elif hierarchy[0].marked(origin, "serialize"): WriteOnlyMode
+    elif hierarchy[0].marked(origin, "deserialize"): ReadOnlyMode
+    else: PairedMode
+  if dump:
+    let hintText = if anchor.kind == StrLit: anchor.stringValue else: ""
+    let hints = parseHints(hintText, anchor)
+    let schema = analyze(model, defs, hierarchy, origin, direction, "", mode)
+    let compiled = buildPlan(schema, hints)
+    result = createTree()
+    result.addStrLit dumpPlan(compiled, not hints.semanticOnly)
+    return
+  if anchor.kind != StrLit: bad(input, "expected registration site")
+  let site = anchor.stringValue
+  var hints = default(PlanHints)
+  if op == "ssReadBodyWith":
+    skip anchor
+    if anchor.kind != StrLit: bad(anchor, "expected plan strategy hints")
+    hints = parseHints(anchor.stringValue, anchor)
+  let schema = analyze(model, defs, hierarchy, origin, direction, site, mode)
+  let compiled = buildPlan(schema, hints)
   let path = schema.forwarding(hierarchy[0].name.symId, refs, defs, origin, direction, missing)
   if missing.len != 0: return needTypes(missing)
   result = createTree()
@@ -272,7 +294,7 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   let adapter = value
   skip value
   if adapter.kind != Symbol or value.kind != Symbol: bad(operands, "expected argument symbols")
-  result.generate(schema, writing, client, path, adapter.symId, value.symId)
+  result.generate(schema, compiled, writing, client, path, adapter.symId, value.symId)
 
 try: saveTree expand(loadPluginInput(), loadTypeDefinitions())
 except SchemaError as e: saveTree errorTree(e.msg, e.where)
