@@ -24,7 +24,7 @@ type Columns[T] {.deserialize.} = object
   u6: uint8
   i7 {.defaultValue: 91.}: T
   u7: uint8
-  extra: Opt[int]
+  extra {.defaultValue.}: Opt[int]
 
 const keys = ["old", "u0", "i1", "u1", "separate", "i2", "u2", "i3", "u3", "i4", "a/b~", "i5", "u5", "i6", "u6", "u7"]
 const nums = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]

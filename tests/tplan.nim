@@ -50,7 +50,7 @@ assert "dispatch=switch construct=batch groups=1" in fullSwitchGrouped
 assert "storage=group:0[0]" in fullSwitchGrouped
 assert "label=PlanModel.userId" in fullLinearDirect
 assert "label=PlanModel.child.leaf" in fullLinearDirect
-assert "inputs=[userId,id,user_id]" in fullLinearDirect
+assert "inputs=[user_id,id]" in fullLinearDirect
 
 # 2. Verify semantic projection (FieldId, schema kind, paths, order, gates, owner) is identical across all strategies.
 const
@@ -79,7 +79,7 @@ template checkPlanModel(hints: untyped) {.untyped.} =
     trace = ""
     var d2 = script(@["extra"], @[99])
     let e2 = rejected(decodeWith(d2, PlanModel, hints))
-    assert e2.kind == missingField and e2.path == "/userId"
+    assert e2.kind == missingField and e2.path == "/user_id"
     assert trace == ""
 
     # Missing later required key (extra): earlier default factories run once, then missingField /extra.

@@ -15,7 +15,7 @@ type
     n* {.serializeWith(put), deserializeWith(get).}: int
     cache* {.skipped, defaultWith(preset[9]).}: int
   Head*[N: static[int]] {.deserialize(renameAll(SnakeCase)).} = object of RootObj
-    userId* {.aliases("old", SnakeCase), deserWith(Shift).}: int
+    userId* {.aliases("old"), deserWith(Shift).}: int
     count* {.defaultWith(preset[N]).}: int
   Detail*[N: static[int]] {.deserialize(defaultValue(N)).} = object of Head[N]
     local {.included.}: int

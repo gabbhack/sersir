@@ -177,9 +177,11 @@ proc requestBoundaryType(typ, defs: NifCursor; origin, direction: string;
     var cur = decl
     var curHead = head
     var seenBases: seq[SymId] = @[decl.name.symId]
+    var childSeen: seq[SymId] = @[]
     while true:
-      requestFields(cur.body, defs, curHead, origin, flatVisited, visited, missing)
-      requestBoundaryFields(cur.body, defs, curHead, origin, direction, visited, flatVisited, missing, boundaryVisited)
+      if not cur.badStorage(defs).hasMore:
+        requestFields(cur.body, defs, curHead, origin, flatVisited, childSeen, missing)
+        requestBoundaryFields(cur.body, defs, curHead, origin, direction, visited, flatVisited, missing, boundaryVisited)
       var baseArg = cur.recordBase
       if baseArg.typeKind == RefT: baseArg = baseArg.firstChild
       if baseArg.kind != Symbol or baseArg.symId in seenBases: break
@@ -287,7 +289,7 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
     let mode = hierarchy[0].declaredMode(origin)
     let hintText = if anchor.kind == StrLit: anchor.stringValue else: ""
     let hints = parseHints(hintText, anchor)
-    let schema = analyze(model, defs, hierarchy, origin, direction, "", mode)
+    let schema = analyze(model, defs, hierarchy, origin, direction, "", mode, outerExported, refs)
     let compiled = buildPlan(schema, hints)
     result = createTree()
     result.addStrLit dumpPlan(compiled, not hints.semanticOnly)

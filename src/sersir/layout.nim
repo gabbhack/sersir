@@ -60,7 +60,6 @@ func present*[T](slot: FieldSlot[T]): bool = slot.ready
 # Wide readers check before moving. No default(T), implicit copy, or
 # unchecked branch access, even if assertions are disabled.
 func supplied*[T](slot: FieldSlot[T]): bool = slot.ready
-func supplied*[T](slot: FieldSlot[Opt[T]]): bool = true
 
 # An indexed load is not a last use. Swap with a known empty slot. Unlike
 # move(slot) this cannot dispatch to a client default(object) on reset.
@@ -70,14 +69,14 @@ proc takeReady*[T](slot: var FieldSlot[T]): T =
   if item.ready: result = item.value
   else: panic "missing validated field"
 
-func takeReady*[T](slot: var FieldSlot[Opt[T]]): Opt[T] =
-  var item = FieldSlot[Opt[T]](ready: false)
-  system.swap(item, slot)
-  if item.ready: result = item.value
-  else: result = none[T]()
+func emptyOption*[T](t: typedesc[Opt[T]]): Opt[T] {.inline.} = none[T]()
+func isSomeOption*[T](x: Opt[T]): bool {.inline.} = x.isSome
 
 proc missing(key: string) {.raises: SerdeFailure, noreturn.} =
   atPath(key): reject(missingField, "missing required field")
+
+proc requireWidth*(actual, expected: int) {.inline, raises: SerdeFailure.} =
+  if actual != expected: reject(invalidValue, "wrong positional field count")
 
 proc requireFields*(ready: openArray[bool]; keys: openArray[string]) {.raises: SerdeFailure.} =
   if keys.len != ready.len: reject(invalidValue, "inconsistent field metadata")
@@ -101,10 +100,6 @@ proc takeField*[T](slot: sink FieldSlot[T]; key: string): T {.raises: SerdeFailu
   if slot.ready: result = slot.value
   else:
     atPath(key): reject(missingField, "missing required field")
-
-func takeField*[T](slot: sink FieldSlot[Opt[T]]; key: string): Opt[T] =
-  if slot.ready: result = slot.value
-  else: result = none[T]()
 
 proc closeVariant*[S: NamedSerializer](s: var S) {.raises: SerdeFailure.} =
   s.endRecord()

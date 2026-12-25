@@ -73,10 +73,10 @@ template run[T](): T = default(T)
 discard run[int]()
 NIM
 # Schema checks run when the typed codec is first instantiated.
-reject twoReaders 'sersir: aliases conflicts' <<'NIM'
+reject twoReaders 'sersir: conflicting read names' <<'NIM'
 import sersir, packed
-type User {.serde.} = object
-  name {.aliases("old"), renamed("new").}: string
+type User {.deserialize.} = object
+  name {.renameDeserialize("old"), renamed("new").}: string
 var input = reader(@[])
 discard decode(input, User)
 NIM
@@ -2569,4 +2569,121 @@ proc deserialize*[D: KindReader](d: var D; t: typedesc[Recipient]): Recipient {.
   else: reject(wrongType, "expected chat ID or username")
 var d: MiniNoPeek
 discard deserialize(d, Recipient)
+NIM
+
+# S06 (A13, A14, A15, A105): canonical key collisions with both source locations & paired swap checks.
+reject s06AliasHitsCanonical 'sersir: duplicate read name: user_id (first field: Row.userId; conflicting field: Row.other) [s06AliasHitsCanonical.nim(3, 3) vs s06AliasHitsCanonical.nim(4, 3)]' <<'NIM'
+import sersir, named
+type Row {.serde(renameAll(SnakeCase)).} = object
+  userId: int
+  other {.aliases("user_id").}: int
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject s06SkippedCollision 'sersir: duplicate read name: legacy (first field: Row.hidden; conflicting field: Row.active) [s06SkippedCollision.nim(3, 3) vs s06SkippedCollision.nim(4, 3)]' <<'NIM'
+import sersir, named
+type Row {.serde.} = object
+  hidden {.skipped, aliases("legacy").}: int
+  active {.renamed("legacy").}: int
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject s06TagCollision 'sersir: internal tag conflicts with field Item.value: type [s06TagCollision.nim(2, 6) vs s06TagCollision.nim(5, 5)]' <<'NIM'
+import sersir, named
+type Item {.serde(tag("type")).} = object
+  case
+  of A:
+    value {.aliases("type").}: int
+var r = script(@[], @[])
+discard decode(r, Item)
+NIM
+reject s06CaseBranchCollision 'sersir: duplicate read name: shared (first field: Item.a; conflicting field: Item.b) [s06CaseBranchCollision.nim(4, 12) vs s06CaseBranchCollision.nim(5, 13)]' <<'NIM'
+import sersir, named
+type Item {.serde.} = object
+  case flag: bool
+  of true: a {.aliases("shared").}: int
+  of false: b {.renamed("shared").}: int
+var r = script(@[], @[])
+discard decode(r, Item)
+NIM
+reject s06FlattenCollision 'sersir: duplicate read name: zip (first field: Row.code; conflicting field: Row.addrPart.postalCode) [s06FlattenCollision.nim(6, 5) vs s06FlattenCollision.nim(4, 5)]' <<'NIM'
+import sersir, named
+type
+  Part = object
+    postalCode {.aliases("zip").}: int
+  Row {.serde.} = object
+    code {.renamed("zip").}: int
+    addrPart {.flatten.}: Part
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject s06DirectionalWriteDup 'sersir: duplicate write name: x (first field: Out.a; conflicting field: Out.b) [s06DirectionalWriteDup.nim(3, 3) vs s06DirectionalWriteDup.nim(4, 3)]' <<'NIM'
+import sersir, named
+type Out {.serialize.} = object
+  a {.renameSerialize("x").}: int
+  b {.renameSerialize("x").}: int
+var w: KeyWriter
+discard encode(w, Out(a: 1, b: 2))
+NIM
+reject s06DirectionalReadDup 'sersir: duplicate read name: x (first field: Inp.a; conflicting field: Inp.b) [s06DirectionalReadDup.nim(3, 3) vs s06DirectionalReadDup.nim(4, 3)]' <<'NIM'
+import sersir, named
+type Inp {.deserialize.} = object
+  a {.renameDeserialize("x").}: int
+  b {.aliases("x").}: int
+var r = script(@[], @[])
+discard decode(r, Inp)
+NIM
+
+# S20 (A21, A62): omitNone restrictions.
+reject s20OmitNoneNonOpt 'sersir: omitNone requires an Opt[T] field on Row.n' <<'NIM'
+import sersir, named
+type Row {.serde.} = object
+  n {.omitNone.}: int
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject s20OmitNoneOnType 'sersir: misplaced pragma omitNone on Row' <<'NIM'
+import sersir, named, std/opt
+type Row {.serde(omitNone).} = object
+  age: Opt[int]
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject s20OmitNoneWithDefault 'sersir: defaultValue conflicts with omitNone on Row.age' <<'NIM'
+import sersir, named, std/opt
+type Row {.serde.} = object
+  age {.omitNone, defaultValue.}: Opt[int]
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject s20OmitNoneWithDefaultWith 'sersir: defaultWith conflicts with omitNone on Row.age' <<'NIM'
+import sersir, named, std/opt
+func makeAge(): Opt[int] = some(1)
+type Row {.serde.} = object
+  age {.omitNone, defaultWith(makeAge).}: Opt[int]
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject s20OmitNoneWithSkipped 'sersir: omitNone conflicts with skip annotations on Row.age' <<'NIM'
+import sersir, named, std/opt
+type Row {.serde.} = object
+  age {.omitNone, skipped.}: Opt[int]
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject s20OmitNoneTransparent 'sersir: transparent has no field keys; remove flatten, renaming, aliases, omitNone or skipSerializeIf on Wrap.age' <<'NIM'
+import sersir, named, std/opt
+type Wrap {.serde(transparent).} = object
+  age {.omitNone.}: Opt[int]
+var r = script(@[], @[])
+discard decode(r, Wrap)
+NIM
+reject s20OmitNoneUntaggedSoleKey 'sersir: untagged branch needs a stable visible key on Item.kind' <<'NIM'
+import sersir, named, std/opt
+type Item {.serde.} = object
+  case kind {.untagged.}: bool
+  of true: age {.omitNone.}: Opt[int]
+  of false: discard
+var r = script(@[], @[])
+discard decode(r, Item)
 NIM
