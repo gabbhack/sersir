@@ -79,6 +79,8 @@ type
     labels*: seq[NifCursor]
     empty*: bool
   Choice* = object
+    owner*: RecordId
+    parentGate*: GateId
     arms*: seq[Arm]
     case native*: bool
     of true: discard
@@ -632,6 +634,9 @@ proc isOptType(typ, declarations: NifCursor): bool =
 
 proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: GateId;
               role: FieldRole; parent = RootRecord) {.raises: SchemaError.}
+proc addItem(m: var Layout; ctx: Context; owner: Options;
+             n: NifCursor; gate: GateId; payload: bool; parent = RootRecord) {.raises: SchemaError.}
+proc native(n: NifCursor): bool
 
 proc sourceName*(decl: TypeDecl): string {.raises: SchemaError.} =
   result = spelling(decl.name)
@@ -776,8 +781,9 @@ proc expandRecord(m: var Layout; ctx: Context; field: sink Field) {.raises: Sche
     var item = part.body.firstChild
     skip item
     while item.hasMore:
-      if item.stmtKind == CaseS: bad(loc, "cannot flatten an optional or variant record on " & label)
-      m.addField(ctx, part.owner, item, gate, Ordinary, parent = parent)
+      if native(item):
+        bad(loc, "cannot flatten a native sum without untagged on " & label)
+      m.addItem(ctx, part.owner, item, gate, false, parent = parent)
       skip item
 
 proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: GateId;
@@ -913,21 +919,18 @@ proc isUntaggedSelector(typ, declarations: NifCursor): bool =
     else: return false
   result = cur.typeKind == BoolT
 
-proc addItem(m: var Layout; ctx: Context; owner: Options;
-             n: NifCursor; gate: GateId; payload: bool) {.raises: SchemaError.}
-
 proc addCase(m: var Layout; ctx: Context; owner: Options;
-             n: NifCursor; gate: GateId; native = false) {.raises: SchemaError.} =
+             n: NifCursor; gate: GateId; native = false; parent = RootRecord) {.raises: SchemaError.} =
   var part = n.firstChild
   if part.otherKind != FldU or part.asLocal.name.kind == DotToken:
     bad(n, "native sum case must be at object level")
   let idx = m.choices.nextId
   let tag = m.fields.nextId
   if native:
-    m.choices.add Choice(native: true)
+    m.choices.add Choice(owner: parent, parentGate: gate, native: true)
   else:
-    m.addField(ctx, owner, part, gate, Discriminator)
-    m.choices.add Choice(native: false, tag: tag)
+    m.addField(ctx, owner, part, gate, Discriminator, parent = parent)
+    m.choices.add Choice(owner: parent, parentGate: gate, native: false, tag: tag)
   let inferred = native or m.fields[tag].opts.untagged
   let label = if native: owner.label else: m.fields[tag].opts.label
   if not native and m.fields[tag].opts.untagged:
@@ -950,7 +953,7 @@ proc addCase(m: var Layout; ctx: Context; owner: Options;
     if inferred and arm.labels.len != 1: bad(part, "untagged needs one selector per branch on " & label)
     let first = m.fields.len
     let firstRecord = m.records.len
-    m.addItem(ctx, owner, body, arm.id, native)
+    m.addItem(ctx, owner, body, arm.id, native, parent = parent)
     if inferred:
       var anchored = false
       arm.empty = m.fields.len == first and m.records.len == firstRecord
@@ -967,12 +970,12 @@ proc addCase(m: var Layout; ctx: Context; owner: Options;
   if emptyCount > 1: bad(n, "untagged has multiple empty branches on " & label)
 
 proc addItem(m: var Layout; ctx: Context; owner: Options;
-             n: NifCursor; gate: GateId; payload: bool) {.raises: SchemaError.} =
+             n: NifCursor; gate: GateId; payload: bool; parent = RootRecord) {.raises: SchemaError.} =
   if n.otherKind in {FldU, GfldU}:
-    m.addField(ctx, owner, n, gate, if payload: Payload else: Ordinary)
+    m.addField(ctx, owner, n, gate, (if payload: Payload else: Ordinary), parent = parent)
   elif n.stmtKind == StmtsS:
-    for item in n.children: m.addItem(ctx, owner, item, gate, payload)
-  elif n.stmtKind == CaseS and not payload: m.addCase(ctx, owner, n, gate)
+    for item in n.children: m.addItem(ctx, owner, item, gate, payload, parent = parent)
+  elif n.stmtKind == CaseS and not payload: m.addCase(ctx, owner, n, gate, parent = parent)
   elif n.kind != TagLit or n.tagText != "nil": bad(n, "expected a field or case")
 
 proc native(n: NifCursor): bool =
@@ -1058,6 +1061,27 @@ proc checkNestedPair(typ, loc, declarations: NifCursor; origin, rootName, fieldL
         " with {.serde.}, use a directional parent, or use an explicit field codec")
   if decl.body.kind == Symbol or decl.body.typeKind == RefT:
     checkNestedPair(decl.body, loc, declarations, origin, rootName, fieldLabel, seen)
+
+proc buildRecordSpec*(shape: Layout; r: RecordId): RecordSpec =
+  let rGate = if r == RootRecord: Shared else: shape.records[r].field.gate
+  var specs: seq[ChoiceSpec] = @[]
+  for choice in shape.choices:
+    if choice.owner != r: continue
+    let pGate = if choice.parentGate == rGate: 0 else: int(choice.parentGate)
+    var armGates: seq[int] = @[]
+    var armLabels: seq[int] = @[]
+    for arm in choice.arms:
+      armGates.add int(arm.id)
+      armLabels.add(if choice.native: 1 else: arm.labels.len)
+    specs.add ChoiceSpec(parentGate: pGate, armGates: armGates, armLabels: armLabels)
+  var children: seq[RecordSpec] = @[]
+  for member in shape.records[r].members:
+    case member
+    of NestedRecord(childId):
+      children.add buildRecordSpec(shape, childId)
+    of LeafField(_): discard
+  let name = if r == RootRecord: "Row" else: shape.records[r].field.name
+  RecordSpec(name: name, choices: specs, children: children)
 
 proc analyzeImpl(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
                  origin, direction, site: string; mode: SchemaMode; publicBoundary: bool; boundaryPath: string;
@@ -1242,16 +1266,7 @@ proc analyzeImpl(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
         checkNestedPair(f.decl.typ, f.decl.name, declarations, origin, rootName, f.opts.label, seen)
   for shape in result.layouts:
     if shape.choices.len > 0:
-      var specs: seq[ChoiceSpec] = @[]
-      for choice in shape.choices:
-        let parentGate = if choice.native: 0 else: int(shape.fields[choice.tag].gate)
-        var armGates: seq[int] = @[]
-        var armLabels: seq[int] = @[]
-        for arm in choice.arms:
-          armGates.add int(arm.id)
-          armLabels.add(if choice.native: 1 else: arm.labels.len)
-        specs.add ChoiceSpec(parentGate: parentGate, armGates: armGates, armLabels: armLabels)
-      let est = estimateChoices(specs)
+      let est = estimateRecord(buildRecordSpec(shape, RootRecord))
       if est.exceeds:
         bad(hierarchy[0].name,
           "variant constructor expansion exceeds limit (" & $est.limit & ") on " & result.name &

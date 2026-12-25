@@ -813,10 +813,10 @@ type
 var d = reader([])
 discard decode(d, Row)
 NIM
-reject flattenCase 'cannot flatten an optional or variant record on Row.part' <<'NIM'
+reject flattenCase 'sersir: cannot flatten Part at Row.part; mark Part with flattenable' <<'NIM'
 import sersir, packed
 type
-  Part {.flattenable.} = object
+  Part = object
     case kind: bool
     of true: id: int
     else: discard

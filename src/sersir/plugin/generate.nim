@@ -312,12 +312,39 @@ proc openVariant(c: var Code; index: LayoutId; name: string) =
   c.fieldKey(8, "0", name)
   c.line(6, "else: ssWriter.writeInt(" & $index & "'i64)")
 
+proc recordAccess(c: var Code; m: Layout; r: RecordId; root = "ssObj"): string =
+  if r == RootRecord: return root
+  var chain: seq[Field] = @[]
+  var cur = r
+  while cur != RootRecord:
+    chain.add m.records[cur].field
+    cur = m.records[cur].field.parent
+  var base = default(NifCursor)
+  for k in countdown(chain.high, 0):
+    let f = chain[k]
+    var next = createTree()
+    next.withTree DotX, f.decl.name.info:
+      if base.hasMore: next.addSubtree base
+      else: next.addSymUse(c.locals.getOrQuit(root), f.decl.name.info)
+      if f.opts.owner == "": next.addIdent f.name
+      else:
+        next.addSymUse(f.decl.name.symId, f.decl.name.info)
+        next.addIntLit f.opts.depth
+        next.addStrLit f.opts.owner
+    base = snapshot(next)
+  result = c.slot(base)
+
 proc writeRecord(c: var Code; m: Layout; lp: LayoutPlan; paired: bool; tag = "") =
   if lp.namedOnly: c.line(2, "requireNamedWriter(ssWriter)")
   for i in 0 ..< m.gates: c.line(2, "var " & gate(GateId(i+1)) & " = false")
   for choice in m.choices:
     if choice.native:
-      c.select(choice, "ssObj", 2)
+      let target = c.recordAccess(m, choice.owner)
+      if choice.parentGate != Shared:
+        c.line(2, "if " & gate(choice.parentGate) & ":")
+        c.select(choice, target, 4)
+      else:
+        c.select(choice, target, 2)
       continue
     template tagField: Field = m.fields[choice.tag]
     c.line(2, "if " & gate(tagField.gate) & ":")
@@ -628,7 +655,7 @@ proc untaggedOwners(m: Layout; gate: GateId): seq[tuple[choice: ChoiceId, arm: G
         if arm.id == cur:
           if m.isUntagged(choice):
             result.add (choice: cIdx, arm: arm.id)
-          next = if choice.native: Shared else: m.fields[choice.tag].gate
+          next = choice.parentGate
           matched = true
           break
       if matched: break
@@ -832,29 +859,126 @@ proc requireBatch(c: var Code; keys: seq[string]; checks: string) =
   c.line(2, "const ssRequired = [" & keys.join(", ") & "]")
   c.line(2, "requireFields(" & checks & ", ssRequired)")
 
+proc choicesOf(m: Layout; r: RecordId): seq[ChoiceId] =
+  result = @[]
+  for cIdx, choice in m.choices:
+    if choice.owner == r: result.add cIdx
+
+proc emitRecordBuild(c: var Code; m: Layout; lp: LayoutPlan; r: RecordId; target, typ: string;
+                     indent: int; start: int; rChoices: seq[ChoiceId]; active: seq[GateId];
+                     tags: seq[string]; items: Pool[FieldId, string]; builtChildren: var seq[RecordId]) =
+  # Build each direct child record once in the earliest scope where its gate is active.
+  for member in m.records[r].members:
+    case member
+    of NestedRecord(childId):
+      if childId in builtChildren: continue
+      let childGate = m.records[childId].field.gate
+      if childGate in active:
+        builtChildren.add childId
+        let childVar = "ssRec" & $childId
+        let childType = c.slot(m.records[childId].field.decl.typ)
+        let childChoices = m.choicesOf(childId)
+        var subBuilt = builtChildren
+        if childChoices.len == 0:
+          c.emitRecordBuild(m, lp, childId, "let " & childVar, childType, indent, 0,
+                            childChoices, active, @[], items, subBuilt)
+        else:
+          c.line(indent, "var " & childVar & " = emptySlot(" & childType & ")")
+          c.emitRecordBuild(m, lp, childId, childVar & " = filled[" & childType & "]", childType,
+                            indent, 0, childChoices, active, @[], items, subBuilt)
+    of LeafField(_): discard
+  var idx = start
+  while idx >= 0 and idx < rChoices.len:
+    let cIdx = rChoices[idx]
+    template choice: Choice = m.choices[cIdx]
+    if choice.parentGate notin active:
+      inc idx
+      continue
+    if choice.native:
+      c.line(indent, "case ssChosen" & $cIdx)
+      for arm in choice.arms:
+        c.line(indent, "of " & $arm.id & ":")
+        var branchBuilt = builtChildren
+        c.emitRecordBuild(m, lp, r, target, typ & "." & c.slot(head(arm.labels)), indent + 2,
+                          idx + 1, rChoices, active & @[arm.id], tags, items, branchBuilt)
+      c.line(indent, "else: reject(invalidValue, \"missing branch evidence\")")
+      return
+    template f: Field = m.fields[choice.tag]
+    let selExpr =
+      if f.opts.untagged: "ssChosen" & $cIdx
+      elif choice.parentGate == Shared: "ssTag" & $choice.tag
+      else: "peekTag(ssTagSlot" & $choice.tag & ", " & c.literal(lp.fields[choice.tag].canonicalKey) & ")"
+    c.line(indent, "case " & selExpr)
+    for arm in choice.arms:
+      for label in arm.labels:
+        let selected = c.slot(label)
+        let test = if f.opts.untagged: $arm.id else: selected
+        c.line(indent, "of " & test & ":")
+        let tagArg = c.name(f) & ": " & selected
+        var branchBuilt = builtChildren
+        c.emitRecordBuild(m, lp, r, target, typ, indent + 2, idx + 1, rChoices,
+                          active & @[arm.id], tags & @[tagArg], items, branchBuilt)
+    if f.opts.untagged:
+      c.line(indent, "else: reject(invalidValue, \"missing branch evidence\")")
+    return
+  var args = tags
+  for member in m.records[r].members:
+    case member
+    of NestedRecord(childId):
+      template cf: Field = m.records[childId].field
+      if cf.gate notin active: continue
+      let childVar = "ssRec" & $childId
+      let childExpr = if m.choicesOf(childId).len == 0: childVar else: "takeReady(" & childVar & ")"
+      args.add c.name(cf) & ": " & childExpr
+    of LeafField(i):
+      template lf: Field = m.fields[i]
+      if lf.gate notin active or lf.role == Discriminator: continue
+      if items[i] != "": args.add c.name(lf) & ": " & items[i]
+  let ctorExpr = typ & "(" & args.join(", ") & ")"
+  if target.startsWith("let "): c.line(indent, target & " = " & ctorExpr)
+  elif target.endsWith("]"): c.line(indent, target & "(" & ctorExpr & ")")
+  else: c.line(indent, target & " = " & ctorExpr)
+
 proc constructIndependent(c: var Code; m: Layout; lp: LayoutPlan; model: string) =
-  # Share selection, inactive checks and defaults across all leaves. Select
-  # every tag first; defaults and inactive checks follow declaration order.
+  # Constructor graph (S12 / S25): resolve selectors and active gates first,
+  # reject supplied inactive leaves, run ordered checks/restores/validators once,
+  # then construct each record in its earliest known-active scope without
+  # Cartesian duplication of independent children.
   var ready, keys: seq[string] = @[]
   var items = default(Pool[FieldId, string])
   for f in m.fields: items.add ""
+  for g in 0 ..< m.gates:
+    c.line(2, "var " & gate(GateId(g + 1), "ssActive") & " = false")
   for cIdx, choice in m.choices:
-    let i = choice.tag
-    template f: Field = m.fields[i]
-    let tag = "ssTag" & $i
-    items[i] = tag
-    for arm in choice.arms: c.line(2, "var " & gate(arm.id, "ssActive") & " = false")
-    if f.opts.untagged:
+    let conditional = choice.parentGate != Shared
+    let step = if conditional: 4 else: 2
+    if not choice.native and not m.fields[choice.tag].opts.untagged and conditional:
+      let i = choice.tag
+      c.line(2, "var ssTagSlot" & $i & " = emptySlot(" & c.slot(m.fields[i].decl.typ) & ")")
+    if conditional:
+      c.line(2, "if " & gate(choice.parentGate, "ssActive") & ":")
+    if choice.native or m.fields[choice.tag].opts.untagged:
       let inferred = c.infer(cIdx, choice)
-      c.line(2, "let " & tag & " = " & inferred)
-      c.line(2, "case " & tag)
+      c.line(step, "ssChosen" & $cIdx & " = " & inferred)
+      c.line(step, "case ssChosen" & $cIdx)
       for arm in choice.arms:
-        c.line(2, "of " & $arm.id & ": " & gate(arm.id, "ssActive") & " = true")
-      c.line(2, "else: reject(invalidValue, \"missing branch evidence\")")
+        c.line(step, "of " & $arm.id & ": " & gate(arm.id, "ssActive") & " = true")
+      c.line(step, "else: reject(invalidValue, \"missing branch evidence\")")
     else:
-      let selector = c.fieldValue(f, lp.fields[i], i, 2)
-      c.line(2, "let " & tag & " = " & selector)
-      c.select(choice, tag, 2, "ssActive")
+      let i = choice.tag
+      template f: Field = m.fields[i]
+      let selector = c.fieldValue(f, lp.fields[i], i, step)
+      if conditional:
+        let tmp = "ssTagTmp" & $i
+        c.line(step, "let " & tmp & " = " & selector)
+        c.select(choice, tmp, step, "ssActive")
+        c.line(step, "ssTagSlot" & $i & " = filled[" & c.slot(f.decl.typ) & "](" & tmp & ")")
+        c.line(2, "elif " & seen(i) & ":")
+        c.line(4, "atPath(" & c.inputPath(lp.fields[i], i) & "): reject(invalidValue, \"inactive field\")")
+      else:
+        let tag = "ssTag" & $i
+        c.line(step, "let " & tag & " = " & selector)
+        c.select(choice, tag, step, "ssActive")
   for i, f in m.fields:
     template fp: FieldPlan = lp.fields[i]
     if fp.role == Discriminator or fp.gate == Shared: continue
@@ -890,12 +1014,44 @@ proc constructIndependent(c: var Code; m: Layout; lp: LayoutPlan; model: string)
       ready.add skip & "supplied(" & value(i) & ")"
       keys.add key
   flushIndependent()
-  # Bind cheap scalars once, not once per leaf. An inactive slot supplies
-  # only a typed zero to the local, never a field of the result. Do not
-  # materialize placeholders for types that may own resources.
+  # Validate all participating active fields once in declaration order.
+  for i, f in m.fields:
+    template fp: FieldPlan = lp.fields[i]
+    if not f.opts.validator.hasMore: continue
+    let conditional = fp.gate != Shared
+    let step = if conditional: 4 else: 2
+    if fp.role == Discriminator:
+      let tagExpr =
+        if conditional: "peekTag(ssTagSlot" & $i & ", " & c.literal(fp.canonicalKey) & ")"
+        else: "ssTag" & $i
+      if conditional: c.line(2, "if " & gate(fp.gate, "ssActive") & ":")
+      c.line(step, "atPath(" & c.inputPath(fp, i) & "):")
+      c.validateValue(f.opts, tagExpr, step + 2)
+    else:
+      let typ = c.slot(f.decl.typ)
+      if conditional:
+        let vSlot = "ssValidated" & $i
+        c.line(2, "var " & vSlot & " = emptySlot(" & typ & ")")
+        c.line(2, "if " & gate(fp.gate, "ssActive") & ":")
+        c.line(4, "let ssValTmp" & $i & " = " & items[i])
+        c.line(4, "atPath(" & c.inputPath(fp, i) & "):")
+        c.validateValue(f.opts, "ssValTmp" & $i, 6)
+        c.line(4, vSlot & " = filled[" & typ & "](ssValTmp" & $i & ")")
+        items[i] = "takeReady(" & vSlot & ")"
+      else:
+        let vLocal = "ssValidated" & $i
+        c.line(2, "let " & vLocal & " = " & items[i])
+        c.line(2, "atPath(" & c.inputPath(fp, i) & "):")
+        c.validateValue(f.opts, vLocal, 4)
+        items[i] = vLocal
+  # Bind cheap scalars once for multi-branch owner records.
+  var ownerChoices = default(Pool[RecordId, int])
+  for r in m.records: ownerChoices.add 0
+  for choice in m.choices: inc ownerChoices[choice.owner]
   for i, f in m.fields:
     template fp: FieldPlan = lp.fields[i]
     if fp.role == Discriminator or scalarKey(f.decl.typ) == "": continue
+    if ownerChoices[fp.parent] < 2: continue
     let local = "ssScalar" & $i
     var expr = items[i]
     if fp.gate != Shared:
@@ -903,9 +1059,8 @@ proc constructIndependent(c: var Code; m: Layout; lp: LayoutPlan; model: string)
       expr = "(if " & gate(fp.gate, "ssActive") & ": " & expr & " else: " & zero & ")"
     c.line(2, "let " & local & " = " & expr)
     items[i] = local
-  # Keep total constructors: a runtime discriminator would invoke default(T)
-  # even on a supplied value and still expand to a product of branches.
-  c.construct(m, lp, model, 2, ChoiceId(0), @[Shared], @[], items)
+  var built: seq[RecordId] = @[]
+  c.emitRecordBuild(m, lp, RootRecord, "result", model, 2, 0, m.choicesOf(RootRecord), @[Shared], @[], items, built)
 
 proc constructBatch(c: var Code; m: Layout; lp: LayoutPlan; model: string) =
   # Preserve exact declaration order for required checks and default factories:
@@ -988,10 +1143,18 @@ proc readRecord(c: var Code; schema: Schema; m: Layout; lp: LayoutPlan; model: s
     let expectedCount = if lp.tagPrefix: "ssCount" else: $lp.readCount
     c.line(2, "when typeof(ssReader) is PositionalDeserializer:")
     c.line(4, "requireWidth(ssIndex, " & expectedCount & ")")
-  case lp.construct
-  of BatchConstruct: c.constructBatch(m, lp, model)
-  of SharedChoiceConstruct: c.constructIndependent(m, lp, model)
-  of DirectConstruct: c.construct(m, lp, model, 2, ChoiceId(0), @[Shared], @[], default(Pool[FieldId, string]))
+  var hasChildChoice = false
+  for choice in m.choices:
+    if choice.owner != RootRecord:
+      hasChildChoice = true
+      break
+  if hasChildChoice:
+    c.constructIndependent(m, lp, model)
+  else:
+    case lp.construct
+    of BatchConstruct: c.constructBatch(m, lp, model)
+    of SharedChoiceConstruct: c.constructIndependent(m, lp, model)
+    of DirectConstruct: c.construct(m, lp, model, 2, ChoiceId(0), @[Shared], @[], default(Pool[FieldId, string]))
 
 proc emitReader(c: var Code; schema: Schema; plan: SchemaPlan; path: ForwardPath) =
   let model = c.slot(schema.model)
