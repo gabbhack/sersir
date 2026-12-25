@@ -17,7 +17,7 @@ type
       radius: T
       extra {.skipSerializeIf(zero).}: int
     of StopOut: discard
-  Adjacent {.serdeOptions(tag("k"), content("a/b~"), denyUnknownFields).} = object
+  Adjacent {.serde(tag("k"), content("a/b~"), denyUnknownFields).} = object
     case
     of Text: text: string
     of Done: discard
@@ -30,8 +30,6 @@ type
     of Tall: size {.flatten.}: Size
     of Empty: discard
     tail: int
-
-deriveSerde(Adjacent)
 
 var first = script(@["type", "r", "id"], @[10, 4], @["circle"])
 let circle = must(decode(first, Internal[int]))

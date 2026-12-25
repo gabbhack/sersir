@@ -76,7 +76,7 @@ proc reportUnknown(model, key: string) =
 type
   Marked {.serde.} = object
     id: int
-  Registered = object
+  Registered {.serde.} = object
     id: int
   Strict {.serde(denyUnknownFields).} = object
     id: int
@@ -85,7 +85,6 @@ type
     secret {.skipped, defaultValue: 9.}: int
   WithCallback {.serde(onUnknownKeys(reportUnknown)).} = object
     id: int
-deriveSerde(Registered)
 
 template verifyReader(R: untyped) {.untyped.} =
   # Known record succeeds cleanly without skipValue.

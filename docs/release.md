@@ -51,6 +51,21 @@ new wire format. Model entry points stay the same. In hand-written adapters:
 6. Check `SersirProtocolVersion == 4` and run the [adapter suite](conformance.md).
    Keep wire fixtures for signedness, optional values and native bytes.
 
+### Migrating model declarations to 1.0 (S04)
+
+Sersir 1.0 unifies automatic model derivation on a single grouped owner marker
+on the type declaration and removes competing registration APIs:
+
+| Pre-1.0 API | Sersir 1.0 replacement |
+|---|---|
+| `deriveSerde(Model)` / `deriveSerde(A, B)` | Put `{.serde(...).}` directly on the declaring type |
+| `deriveSerialize(Model)` | Put `{.serialize(...).}` directly on the declaring type |
+| `deriveDeserialize(Model)` | Put `{.deserialize(...).}` directly on the declaring type |
+| `{.serdeOptions(...).}` + `derive*` | Group the options inside `{.serde(...).}`, `{.serialize(...).}`, or `{.deserialize(...).}` |
+| External type derivation (`deriveSerde(ForeignType)`) | Use a field codec (`deserWith(C)` / `with(C)`), a local nominal wrapper type, or manual `serialize`/`deserialize` overloads |
+| `nil` `ref object` | Wrap nullable references in `Opt[T]`; bare `nil` `ref object` fails with `invalidValue` |
+| Private fields on exported types | Choose an explicit owner policy: `included`, `skipped`, or `skipPrivate` |
+
 ### What stays compatible
 
 - Within 1.x keep the documented owned API source-compatible on the

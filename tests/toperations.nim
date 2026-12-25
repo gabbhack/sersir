@@ -29,9 +29,8 @@ proc localDefaultInt(): int = default(int)
 type
   Local {.serde.} = object
     a {.defaultWith(localDefaultInt).}: int
-  Explicit[T] = object
+  Explicit[T] {.serde.} = object
     a {.defaultWith(localDefaultInt).}: int
-deriveSerde(Explicit)
 var empty = script(@[], @[])
 same(must(decode(empty, Local)).a, 15)
 same(must(decode(empty, Explicit[int])).a, 15)

@@ -22,8 +22,6 @@ type
     infix* {.defaultWith(makeInfix).}: int
     quoted* {.defaultWith(makeQuoted).}: int
     prefix* {.defaultWith(makePrefix).}: int
-  RegisteredOps* = object
+  RegisteredOps* {.serde.} = object
     product* {.defaultWith(makeProduct).}: int
     maximum* {.defaultWith(makeMaximum).}: int
-
-deriveSerde(RegisteredOps)

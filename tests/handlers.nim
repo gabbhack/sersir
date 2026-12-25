@@ -28,13 +28,11 @@ type
     value*: int
   Parametric*[C] {.serde.} = object of RootObj
     n* {.deserWith(C).}: int
-  ExplicitParam*[C] = object
+  ExplicitParam*[C] {.serde.} = object
     n* {.deserWith(C).}: int
-  Pair* = object
+  Pair* {.serde.} = object
     id* {.serializeWith(writeId), deserializeWith(readId).}: int
     other* {.deserWith(Offset).}: int
-deriveSerde(Pair)
-deriveSerde(ExplicitParam)
 
 proc secret[S: Serializer](v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v + 2)
 type Hidden* {.serialize.} = object
