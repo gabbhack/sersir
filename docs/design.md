@@ -34,6 +34,91 @@ can still break wire compatibility: field order, aliases, sum tags, numeric
 ranges and limits must be tested separately. Version a persistent wire format
 at its own boundary.
 
+## Paired schema boundary (S19)
+
+This section fixes the normative 1.0 boundary between paired schemas,
+directional schemas, optional values (D1) and manual overloads. Closing S19
+defines this specification only; enforcement and runtime tests are owned by
+S09 and S20 (see the ownership map below).
+
+### Owner declarations
+
+| Owner declaration | Contract |
+|---|---|
+| `{.serde(...).}` | Single paired structural schema. Keys, positions, selectors, exclusions, representation type (`via(W)` / `with(C)`), and the single `transparent` participant must agree across both directions. |
+| `{.serialize(...).}` | Write only. Directional names and skips (`renameSerialize`, `skipSerializing`, `skipPrivateSerializing`, `skipSerializeIf`) are permitted. No reader is required. |
+| `{.deserialize(...).}` | Read only. Incomplete projections and read-only options (`renameDeserialize`, `skipDeserializing`, `skipPrivateDeserializing`) are permitted. No writer is required. |
+
+- A paired `{.serde(...).}` declaration forbids `renameSerialize`,
+  `renameDeserialize`, `skipSerializing`, `skipDeserializing`,
+  `skipPrivateSerializing`, `skipPrivateDeserializing`, and `skipSerializeIf`.
+- An independent directional declaration (`{.serialize(...).}` or
+  `{.deserialize(...).}`) allows only options applicable to that direction.
+- `skipSerializeIf(predicate)` calls `predicate(value): bool` once on write; it
+  is not a restoration rule on read.
+- Two independent contracts for one business value must be expressed as
+  separate types or explicit codecs, never as two markers on one declaration.
+
+### Proof boundary: local PAIR vs manual overloads
+
+1. **Library-described directions (local PAIR).** During schema normalization,
+   Sersir validates both directions of a paired schema jointly, not merely
+   uniqueness within each direction separately. Every emitted output key must
+   resolve back to the same `FieldId`, field participation/activity must match,
+   and every allowed absence must have an explicit restoration policy. This
+   check operates on declarations and does **not** instantiate the opposite
+   procedure's body.
+2. **Nested types.** Across structural fields, `flatten`, and standard
+   containers (`seq`, `Opt`, etc.), Sersir respects the available declaration
+   of the nested type. An explicitly one-way child (such as `{.deserialize.}`)
+   does not become a pair merely because another overload exists elsewhere. Use
+   a directional parent for a projection, or an explicit representation
+   (`with(C)` / `via(W)`) for a pair. Sersir never synthesizes a pair witness
+   from two unrelated declarations.
+3. **Manual overloads are not globally certified.** Ordinary manual `serialize`
+   and `deserialize` calls check only the selected signature and effect set
+   (`raises: SerdeFailure` or narrower). Sersir provides **no global proof**
+   that imported manual write and read overloads are semantic inverses. For
+   example, if a manual writer encodes a record as a scalar while an
+   incompatible reader expects a record, decoding fails at runtime with
+   `wrongType` rather than at compile time (counterexample A52). Authors of
+   manual codecs document and test both directions independently.
+4. **Non-guarantees.** A paired schema does not promise restoration of an
+   excluded `skipped` cache from wire bytes, preservation of unknown keys in a
+   projection, or success of arbitrary validators. When a client compiles only
+   a writer or only a reader, the unused direction is checked on the shared
+   declaration without instantiating its body.
+
+### D1: `Opt[T]` describes the value, not key optionality
+
+Under owner decision **D1**, `Opt[T]` describes a nullable value (`none` ↔
+`null`/`nil`, `some(v)` ↔ value). An ordinary named field of type `Opt[T]`
+still requires its key on the wire:
+
+| Policy | Key absent | Key present / write |
+|---|---|---|
+| `Required` (default, including ordinary `Opt[T]`) | `missingField` | Read and write normally: explicit `null`/`nil` reads `none`, writing `none` keeps the key with `null`/`nil`. |
+| `UseDefault` (`defaultValue` / `defaultWith`) | Apply default or call factory once | Never replaces malformed input or explicit `null`; writing `none` keeps the key. |
+| `RestoreNone` (`omitNone`) | Restore outer `none` | Omit key on write when outer value is `none`; pass `some(v)` through the full outer `Opt` codec. |
+| `Excluded` (`skipped`) | Explicit restoration or valid default | Not written; incoming key is validated, skipped within limits, and counted for duplicates. |
+
+- `omitNone` is restricted to ordinary named `Opt` fields: not selectors, not
+  `transparent` participants, not positional layouts, and not combined with an
+  explicit default.
+- For nested `Opt[Opt[T]]`, `some(none)` yields `unsupportedValue` in JSON and
+  MessagePack rather than silently collapsing to `null`, while Postcard encodes
+  distinct presence flags (`01 00`).
+
+### Acceptance check ownership
+
+S19 establishes the normative boundary specification; implementation and
+verification of the corresponding acceptance checks belong to downstream cards:
+
+| Acceptance checks | Owner card | Scope |
+|---|---|---|
+| A01, A02, A03, A04, A51, A52, A53 | S09 | Validated schema plan, local PAIR enforcement, directional checks without opposite-body instantiation, one-way child rejection, manual overload non-certification (A52), `with(C)` / `via(W)` declaration agreement. |
+| A43, A44 | S20 | `MissingPolicy` and D1 `Opt[T]` value-vs-key rules (explicit `null`/`nil` ↔ `none`, present value `some(25)`, keeping key on write). |
+
 ## Replaceable parts
 
 | Module | Responsibility | Replace without changing |

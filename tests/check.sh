@@ -849,15 +849,177 @@ type Row {.serde.} = object
 var d = reader([])
 discard decode(d, Row)
 NIM
-reject flattenUnion 'flatten requires independent fields' <<'NIM'
+reject flattenUnion 'flatten cannot structurally traverse union Overlay via Row.part; write a manual whole-value projection' <<'NIM'
 import sersir, packed
 type
   Overlay {.union.} = object
-    x, y: int
+    a, b: int
   Row {.serde.} = object
     part {.flatten.}: Overlay
 var d = reader([])
 discard decode(d, Row)
+NIM
+reject flattenUnionWrite 'flatten cannot structurally traverse union Overlay via Row.part; write a manual whole-value projection' <<'NIM'
+import sersir, packed
+type
+  Overlay {.union.} = object
+    a, b: int
+  Row {.serde.} = object
+    part {.flatten.}: Overlay
+var w: PackedWriter
+discard encode(w, Row())
+NIM
+reject flattenUnionAlias 'flatten cannot structurally traverse union Overlay via Row.part; write a manual whole-value projection' <<'NIM'
+import sersir, packed
+type
+  Overlay {.union.} = object
+    a, b: int
+  Alias = Overlay
+  Row {.serde.} = object
+    part {.flatten.}: Alias
+var d = reader([])
+discard decode(d, Row)
+NIM
+reject unionWrite '(3, 13) Error: sersir: serialize cannot structurally traverse union Overlay; write a manual whole-value projection' <<'NIM'
+import sersir, named
+type
+  Overlay {.union, serde.} = object
+    a, b: int
+var w: KeyWriter
+discard encode(w, Overlay(a: 2))
+NIM
+reject unionRead '(3, 13) Error: sersir: deserialize cannot structurally traverse union Overlay; write a manual whole-value projection' <<'NIM'
+import sersir, named
+type
+  Overlay {.union, serde.} = object
+    a, b: int
+var d = script(@[], @[])
+discard decode(d, Overlay)
+NIM
+reject unionPragmaOrder 'deserialize cannot structurally traverse union Overlay; write a manual whole-value projection' <<'NIM'
+import sersir, named
+type
+  Overlay {.serde, union.} = object
+    a, b: int
+var d = script(@[], @[])
+discard decode(d, Overlay)
+NIM
+reject unionDeriveWrite 'serialize cannot structurally traverse union Overlay; write a manual whole-value projection' <<'NIM'
+import sersir
+type
+  Overlay {.union.} = object
+    a, b: int
+deriveSerialize(Overlay)
+NIM
+reject unionDeriveRead 'deserialize cannot structurally traverse union Overlay; write a manual whole-value projection' <<'NIM'
+import sersir
+type
+  Overlay {.union.} = object
+    a, b: int
+deriveDeserialize(Overlay)
+NIM
+reject unionDeriveAliasWrite 'serialize cannot structurally traverse union Overlay via Alias; write a manual whole-value projection' <<'NIM'
+import sersir
+type
+  Overlay {.union.} = object
+    a, b: int
+  Alias = Overlay
+deriveSerialize(Alias)
+NIM
+reject unionDeriveAliasRead 'deserialize cannot structurally traverse union Overlay via Alias; write a manual whole-value projection' <<'NIM'
+import sersir
+type
+  Overlay {.union.} = object
+    a, b: int
+  Alias = Overlay
+deriveDeserialize(Alias)
+NIM
+reject unionAliasWrite 'serialize cannot structurally traverse union Overlay; write a manual whole-value projection' <<'NIM'
+import sersir, named
+type
+  Overlay {.union, serde.} = object
+    a, b: int
+  Alias = Overlay
+var w: KeyWriter
+var x: Alias = Overlay(a: 2)
+discard encode(w, x)
+NIM
+reject unionAliasRead 'deserialize cannot structurally traverse union Overlay; write a manual whole-value projection' <<'NIM'
+import sersir, named
+type
+  Overlay {.union, serde.} = object
+    a, b: int
+  Alias = Overlay
+var d = script(@[], @[])
+discard decode(d, Alias)
+NIM
+reject unionRefObjectWrite 'serialize cannot structurally traverse union RefOverlay; write a manual whole-value projection' <<'NIM'
+import sersir, named
+type
+  RefOverlay {.union, serde.} = ref object
+    a, b: int
+var w: KeyWriter
+discard encode(w, RefOverlay(a: 2))
+NIM
+reject unionRefObjectRead 'deserialize cannot structurally traverse union RefOverlay; write a manual whole-value projection' <<'NIM'
+import sersir, named
+type
+  RefOverlay {.union, serde.} = ref object
+    a, b: int
+var d = script(@[], @[])
+discard decode(d, RefOverlay)
+NIM
+reject unionRefAliasWrite 'serialize cannot structurally traverse union Overlay via RefLink; write a manual whole-value projection' <<'NIM'
+import sersir
+type
+  Overlay {.union.} = object
+    a, b: int
+  RefLink = ref Overlay
+deriveSerialize(RefLink)
+NIM
+reject unionRefAliasRead 'deserialize cannot structurally traverse union Overlay via RefLink; write a manual whole-value projection' <<'NIM'
+import sersir
+type
+  Overlay {.union.} = object
+    a, b: int
+  RefLink = ref Overlay
+deriveDeserialize(RefLink)
+NIM
+reject unionInheritedWrite 'serialize cannot structurally traverse union BaseUnion via Child; write a manual whole-value projection' <<'NIM'
+import sersir, named
+type
+  BaseUnion {.union.} = object of RootObj
+    a, b: int
+  Child {.serde.} = object of BaseUnion
+    c: int
+var w: KeyWriter
+discard encode(w, Child(c: 1))
+NIM
+reject unionInheritedRead 'deserialize cannot structurally traverse union BaseUnion via Child; write a manual whole-value projection' <<'NIM'
+import sersir, named
+type
+  BaseUnion {.union.} = object of RootObj
+    a, b: int
+  Child {.serde.} = object of BaseUnion
+    c: int
+var d = script(@[], @[])
+discard decode(d, Child)
+NIM
+reject unionGenericWrite 'serialize cannot structurally traverse union GenUnion; write a manual whole-value projection' <<'NIM'
+import sersir, named
+type
+  GenUnion[T] {.union, serde.} = object
+    a, b: T
+var w: KeyWriter
+discard encode(w, GenUnion[int](a: 2))
+NIM
+reject unionGenericRead 'deserialize cannot structurally traverse union GenUnion; write a manual whole-value projection' <<'NIM'
+import sersir, named
+type
+  GenUnion[T] {.union, serde.} = object
+    a, b: T
+var d = script(@[], @[])
+discard decode(d, GenUnion[int])
 NIM
 reject selfWrapper 'transparent cannot forward to itself' <<'NIM'
 import sersir, packed
@@ -886,7 +1048,7 @@ proc write(x: Chain[int]) {.raises: SerdeFailure.} =
   var w = default(PackedWriter)
   discard encode(w, x)
 NIM
-reject outerUnion 'flatten requires independent fields' <<'NIM'
+reject outerUnion 'deserialize cannot structurally traverse union Row; write a manual whole-value projection' <<'NIM'
 import sersir, packed
 type
   Header = object
@@ -1100,4 +1262,127 @@ type TooWide {.serde.} = object
   else: discard
 var d = script(@[], @[])
 discard decode(d, TooWide)
+NIM
+
+# S02 (A06): duplicate enum string representations must reject the entire default mapping
+# before first operation (root without derive, write-only, field, collection, selector, holey, alias).
+reject enumDupRootWrite 'sersir: duplicate enum string representation "item" on BadEnum (dupA, dupB); define an explicit enum codec' <<'NIM'
+import sersir, packed
+type BadEnum = enum
+  ok = "ok"
+  dupA = "item"
+  dupB = "item"
+var w: PackedWriter
+discard encode(w, ok)
+NIM
+reject enumDupRootRead 'sersir: duplicate enum string representation "item" on BadEnum (dupA, dupB); define an explicit enum codec' <<'NIM'
+import sersir, packed
+type BadEnum = enum
+  ok = "ok"
+  dupA = "item"
+  dupB = "item"
+var r = reader([])
+discard decode(r, BadEnum)
+NIM
+reject enumDupFieldWrite 'sersir: duplicate enum string representation "item" on BadEnum (first, second); define an explicit enum codec' <<'NIM'
+import sersir, packed
+type
+  BadEnum = enum
+    first = "item"
+    second = "item"
+  Row {.serialize.} = object
+    tag: BadEnum
+var w: PackedWriter
+discard encode(w, Row(tag: first))
+NIM
+reject enumDupFieldRead 'sersir: duplicate enum string representation "item" on BadEnum (first, second); define an explicit enum codec' <<'NIM'
+import sersir, packed
+type
+  BadEnum = enum
+    first = "item"
+    second = "item"
+  Row {.serde.} = object
+    tag: BadEnum
+var r = reader([])
+discard decode(r, Row)
+NIM
+reject enumDupCollectionWrite 'sersir: duplicate enum string representation "item" on BadEnum (first, second); define an explicit enum codec' <<'NIM'
+import sersir, packed
+type BadEnum = enum
+  first = "item"
+  second = "item"
+var w: PackedWriter
+discard encode(w, @[first])
+NIM
+reject enumDupCollectionRead 'sersir: duplicate enum string representation "item" on BadEnum (first, second); define an explicit enum codec' <<'NIM'
+import sersir, packed
+type BadEnum = enum
+  first = "item"
+  second = "item"
+var r = reader([])
+discard decode(r, seq[BadEnum])
+NIM
+reject enumDupSelectorWrite 'sersir: duplicate enum string representation "item" on BadEnum (first, second); define an explicit enum codec' <<'NIM'
+import sersir, packed
+type
+  BadEnum = enum
+    first = "item"
+    second = "item"
+  Tagged {.serde.} = object
+    case kind: BadEnum
+    of first: a: int
+    of second: b: int
+var w: PackedWriter
+discard encode(w, Tagged(kind: first, a: 1))
+NIM
+reject enumDupSelectorRead 'sersir: duplicate enum string representation "item" on BadEnum (first, second); define an explicit enum codec' <<'NIM'
+import sersir, packed
+type
+  BadEnum = enum
+    first = "item"
+    second = "item"
+  Tagged {.serde.} = object
+    case kind: BadEnum
+    of first: a: int
+    of second: b: int
+var r = reader([])
+discard decode(r, Tagged)
+NIM
+reject enumDupImplicitVsExplicit 'sersir: duplicate enum string representation "beta" on Sneaky (alpha, beta); define an explicit enum codec' <<'NIM'
+import sersir, packed
+type Sneaky = enum
+  alpha = "beta"
+  beta
+var w: PackedWriter
+discard encode(w, alpha)
+NIM
+reject enumDupHoley 'sersir: duplicate enum string representation "item" on BadHoley (a, b); define an explicit enum codec' <<'NIM'
+import sersir, packed
+type BadHoley = enum
+  a = (1, "item")
+  b = (5, "item")
+var w: PackedWriter
+discard encode(w, a)
+NIM
+reject enumDupCustomDollar 'sersir: duplicate enum string representation "item" on BadDollar (a, b); define an explicit enum codec' <<'NIM'
+import sersir, packed
+type BadDollar = enum
+  a = "item"
+  b = "item"
+func `$`(x: BadDollar): string =
+  case x
+  of a: "one"
+  of b: "two"
+var w: PackedWriter
+discard encode(w, a)
+NIM
+reject enumDupAlias 'sersir: duplicate enum string representation "item" on BadEnum (a, b); define an explicit enum codec' <<'NIM'
+import sersir, packed
+type
+  BadEnum = enum
+    a = "item"
+    b = "item"
+  BadAlias = BadEnum
+var r = reader([])
+discard decode(r, BadAlias)
 NIM
