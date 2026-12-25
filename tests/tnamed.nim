@@ -3,9 +3,8 @@ import std/[assertions, tables]
 import sersir, sersir/maps
 from named import script
 
-type Simple {.denyUnknownFields.} = object
+type Simple {.serde(denyUnknownFields).} = object
   id: int
-deriveSerde(Simple)
 var extra = script(@["a/b~c"], @[1])
 let err = rejected(decode(extra, Simple))
 assert err.kind == unknownField and err.path == "/a~1b~0c"
@@ -29,7 +28,7 @@ var dup = script(@["a", "a"], @[1, 2])
 assert rejected(decode(dup, Table[string, int])).kind == duplicateField
 
 # Wide schemas: slots above index 63 must stay independent.
-type Wide = object
+type Wide {.serde.} = object
   f0, f1, f2, f3, f4, f5, f6, f7, f8, f9: int
   f10, f11, f12, f13, f14, f15, f16, f17, f18, f19: int
   f20, f21, f22, f23, f24, f25, f26, f27, f28, f29: int
@@ -37,7 +36,6 @@ type Wide = object
   f40, f41, f42, f43, f44, f45, f46, f47, f48, f49: int
   f50, f51, f52, f53, f54, f55, f56, f57, f58, f59: int
   f60, f61, f62, f63, f64: int
-deriveSerde(Wide)
 var names: seq[string] = @[]
 var values: seq[int] = @[]
 for i in 0 .. 64:
@@ -70,9 +68,8 @@ type
   Strict {.deserialize(renameAll(SnakeCase), denyUnknownFields).} = object
     userId: int
     ignored {.skipDeserializing.}: int
-  Open {.serdeOptions(renameAll(SnakeCase)).} = object
+  Open {.deserialize(renameAll(SnakeCase)).} = object
     userId: int
-deriveDeserialize(Open)
 var withExtra = script(@["new", "user_id"], @[3, 5])
 assert must(decode(withExtra, Open)).userId == 5
 assert withExtra.skipped == 1

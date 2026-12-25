@@ -120,6 +120,7 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
     of "takeField": libraryCall("takeField")
     of "requireNamedWriter": libraryCall("requireNamedWriter")
     of "requireNamedReader": libraryCall("requireNamedReader")
+    of "requireNonNil": libraryCall("requireNonNil")
     of "checkWriteMode": libraryCall("checkWriteMode")
     of "checkReadMode": libraryCall("checkReadMode")
     of "ignoreValue": libraryCall("ignoreValue")
@@ -973,6 +974,8 @@ proc generate*(dest: var NifBuilder; m: Schema; plan: SchemaPlan; writing: bool;
   code.locals[if writing: "ssObj" else: "result"] = value
   if writing:
     code.line(2, "checkWriteMode(typeof(ssWriter))")
+    if m.refs > 0 and plan.strategy != ConvertedNode:
+      code.line(2, "requireNonNil(ssObj)")
     for opts in m.validators: code.validateValue(opts, "ssObj", 2)
     if plan.strategy == ConvertedNode:
       code.line(2, code.convertedOutput(m.opts, "ssObj", 2, true, plan.mode == PairedMode))
@@ -986,70 +989,3 @@ proc generate*(dest: var NifBuilder; m: Schema; plan: SchemaPlan; writing: bool;
   var body = createTree()
   body.splice(parseStmt(code.text, m.location), code)
   dest.bindBody(code.bindings, snapshot(body))
-
-proc guard(c: var Code; model: NifCursor; target, source: TypeDecl; refs: int;
-    direction: string) {.raises: SchemaError.} =
-  # Module-local compile-time declarations only. Use the resolved symbol, not
-  # the unqualified type name. A family overlaps all its specializations, but
-  # two concrete specializations do not overlap one another.
-  proc key(name: NifCursor): string =
-    result = ""
-    for ch in name.symText: result.add toHex(ord(ch), 2)
-  let prefix = "sersirRegistered" & direction & $refs & "Type"
-  let exact = prefix & key(target.name)
-  let family = prefix & key(source.name)
-  let anyInstance = family & "Instance"
-  var test = "declared(" & exact & ")"
-  if source.isGeneric:
-    test.add " or declared(" & (if target.isGeneric: anyInstance else: family) & ")"
-  let msg = c.literal("sersir: duplicate " & direction & " registration for " & spelling(model))
-  c.line(0, "when " & test & ": {.error: " & msg & ".}")
-  c.line(0, "else:")
-  c.line(2, "const " & exact & " = true")
-  if target.genericHead.hasMore:
-    c.line(2, "when not declared(" & anyInstance & "):")
-    c.line(4, "const " & anyInstance & " = true")
-
-proc register*(dest: var NifBuilder; arg: NifCursor; siteInfo: LineInfo; decl, target, source: TypeDecl;
-               refs: int; writing, reading: bool) {.raises: SchemaError.} =
-  # Explicit opt-in only declares overloads. Their bodies use the same typed
-  # plugin as marked models, after Nimony has specialized all parameters.
-  var c = default(Code)
-  # An explicit derive is allowed to see the owner's private fields only
-  # when invoked in the declaring source file. Instantiation may be elsewhere.
-  let model = if arg.typeKind == RefT: arg.firstChild else: arg
-  let here = siteInfo.filePath
-  let local = here != "" and here == source.name.info.filePath
-  let modePrefix =
-    if writing and reading: "paired:"
-    elif writing: "write:"
-    else: "read:"
-  # Reserve the empty site for the automatic (pragma-checked) entry point.
-  let site = c.literal(modePrefix & (if local: source.sourceModule else: "<external>"))
-  var modelName = c.slot(arg)
-  if decl.isGeneric and refs != 0:
-    # Constrain the object parameter; the signature itself supplies ref.
-    var bound = createTree()
-    bound.addSymUse(target.name.symId, model.info)
-    modelName = c.slot(snapshot(bound))
-  let typ = if decl.isGeneric: repeat("ref ", refs) & "ssModel" else: modelName
-  let params = if decl.isGeneric: "; ssModel: " & modelName else: ""
-  let body = " {.ssForwarder, raises: SerdeFailure.} ="
-  if writing:
-    c.guard(model, target, source, refs, "serialize")
-    c.base = 2
-    c.line(0, "proc serialize*[ssAdapter: Serializer" & params &
-        "](ssWriter: var ssAdapter; ssObj: " & typ & ")" & body)
-    c.line(2, "ssWriteBody((" & typ & ",), " & site & ", CodecSite[" & typ & "], (ssWriter, ssObj), (ssAdapter, ))")
-    c.base = 0
-  if reading:
-    c.guard(model, target, source, refs, "deserialize")
-    c.base = 2
-    c.line(0, "proc deserialize*[ssAdapter: Deserializer" & params &
-        "](ssReader: var ssAdapter; ssType: typedesc[" & typ & "]): " & typ & body)
-    c.line(2, "ssReadBody((" & typ & ",), " & site & ", CodecSite[" & typ & "], (ssReader, result), (ssAdapter, ))")
-    c.base = 0
-  let code = parseStmt(c.text, model.info)
-  if code.stmtKind == StmtsS:
-    for item in code.children: dest.splice(item, c)
-  else: dest.splice(code, c)

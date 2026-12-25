@@ -18,13 +18,12 @@ func takeNames(): int =
 type
   BySlot {.deserialize.} = object
     n {.defaultWith(takeSlots).}: int
-  ByKey = object
+  ByKey {.deserialize.} = object
     n {.defaultWith(takeNames).}: int
   Parameters {.deserialize.} = object
     n {.defaultValue: ssReader.}: int
     m {.defaultValue: ssSum.}: int
 
-deriveDeserialize(ByKey)
 var r = script(@[], @[])
 try:
   let x = decode(r, BySlot)

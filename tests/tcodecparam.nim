@@ -14,15 +14,13 @@ type
   Shift[T] = object
   Specialized[T] {.serde.} = object
     n {.deserWith(Shift[T]).}: int
-  Explicit[C] = object
+  Explicit[C] {.serde.} = object
     n {.deserWith(C).}: int
 
 proc serialize[S: Serializer](c: typedesc[Shift[(int, int)]]; v: int; s: var S) {.raises: SerdeFailure.} =
   serialize(s, v + 2)
 proc deserialize[D: Deserializer](c: typedesc[Shift[(int, int)]]; d: var D): int {.raises: SerdeFailure.} =
   deserialize(d, int) - 2
-
-deriveSerde(Explicit)
 
 type Record {.serde.} = object
   param: Parametric[Offset]

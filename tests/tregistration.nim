@@ -54,30 +54,26 @@ var childWriter: PackedWriter
 assert must(encode(childWriter, child)) == @[4'u8, 8]
 
 type
-  Number[T: SomeSignedInt] = object
+  Number[T: SomeSignedInt] {.serde.} = object
     n: T
-  Fixed[N: static[int]] = object
+  Fixed[N: static[int]] {.serde.} = object
     items: array[N, byte]
-  Selected[T] = object
+  Selected[T] {.serde.} = object
     item: T
-  Outcome[T] = object
+  Outcome[T] {.serde.} = object
     case
     of Success: val: T
     of Failure: discard
   Alias = Outcome[int]
-  Profile {.renameAll(SnakeCase).} = object
+  Profile {.serde(renameAll(SnakeCase)).} = object
     userId: int
-  Output {.serdeOptions(renameAll(SnakeCase), skipPrivate).} = object
+  Output {.serialize(renameAll(SnakeCase), skipPrivate).} = object
     publicId*: int
     hidden: int
-  Input {.defaultValue: 9.} = object
+  Input {.deserialize(defaultValue(9)).} = object
     x {.aliases("n").}: int
 
-deriveSerde(Number, Fixed, Selected[int], Outcome, Profile)
-deriveSerialize(Output)
-deriveDeserialize(Input)
 when Unmarked is Serializable[PackedWriter]: {.error: "unmarked foreign write".}
-when Selected[bool] is Serializable[PackedWriter]: {.error: "unregistered specialization".}
 when Output is Deserializable[PackedReader]: {.error: "write-only registration".}
 when Input is Serializable[PackedWriter]: {.error: "read-only registration".}
 
@@ -125,57 +121,42 @@ assert must(decode(emptyInput, Incoming)).count == 11
 # Notify the callback before skipping the unknown value.
 var lastKey {.threadvar.}: string
 proc report(model, key: string) = lastKey = model & "." & key
-type OpenRecord {.onUnknownKeys(report).} = object
+type OpenRecord {.deserialize(onUnknownKeys(report)).} = object
   value: int
 
-deriveDeserialize(OpenRecord)
 var extra = script(@["extra", "value"], @[2, 4])
 assert must(decode(extra, OpenRecord)).value == 4
 assert lastKey == "OpenRecord.extra" and extra.skipped == 1
 
-# Registration is per direction for unmarked local types; aliases reuse the owner.
+# Aliases reuse the owner marker; generic families cover every specialization.
 type
-  Split = object
-    id: int
-  Choice[T] = object
+  Choice[T] {.serde.} = object
     value: T
-  Inner[T] = object
+  Inner[T] {.serde.} = object
     child: Choice[T]
-  Outer[T: SomeSignedInt] = object
+  Outer[T: SomeSignedInt] {.serde.} = object
     item: Inner[T]
-  Another = object
+  Another {.serde.} = object
     id: int
   Also = Another
-deriveSerialize(Split)
-deriveDeserialize(Split)
-deriveSerde(Choice[bool], Choice[int], Inner, Outer, Another)
-roundTrip(Split(id: 5), @[5'u8])
 roundTrip(Choice[bool](value: true), @[1'u8])
 roundTrip(Outer[int](item: Inner[int](child: Choice[int](value: 7))), @[7'u8])
 roundTrip(Also(id: 9), @[9'u8])
 
-# Ref is part of the overload identity; ordinary aliases are not.
+# Ref is part of the nominal type identity; ordinary aliases are not.
 type
-  Payload = object
+  Payload {.serde.} = object
     n: int
-  Link = ref Payload
-  Entry[T] = ref object
+  Entry[T] {.serde.} = ref object
     n: T
-  Pick[T] = ref object
-    n: T
-  ValueOnly = object
+  ValueOnly {.serde.} = object
     n: int
   NotRegistered = ref ValueOnly
 
-deriveSerde(Payload, Link, Entry, Pick[int], ValueOnly)
 when NotRegistered is Serializable[PackedWriter]: {.error: "value registered a reference".}
 when NotRegistered is Deserializable[PackedReader]: {.error: "value registered a reference".}
-when Pick[bool] is Serializable[PackedWriter]: {.error: "unregistered ref specialization".}
-when Pick[bool] is Deserializable[PackedReader]: {.error: "unregistered ref specialization".}
 roundTrip(Payload(n: 4), @[4'u8])
-roundTrip(Link(n: 5), @[5'u8])
 roundTrip(Entry[int](n: 6), @[6'u8])
-roundTrip(Pick[int](n: 7), @[7'u8])
 
 # Owner-marked writers can omit private fields with explicit skip policies.
 from markedmodels import PublicOnly, PublicWrite, Excluded
@@ -188,63 +169,23 @@ type
   Marked {.serde.} = object
     n: int
   UnmarkedRef = ref Marked
-  Both[K, V] = object
-    v: V
-  Narrow[V] = ref Both[int, V]
-  Different = ref Both[bool, int]
-deriveSerde(Narrow[int])
-roundTrip(Narrow[int](v: 8), @[8'u8])
-when Different is Serializable[PackedWriter]: {.error: "unrelated ref registered".}
 when UnmarkedRef is Serializable[PackedWriter]: {.error: "inherited write marker".}
 when UnmarkedRef is Deserializable[PackedReader]: {.error: "inherited read marker".}
 
-# Nimony passes a specialized ref alias as `ref Val[int]`. The marker
-# registers Val[int] itself, not this reference or a sibling specialization.
-type
-  Val[T] {.serde.} = object
-    id: T
-  ValLink[T] = ref Val[T]
-
-deriveSerde(ValLink[int])
-deriveDeserialize(ValLink[bool])
-roundTrip(Val[int](id: 4), @[4'u8])
-roundTrip(ValLink[int](id: 5), @[5'u8])
-var linkInput = reader([1'u8])
-try:
-  let item = decode(linkInput, ValLink[bool])
-  assert item.id
-except SerdeFailure as failure: panic diagnostic(failure).message
-when ValLink[bool] is Serializable[PackedWriter]: {.error: "read-only reference registered for writing".}
-when ValLink[byte] is Deserializable[PackedReader]: {.error: "unregistered reference accepted".}
-
-# Import the explicit family registration; the witness is specialized here.
-from handlers import ExplicitParam, GenericOffset, serialize, deserialize
+# Import the owner-marked generic family; the witness is specialized here.
+from handlers import ExplicitParam, GenericOffset
 roundTrip(ExplicitParam[GenericOffset[int]](n: 9), @[10'u8])
 
-# Aliases use the target's layout. A ref object owns its own layout,
-# even when registered as one concrete specialization.
+# Aliases use the target's layout. A ref object owns its own layout.
 type
-  NumberBox[T] {.transparent.} = object
+  NumberBox[T] {.serde(transparent).} = object
     value: T
   NumberAlias[T] = NumberBox[T]
-  Scalar {.transparent.} = object
-    value: int
-  ScalarLink = ref Scalar
-  Value {.transparent.} = object
-    value: int
-  ValueLink = ref Value
-  ScalarRef[T] {.transparent.} = ref object
+  ScalarRef[T] {.serde(transparent).} = ref object
     value: T
 
-template ssRegister(op: static[string]; t: typedesc[ScalarLink]; head: string) = {.error: "attached registration".}
-deriveSerde(ScalarLink)
-deriveSerde(ScalarRef[int], ref Value, NumberBox[int])
-var scalarKeys, refKeys, valueKeys, aliasKeys: KeyWriter
+var refKeys, aliasKeys: KeyWriter
 assert must(encode(aliasKeys, NumberBox[int](value: 1))).len == 0
 var aliasInput = script(@[], @[1])
 assert must(decode(aliasInput, NumberAlias[int])).value == 1
-assert must(encode(scalarKeys, ScalarLink(value: 2))).len == 0
 assert must(encode(refKeys, ScalarRef[int](value: 3))).len == 0
-var scalarInput = script(@[], @[2])
-assert must(decode(scalarInput, ScalarLink)).value == 2
-assert must(encode(valueKeys, ValueLink(value: 4))).len == 0

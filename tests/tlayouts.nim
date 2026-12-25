@@ -6,7 +6,7 @@ type
     value: T
   Header = object of RootObj
     id: Box[int]
-  Stamp {.transparent.} = object of Header
+  Stamp {.serde(transparent).} = object of Header
     cache {.skipped, defaultValue: 9.}: int
   SplitIn {.deserialize(transparent).} = ref object
     send {.skipDeserializing, defaultValue: 2.}: int
@@ -21,20 +21,18 @@ type
     ignored {.skipSerializing.}: int
     value: int
   Empty = object
-  Pair {.serdeOptions(renameAll(SnakeCase), denyUnknownFields).} = object
+  Pair {.serde(renameAll(SnakeCase), denyUnknownFields).} = object
     leftId: Stamp
     rightId {.aliases("r", SnakeCase).}: int
   Inner[T] = object
     pair {.flatten.}: T
     next: int
-  Flat[T] = object
+  Flat[T] {.serde.} = object
     first: int
     empty {.flatten.}: Empty
     inner {.flatten.}: Inner[T]
     last: int
   Alias = Pair
-
-deriveSerde(Stamp, Flat)
 
 template roundtrip(model, bytes: untyped) {.untyped.} =
   block:
@@ -116,10 +114,9 @@ type
     x {.aliases("old").}: T
   Derived = object of Base[int]
     y: int
-  Row = object
+  Row {.serde.} = object
     data {.flatten.}: Derived
 
-deriveSerde(Row)
 var baseInput = script(@["y", "old"], @[2, 1])
 let row = must(decode(baseInput, Row))
 assert row.data.x == 1 and row.data.y == 2
