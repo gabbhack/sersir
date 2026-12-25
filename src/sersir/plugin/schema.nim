@@ -456,6 +456,8 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
     invalid(pragmas, "flattenable cannot declare its own unknown-key policy")
   if result.flattenable and result.validator.hasMore:
     invalid(pragmas, "flattenable cannot declare a model validator")
+  if result.flattenable and (tagName != "" or contentName != ""):
+    invalid(pragmas, "flattenable supports only untagged native sums (remove tag/content)")
   if deny and report.hasMore:
     bad(pragmas, "conflicting annotations on " & name & ": denyUnknownFields cannot be combined with onUnknownKeys")
   if deny: result.extras = UnknownPolicy(kind: RejectExtras)
@@ -753,6 +755,29 @@ proc expandRecord(m: var Layout; ctx: Context; field: sink Field) {.raises: Sche
     if part.owner.transparent: bad(loc, "cannot flatten a transparent wrapper on " & label)
     if part.owner.codec.hasMore or part.owner.writer.hasMore or part.owner.reader.hasMore:
       bad(loc, "cannot flatten a model with a whole-value codec on " & label)
+  var hasNativeSum = false
+  var seenExplicitCase = false
+  for part in parts:
+    var item = part.body.firstChild
+    skip item
+    while item.hasMore:
+      if native(item):
+        if hasNativeSum: bad(item, "multiple native sum sections")
+        if seenExplicitCase:
+          bad(item, "put the native sum before explicit case sections on " & label)
+        hasNativeSum = true
+      elif item.stmtKind == CaseS:
+        seenExplicitCase = true
+      skip item
+  if hasNativeSum and child.tagging.kind != InferTag:
+    let childName = if hierarchy.len > 0: hierarchy[0].sourceName else: label
+    let style =
+      case child.tagging.kind
+      of InternalTag: "internally tagged"
+      of AdjacentTag: "adjacently tagged"
+      of ExternalTag, InferTag: "externally tagged"
+    bad(loc, "cannot flatten " & style & " native sum " & childName & " at " & label &
+        "; Sersir 1.0 supports flattening only untagged native sums (use an ordinary nested field instead)")
   if hierarchy.len > 0:
     let childDecl = hierarchy[0]
     var hasSerde = childDecl.hasMarker(ctx.origin, "serde")
@@ -782,8 +807,9 @@ proc expandRecord(m: var Layout; ctx: Context; field: sink Field) {.raises: Sche
     skip item
     while item.hasMore:
       if native(item):
-        bad(loc, "cannot flatten a native sum without untagged on " & label)
-      m.addItem(ctx, part.owner, item, gate, false, parent = parent)
+        m.addCase(ctx, part.owner, item, gate, native = true, parent = parent)
+      else:
+        m.addItem(ctx, part.owner, item, gate, false, parent = parent)
       skip item
 
 proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: GateId;

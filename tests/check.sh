@@ -3057,3 +3057,116 @@ type
 var r = script(@[], @[])
 discard decode(r, A)
 NIM
+# S25 direct flatten of native untagged sum rejects (A93, A95, §16).
+reject s25A93ParentFieldCollidesChildArm 'sersir: duplicate write name: chat_id (first field: Bad.target.chatId; conflicting field: Bad.chat_id)' <<'NIM'
+import sersir, named
+type
+  Target {.serde(flattenable, untagged, renameAll(SnakeCase)).} = object
+    case
+    of Common: chatId: int
+    of Inline: inlineId: string
+  Bad {.serde.} = object
+    target {.flatten.}: Target
+    chat_id: int
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s25A93ParentAliasCollidesChildAlias 'sersir: duplicate read name: cid (first field: Bad.target.chatId; conflicting field: Bad.extra)' <<'NIM'
+import sersir, named
+type
+  Target {.serde(flattenable, untagged, renameAll(SnakeCase)).} = object
+    case
+    of Common: chatId {.aliases("cid").}: int
+    of Inline: inlineId: string
+  Bad {.serde.} = object
+    target {.flatten.}: Target
+    extra {.aliases("cid").}: int
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s25A95FlattenExternalSum 'sersir: cannot flatten externally tagged native sum ExtSum at Bad.item; Sersir 1.0 supports flattening only untagged native sums' <<'NIM'
+import sersir, named
+type
+  ExtSum {.serde(flattenable).} = object
+    case
+    of A: a: int
+    of B: b: string
+  Bad {.serde.} = object
+    item {.flatten.}: ExtSum
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s25A95FlattenInternalSum 'sersir: flattenable supports only untagged native sums' <<'NIM'
+import sersir, named
+type
+  IntSum {.serde(flattenable, tag("type")).} = object
+    case
+    of A: a: int
+    of B: b: string
+  Bad {.serde.} = object
+    item {.flatten.}: IntSum
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s25A95FlattenInternalUnmarked 'sersir: cannot flatten internally tagged native sum IntSum at Bad.item; Sersir 1.0 supports flattening only untagged native sums' <<'NIM'
+import sersir, named
+type
+  IntSum {.serde(tag("type")).} = object
+    case
+    of A: a: int
+    of B: b: string
+  Bad {.serde.} = object
+    item {.flatten.}: IntSum
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s25A95FlattenAdjacentUnmarked 'sersir: cannot flatten adjacently tagged native sum AdjSum at Bad.item; Sersir 1.0 supports flattening only untagged native sums' <<'NIM'
+import sersir, named
+type
+  AdjSum {.serde(tag("type"), content("data")).} = object
+    case
+    of A: a: int
+    of B: b: string
+  Bad {.serde.} = object
+    item {.flatten.}: AdjSum
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s25A95UntaggedWithoutFlattenable 'sersir: cannot flatten Target at Bad.item; mark Target with flattenable' <<'NIM'
+import sersir, named
+type
+  Target {.serde(untagged).} = object
+    case
+    of A: a: int
+    of B: b: string
+  Bad {.serde.} = object
+    item {.flatten.}: Target
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s25A95PositionalFlatUntaggedWrite 'sersir: this schema requires a named record format' <<'NIM'
+import sersir, packed
+type
+  Target {.serde(flattenable, untagged).} = object
+    case
+    of A: a: int
+    of B: b: string
+  Host {.serde.} = object
+    item {.flatten.}: Target
+    text: string
+var w: PackedWriter
+discard encode(w, Host(item: Target.A(a: 1), text: "hi"))
+NIM
+reject s25A95PositionalFlatUntaggedRead 'sersir: this schema requires a named record format' <<'NIM'
+import sersir, packed
+type
+  Target {.serde(flattenable, untagged).} = object
+    case
+    of A: a: int
+    of B: b: string
+  Host {.serde.} = object
+    item {.flatten.}: Target
+    text: string
+var d = reader([])
+discard decode(d, Host)
+NIM
