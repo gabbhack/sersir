@@ -45,7 +45,10 @@ new wire format. Model entry points stay the same. In hand-written adapters:
 4. Named-only layouts (`tag`/`content`, `untagged`, `skipSerializeIf`,
    directional skips) are now compile-time specialization errors on positional
    adapters instead of runtime `unsupportedValue`.
-5. Check `SersirProtocolVersion == 4` and run the [adapter suite](conformance.md).
+5. Check [annotation binding](annotations.md#hooks): keep `defaultValue` to
+   bare default, literals, named constants, or simple enum members; use
+   `defaultWith(initial[int])` for zero-argument factories.
+6. Check `SersirProtocolVersion == 4` and run the [adapter suite](conformance.md).
    Keep wire fixtures for signedness, optional values and native bytes.
 
 ### What stays compatible

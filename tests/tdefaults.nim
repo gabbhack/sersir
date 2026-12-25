@@ -25,16 +25,29 @@ type
     case
     of Wait: discard
     of Start: n: int
+
+const
+  DefaultPoint = (2, 4)
+  DefaultCoord = (x: 2, y: 4)
+
+func makeJob(): State = State.Start(n: 4)
+func makeAmount(): int = 1 + 2
+func makeExplicit(): int = system.`+`(1, 2)
+func makeLimited(): int = system.high(int)
+func makeOption(): Opt[int] = opt.some(3)
+func makeQualified(): int = plusOne(4)
+
+type
   Config {.serde.} = object
-    point {.defaultValue: (2, 4).}: (int, int)
-    coord {.defaultValue: (x: 2, y: 4).}: tuple[x: int, y: int]
+    point {.defaultValue: DefaultPoint.}: (int, int)
+    coord {.defaultValue: DefaultCoord.}: tuple[x: int, y: int]
     mode {.defaultValue: Mode.hard.}: Mode
-    job {.defaultValue: State.Start(n: 4).}: State
-    amount {.defaultValue: 1 + 2.}: int
-    explicit {.defaultValue: system.`+`(1, 2).}: int
-    limited {.defaultValue: system.high(int).}: int
-    option {.defaultValue: opt.some(3).}: Opt[int]
-    qualified {.defaultValue: tdefaults.plusOne(4).}: int
+    job {.defaultWith(makeJob).}: State
+    amount {.defaultWith(makeAmount).}: int
+    explicit {.defaultWith(makeExplicit).}: int
+    limited {.defaultWith(makeLimited).}: int
+    option {.defaultWith(makeOption).}: Opt[int]
+    qualified {.defaultWith(tdefaults.makeQualified).}: int
 
 let v = must(decode(empty, Config))
 assert v.point == (2, 4) and v.coord.x == 2 and v.coord.y == 4
@@ -45,7 +58,7 @@ case v.job
 of Start(n): assert n == 4
 else: assert false
 
-# A type alias is not the owner of the enum label or sum constructor.
+# An enum alias resolves to the underlying enum member; constructors use defaultWith.
 type
   ModeAlias = Mode
   Choice = ModeAlias
@@ -54,9 +67,13 @@ type
     of Idle: discard
     of Run: n: T
   IntTask = Task[int]
+
+func makeTask(): Task[int] = IntTask.Run(n: 4)
+
+type
   Aliased {.serde.} = object
     mode {.defaultValue: Choice.hard.}: Choice
-    job {.defaultValue: IntTask.Run(n: 4).}: Task[int]
+    job {.defaultWith(makeTask).}: Task[int]
 
 let aliased = must(decode(empty, Aliased))
 assert aliased.mode == Mode.hard

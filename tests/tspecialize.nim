@@ -10,7 +10,7 @@ type
   Box[N: static[int]] {.serde(defaultValue(N), onUnknownKeys(report[N])).} = object
     recordValue: int
     fieldValue {.defaultValue: N.}: int
-  ByParam[T] {.serdeOptions(defaultValue(default(T))).} = object
+  ByParam[T] {.serdeOptions(defaultValue).} = object
     n: T
   Unshadowed[Amount: static[int]] {.serde(defaultValue(Amount)).} = object
     n: int
@@ -30,7 +30,7 @@ assert rejected(decode(extra, Box[4])).kind == unknownField
 func omit[T](v: T): bool = true
 type
   FieldDefault[T] {.deserialize.} = object
-    n {.defaultValue: default(T).}: T
+    n {.defaultValue.}: T
   FieldDefaultOut[T] {.serialize.} = object
     n {.skipSerializeIf(omit[T]).}: T
 
@@ -44,16 +44,18 @@ assert must(decode(d, ByParam[array[2, int]])).n == [0, 0]
 var keys: KeyWriter
 assert must(encode(keys, FieldDefaultOut[(int, int)](n: (2, 4)))) == @[]
 
-# A type parameter can have the spelling of a label, not its meaning.
+# Static generic parameters specialize cleanly inside defaultWith factories.
 type Point = object
   N: int
-let origin = Point(N: 4)
-func namedArg(N: int): int = N
+const origin = Point(N: 4)
+func makeOriginN(): int = origin.N
+func makeStaticN[K: static[int]](): int = K
+func makePointN[K: static[int]](): Point = Point(N: K)
 
 type Labels[N: static int] {.deserialize.} = object
-  field {.defaultValue: origin.N.}: int
-  label {.defaultValue: namedArg(N = N).}: int
-  point {.defaultValue: Point(N: N), skipDeserializing.}: Point
+  field {.defaultWith(makeOriginN).}: int
+  label {.defaultWith(makeStaticN[N]).}: int
+  point {.defaultWith(makePointN[N]), skipDeserializing.}: Point
 
 var blank = script(@[], @[])
 try:

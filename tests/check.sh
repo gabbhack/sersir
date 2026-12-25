@@ -434,7 +434,7 @@ func omit(token: string): bool = false
 var w: KeyWriter
 discard encode(w, PrivatePredicate(token: "demo"))
 NIM
-reject privateDefault 'cannot resolve defaultValue(internal) on PrivateDefault.value' <<'NIM'
+reject privateDefault 'cannot resolve defaultWith(internal) on PrivateDefault.value' <<'NIM'
 import sersir, named
 from handlers import PrivateDefault
 func internal(): int = 99
@@ -549,7 +549,7 @@ proc deserialize[C; D: Deserializer](c: typedesc[C]; d: var D): int {.raises: Se
 var r = reader(@[])
 discard decode(r, Unimplemented)
 NIM
-reject invalidEnumMember 'expected a field in defaultValue on Config.mode' <<'NIM'
+reject invalidEnumMember 'sersir: unsupported defaultValue expression on Config.mode; use a literal, named constant, or enum member, or extract a zero-argument function and use defaultWith(...)' <<'NIM'
 import sersir, named
 type Mode = enum easy, hard
 func client(t: typedesc[Mode]): Mode = hard
@@ -558,28 +558,28 @@ type Config {.serde.} = object
 var r = script(@[], @[])
 discard decode(r, Config)
 NIM
-reject clientField 'sersir: expected a field in defaultValue on MissingField.n' <<'NIM'
+reject clientField 'sersir: unsupported defaultValue expression on MissingField.n; use a literal, named constant, or enum member, or extract a zero-argument function and use defaultWith(...)' <<'NIM'
 import sersir, named
 from bindmodels import MissingField, Preset
 func missing(p: Preset): int = 99
 var d = script(@[], @[])
 discard decode(d, MissingField)
 NIM
-reject clientIndex 'sersir: expected a generic specialization in defaultValue on Indexed.n' <<'NIM'
+reject clientIndex 'sersir: unsupported defaultValue expression on Indexed.n; use a literal, named constant, or enum member, or extract a zero-argument function and use defaultWith(...)' <<'NIM'
 import sersir, named
 from bindmodels import Indexed, Preset
 func `[]`(p: Preset; i: int): int = 99
 var d = script(@[], @[])
 discard decode(d, Indexed)
 NIM
-reject clientType 'sersir: cannot resolve defaultValue(PrivateArg) on HiddenType.n' <<'NIM'
+reject clientType 'sersir: cannot resolve defaultWith(PrivateArg) on HiddenType.n' <<'NIM'
 import sersir, named
 from bindmodels import HiddenType
 type PrivateArg = object
 var d = script(@[], @[])
 discard decode(d, HiddenType)
 NIM
-reject defaultSyntax 'sersir: unsupported defaultValue expression on Row.n' <<'NIM'
+reject defaultSyntax 'sersir: unsupported defaultValue expression on Row.n; use a literal, named constant, or enum member, or extract a zero-argument function and use defaultWith(...)' <<'NIM'
 import sersir, named
 type Row {.serde.} = object
   n {.defaultValue: (if true: 3 else: 4).}: int
@@ -593,7 +593,7 @@ type Row {.serialize.} = object
 var w: KeyWriter
 discard encode(w, Row(n: 1))
 NIM
-reject clientTypeIndex 'sersir: expected a generic specialization in defaultValue on Row.n' <<'NIM'
+reject clientTypeIndex 'sersir: unsupported defaultValue expression on Row.n; use a literal, named constant, or enum member, or extract a zero-argument function and use defaultWith(...)' <<'NIM'
 import sersir, named
 type Preset = object
 func `[]`(t: typedesc[Preset]; idx: int): int = 99
@@ -602,7 +602,7 @@ type Row {.serde.} = object
 var d = script(@[], @[])
 discard decode(d, Row)
 NIM
-reject procIndex 'sersir: expected a generic specialization in defaultValue on Row.n' <<'NIM'
+reject procIndex 'sersir: unsupported defaultValue expression on Row.n; use a literal, named constant, or enum member, or extract a zero-argument function and use defaultWith(...)' <<'NIM'
 import sersir, named
 type F = proc (v: int): int {.nimcall.}
 proc first(v: int): int = 0
@@ -613,14 +613,14 @@ type Row {.serde.} = object
 var d = script(@[], @[])
 discard decode(d, Row)
 NIM
-reject unresolvedTuple 'sersir: unsupported defaultValue expression on Unresolved.pair' <<'NIM'
+reject unresolvedTuple 'sersir: unsupported defaultValue expression on Unresolved.pair; use a literal, named constant, or enum member, or extract a zero-argument function and use defaultWith(...)' <<'NIM'
 import sersir, named
 from bindmodels import Unresolved
 type ClientOnly = int
 var r = script(@[], @[])
 discard decode(r, Unresolved)
 NIM
-reject invalidAliasMember 'sersir: expected a field in defaultValue on Item.kind' <<'NIM'
+reject invalidAliasMember 'sersir: unsupported defaultValue expression on Item.kind; use a literal, named constant, or enum member, or extract a zero-argument function and use defaultWith(...)' <<'NIM'
 import sersir, named
 type
   Mode = enum easy, hard
@@ -2334,5 +2334,160 @@ type
 proc serialize*[S: Serializer](c: typedesc[BadCodec]; v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v)
 proc deserialize*(c: typedesc[BadCodec]; d: var PackedReader): string = "x"
 var r = reader([1'u8])
+discard decode(r, Row)
+NIM
+
+# S10: A72 (narrowed defaultValue grammar & defaultWith restrictions with source location & hint)
+reject a72DefaultInfix 'a72DefaultInfix.nim(5, 23) Error: sersir: unsupported defaultValue expression on Row.n; use a literal, named constant, or enum member, or extract a zero-argument function and use defaultWith(...)' <<'NIM'
+import sersir, named
+const a = 1
+const b = 2
+type Row {.serde.} = object
+  n {.defaultValue: a + b.}: int
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject a72DefaultCallArgs 'a72DefaultCallArgs.nim(4, 22) Error: sersir: unsupported defaultValue expression on Row.n; use a literal, named constant, or enum member, or extract a zero-argument function and use defaultWith(...)' <<'NIM'
+import sersir, named
+func f(x: int): int = x
+type Row {.serde.} = object
+  n {.defaultValue: f(1).}: int
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject a72DefaultCallZero 'a72DefaultCallZero.nim(4, 22) Error: sersir: unsupported defaultValue expression on Row.n; use a literal, named constant, or enum member, or extract a zero-argument function and use defaultWith(...)' <<'NIM'
+import sersir, named
+func f(): int = 1
+type Row {.serde.} = object
+  n {.defaultValue: f().}: int
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject a72DefaultCtor 'a72DefaultCtor.nim(5, 26) Error: sersir: unsupported defaultValue expression on Row.p; use a literal, named constant, or enum member, or extract a zero-argument function and use defaultWith(...)' <<'NIM'
+import sersir, named
+type Point {.serde.} = object
+  x: int
+type Row {.serde.} = object
+  p {.defaultValue: Point(x: 1).}: Point
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject a72DefaultSumCtor 'a72DefaultSumCtor.nim(7, 32) Error: sersir: unsupported defaultValue expression on Row.s; use a literal, named constant, or enum member, or extract a zero-argument function and use defaultWith(...)' <<'NIM'
+import sersir, named
+type State {.serde.} = object
+  case
+  of Wait: discard
+  of Start: n: int
+type Row {.serde.} = object
+  s {.defaultValue: State.Start(n: 4).}: State
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject a72DefaultLambda 'a72DefaultLambda.nim(3, 21) Error: sersir: unsupported defaultValue expression on Row.n; use a literal, named constant, or enum member, or extract a zero-argument function and use defaultWith(...)' <<'NIM'
+import sersir, named
+type Row {.serde.} = object
+  n {.defaultValue: (proc(): int = 1).}: int
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject a72DefaultStructField 'sersir: unsupported defaultValue expression on Row.n; use a literal, named constant, or enum member, or extract a zero-argument function and use defaultWith(...)' <<'NIM'
+import sersir, named
+type Preset = object
+  n: int
+const settings = Preset(n: 7)
+type Row {.serde.} = object
+  n {.defaultValue: settings.n.}: int
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject a72DefaultLet 'argument for a `static` parameter must be a constant expression' <<'NIM'
+import sersir, named
+let runtimeVal = 7
+type Row {.serde.} = object
+  n {.defaultValue: runtimeVal.}: int
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject a72DefaultVar 'argument for a `static` parameter must be a constant expression' <<'NIM'
+import sersir, named
+var runtimeVal = 7
+type Row {.serde.} = object
+  n {.defaultValue: runtimeVal.}: int
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject a72DefaultType 'sersir: unsupported defaultValue expression on Row.p; use a literal, named constant, or enum member, or extract a zero-argument function and use defaultWith(...)' <<'NIM'
+import sersir, named
+type Point {.serde.} = object
+  x: int
+type Row {.serde.} = object
+  p {.defaultValue: Point.}: Point
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject a72DefaultWithConflict 'sersir: defaultWith conflicts with defaultValue on Row.n' <<'NIM'
+import sersir, named
+func make(): int = 1
+type Row {.serde.} = object
+  n {.defaultValue: 1, defaultWith(make).}: int
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject a72DefaultWithBareConflict 'sersir: defaultValue conflicts with defaultWith on Row.n' <<'NIM'
+import sersir, named
+func make(): int = 1
+type Row {.serde.} = object
+  n {.defaultWith(make), defaultValue.}: int
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject a72DefaultWithInfix 'a72DefaultWithInfix.nim(5, 21) Error: sersir: unsupported defaultWith expression on Row.n; pass a named zero-argument factory (extract a function if needed)' <<'NIM'
+import sersir, named
+const a = 1
+const b = 2
+type Row {.serde.} = object
+  n {.defaultWith(a + b).}: int
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject a72DefaultWithCallArgs 'a72DefaultWithCallArgs.nim(4, 23) Error: sersir: unsupported defaultWith expression on Row.n; pass a named zero-argument factory (extract a function if needed)' <<'NIM'
+import sersir, named
+func make(x: int): int = x
+type Row {.serde.} = object
+  n {.defaultWith(make(1)).}: int
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject a72DefaultWithCallZero 'a72DefaultWithCallZero.nim(4, 23) Error: sersir: unsupported defaultWith expression on Row.n; pass a named zero-argument factory (extract a function if needed)' <<'NIM'
+import sersir, named
+func make(): int = 1
+type Row {.serde.} = object
+  n {.defaultWith(make()).}: int
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject a72DefaultWithCtorCall 'a72DefaultWithCtorCall.nim(5, 24) Error: sersir: unsupported defaultWith expression on Row.p; pass a named zero-argument factory (extract a function if needed)' <<'NIM'
+import sersir, named
+type Point {.serde.} = object
+  x: int
+type Row {.serde.} = object
+  p {.defaultWith(Point(x: 1)).}: Point
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject a72DefaultWithCtorType 'a72DefaultWithCtorType.nim(5, 19) Error: sersir: unsupported defaultWith expression (defaultWith(Point) on Row.p); pass a named zero-argument factory, not a type constructor (extract a function if needed)' <<'NIM'
+import sersir, named
+type Point {.serde.} = object
+  x: int
+type Row {.serde.} = object
+  p {.defaultWith(Point).}: Point
+var r = script(@[], @[])
+discard decode(r, Row)
+NIM
+reject a72DefaultWithLambda 'a72DefaultWithLambda.nim(3, 23) Error: sersir: unsupported defaultWith expression on Row.n; pass a named zero-argument factory (extract a function if needed)' <<'NIM'
+import sersir, named
+type Row {.serde.} = object
+  n {.defaultWith(proc(): int = 1).}: int
+var r = script(@[], @[])
 discard decode(r, Row)
 NIM
