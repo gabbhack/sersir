@@ -101,13 +101,12 @@ template renameSerialize*(name: typed) {.pragma.}
   ## output.
 
 template renameDeserialize*(name: typed) {.pragma.}
-  ## Override only the accepted name. Mutually exclusive with `aliases`.
+  ## Override only the accepted canonical name.
 
 template aliases*(names: varargs[typed]) {.pragma.}
-  ## Accept the declared name and all listed literals or styles.
-  ## This replaces only the read side of `renameAll`: include the output style
-  ## explicitly for round trips. Do not combine with `renamed` or
-  ## `renameDeserialize`.
+  ## Add exact accepted input spellings alongside the canonical name.
+  ## Does not replace `renameAll` or implicitly add the original field name.
+  ## Can be combined with `renamed` or `renameDeserialize`.
 
 template defaultValue*(value: varargs[typed]) {.pragma.}
   ## Supply a default for a missing or excluded field.
