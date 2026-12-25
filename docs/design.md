@@ -349,16 +349,20 @@ filter by module identity. Never trust a filename alone.
 
 Strip grouping parentheses only from callees. Qualify unambiguous calls
 directly. For other heads, batch declaration requests in one `needTypes`
-round per body. `T()`, `T(x)` and `T[U](x)` take the type itself. An `addr`
-probe in the same dormant template identifies callable variables; call the
-value outside any overload set. Only routine choices get a non-callable
-first symbol to block lookup in the argument type's module.
+round per body. An `addr` probe in the same dormant template identifies
+callable variables; call the value outside any overload set. Only routine
+choices get a non-callable first symbol to block lookup in the argument
+type's module.
 
-Prefer the model namespace by name, not an overload
-competition between groups. Otherwise resolve among the library candidates.
-A bare implicit default is bound to the system declaration. Explicit defaults
-are expressions, including all factory calls. Only the missing-field branch
-executes them. Invalid calls are diagnosed by the compiler at expansion.
+Prefer the model namespace by name, not an overload competition between
+groups. Otherwise resolve among the library candidates. A bare implicit
+default (`defaultValue`) is bound to `system.default(T)`. Explicit
+`defaultValue` accepts only a literal, named constant, or simple enum member
+(including holey enums and enum aliases). Computed defaults use
+`defaultWith(make)` or `defaultWith(m.make[T])`, calling a named zero-argument
+owner factory once only on the missing-field branch (and rejecting type
+constructors, calls with arguments, operators, and lambdas). Invalid bindings
+are diagnosed with source location and a hint to extract a function.
 
 The body plugin receives the actual adapter, value/result and a type witness.
 It can defer expansion while either type is unresolved. The generated body
@@ -389,6 +393,34 @@ and [adapter](../tests/tdispatch.nim) controls.
 
 Fixed layouts have constant widths and indices. Conditional writers evaluate
 predicates once.
+
+### Operation classification and binding isolation (S10)
+
+Every symbol emitted by the plugin or library generic code belongs to one of
+four explicit classes:
+
+| Class | Operations | Resolution & isolation mechanism |
+|---|---|---|
+| **Open** (Nimony ADL/overloads) | `serialize(s, v)`, `deserialize(d, T)`, manual whole-collection codecs (`seq[T]`, `Opt[T]`, `Table[K, V]`, `array[N, T]`), adapter protocol hooks (`beginRecord`, `writeField`, `writeStaticField`, `nextField`, `nextKnownField`, `nextPlannedField`, `readPresence`, `skipValue` via `ignoreValue`, etc.) | Unbound identifiers in `generate.nim` skeleton and checked generic concepts in `codecs.nim` / `maps.nim`. No separate pair witness is required on a manual codec. |
+| **Closed** (Sersir bookkeeping) | `emptySlot`, `filled`, `present`, `supplied`, `takeField`, `takeReady`, `peekTag`, `requireFields`, `requireNamed`, `ignoreValue`, `closeVariant`, `readVariant`, `finishVariant`, `readTag`, `readContent`, `finishContent`, `convertValue`, `selfConversion`, `absentOnly`, `ssHasMarker`, `reject`, `spellingHint`, `position`, `checkedSpelling`, `ssCheckConst`, `ssCheckBinding`, `ssBindExpr`, `ssRegister`, `optSome` (`std/opt.some`), `tableLookup` (`std/tables.contains`), `tableStore` (`std/tables.[]=`), `seqAppender` (`system.add`), `sequenceWriter`, `system.default(T)` for implicit defaults, and NIF primitives (`IncS`, `EqX`, `LtX`, `LeX`, `NotX`, `AndX`, `OrX`, `ArratX`) | Anchored closed choices (`CchoiceX` + non-callable compiler-namespace anchor via `anchors.nim`), `plugin/stdops.nim`, local proc pointers in `codecs.nim`, and direct NIF primitives in `generate.nim`. |
+| **Declaration-site** (owner-bound user refs) | `defaultValue` (named constants & simple enum members), `defaultWith(make)` / `defaultWith(m.make[T])`, `validate`, `skipSerializeIf`, `serializeWith`, `deserializeWith`, `deserWith` witness + operations, `onUnknownKeys`, `fromWire`/`tryFrom`/`into`/`tryInto` | `plugin/binding.nim`: `from "<owner-file>" as ssModule<owner> import nil`, dormant lookup template filtered by semantic `moduleId == owner`, anchored `CchoiceX` on calls, and compile-time checks (`ssCheckBinding`, `ssCheckConst`). |
+| **Local** (hygienic NIF locals) | All generated variables/constants (`ssObj`, `ssWriter`, `ssReader`, `result`, `ssIndex`, `ssCount`, `ssSlot`, `ssPath`, `ssNames`, `ssSlots`, `ssOrder`, `ssExpected`, `ssLookup`, `ssKey`, `ssName`, `ssPosition`, `ssNumber`, `ssOrdinal`, `ssPositions`, `ssValue*`, `ssIgnored*`, `ssSpelling*`, `ssGroup*`, `ssOffset`, `ssGate*`, `ssActive*`, `ssBranch*`, `ssTag*`, `ssScalar*`, `ssWrite*`, `ssInner`, `ssRequired`, `ssNif*`) | Fresh `genSym()` per declaration in `generate.nim:splice`, scoped to the skeleton only; user nodes are spliced verbatim without entering `c.locals`. |
+
+### Compiler workarounds (Nimony 0.6.5 / `e5cbbd77`)
+
+Every workaround kept for the pinned compiler records its cause, minimal
+reproducer, compiler version, and removal condition:
+
+| Workaround | Cause on `e5cbbd77` | Minimal repro | Removal condition |
+|---|---|---|---|
+| Anchored `CchoiceX` (`anchors.nim`, `generate.nim`, `binding.nim`) & `plugin/stdops.nim` (`optSome`, `tableLookup`, `tableStore`) | Even a closed choice (`CchoiceX`) or qualified call (`opt.some`, `tables.[]=`) pulls type-bound client overloads (ADL) via its first symbol's basename — e.g. client `some` turns `some(7)` into `none` on C and native. | `tests/tmodeldispatch.nim`, `tests/ts10binding.nim` | Nimony revision where closed choices and qualified stdlib calls do not admit client ADL overloads on C and native debug/release. |
+| Direct NIF primitives (`IncS`, `EqX`, `LtX`, `LeX`, `NotX`, `AndX`, `OrX`, `ArratX`) in `generate.nim` | Unprotected `inc` or operator calls can pick up client shadows (e.g. client `proc inc*(x: var int)` corrupts field indices and drops Postcard fields). | `tests/toperations.nim`, `tests/ts10binding.nim` | Nimony revision guaranteeing closed stdlib operator binding without ADL (or keep permanently as zero-overhead NIF primitives). |
+| Local proc pointers (`seqAppender`, `sequenceWriter`) & `(block: fn)(x)` in `codecs.nim` / `series.nim` | Direct `add(result, elem)` or `consume(state, item)` in checked generics still admits client ADL overloads attached to `T` or `C`. | `tests/tmodeldispatch.nim` (`add`, `consume`), `tests/ts10binding.nim` | Nimony revision where `system.add` and callback parameter calls ignore client type-bound overloads. |
+| Structural tuple witnesses `(T,)`, `(A,)` & `deferExpansion()` (`derive.nim`, `derivecodec.nim`, `stdops.nim`, `enumcodec.nim`) | Passing `T`/`A` directly lets model/adapter modules attach competing plugin overloads; expanding before `A` is concrete reopens resolved calls. | `tests/tmodeldispatch.nim` (`template ssWriteBody*(...; x: Invoice; ...)`) | Nimony revision where plugin template invocations bind strictly to their declared symbol without argument ADL and keep deferred specializations. |
+| Single grouped type marker & generic field pragma recovery (`schema.nim:fieldPragmas`) | Nimony `0.6.5` (`e5cbbd77`) drops custom type pragmas after the first on types/aliases and coalesces custom field pragmas after the first on specialized generic fields (fixed upstream in Nimony #3606). | `tests/compiler/custom.nim` (`nifcheck.nim`) | Upgrading compiler pin past Nimony #3606 and verifying multiple type and specialized field pragmas survive in `.s.nif` on clean and shared caches. |
+| Dormant lookup template + self-module fallback + `addr` probe (`binding.nim`) | Typed plugin params cannot receive lone templates/magics; `needTypes` returns only `TypeY`/`TypevarY`/`StaticTypevarY` (not routines/consts/vars); a value named after the file turns `m.f(arg)` into `f(m, arg)`. | `tests/shadow.nim` + `tests/tlookup.nim`, `tests/thandlers.nim` | Nimony plugin API exposing declaration-site symbol lookup and symbol kinds directly. |
+| Explicit `emptySlot` array init & `swap` in `takeReady` (`layout.nim`), owner factory for nested defaults | Nimony resolves omitted object fields and `default(array[N, T])` at the instantiation/construction site, so `Inner()` or `move(slot)` can call a client `default`. | `tests/callowner.nim` + `tests/tcallscope.nim` | Nimony revision binding omitted-field `default` in the declaring module of the constructed type. |
+| Move-only `FieldSlot[T]` (`=copy` `{.error.}`) & `optSome` without fixed proc type (`layout.nim`, `stdops.nim`) | `std/opt.some` parameter mode varies across Nimony revisions (`T` vs `sink T`); ordinary `Opt` extraction can copy managed payloads instead of moving. | `tests/tseqsink.nim`, `tests/guards/check.sh`, `tests/ts10binding.nim` | Single pinned `std/opt.some` sink contract across supported Nimony revisions (`FieldSlot[T]` remains part of zero-copy staging). |
 
 ### Structural annotations
 

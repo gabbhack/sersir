@@ -16,22 +16,28 @@ type
 const shadow = Point(x: 7)
 func read*(p: Point = Point()): int = p.x
 template take*(p: Point = Point(x: 1)): int = p.x
-func increase(x: int): int = x + 1
-var abs*: proc(x: int): int {.nimcall, noSideEffect.} = increase
+func increase(): int = 6
+var abs*: proc(): int {.nimcall, noSideEffect.} = increase
 func omit*(x: int): bool = x == 0
+func makeEmpty*(): Point = Point()
+func makeKey*(): Key = Key(7)
+func makeApplied*(): Id[int] = Id[int](8)
+func makeNumber*(): Natural = Natural(9)
+func makeSize*(): len = len(10)
+func makeOption*(): Opt = Opt()
 
 type
   Entry* {.deserialize.} = object
-    plain* {.defaultValue: read().}: int
-    expanded* {.defaultValue: take().}: int
-    indirect* {.defaultValue: abs(5).}: int
-    empty* {.defaultValue: Point(), skipDeserializing.}: Point
-    key* {.defaultValue: Key(7), skipDeserializing.}: Key
-    applied* {.defaultValue: Id[int](8), skipDeserializing.}: Id[int]
+    plain* {.defaultWith(read).}: int
+    expanded* {.defaultWith(take).}: int
+    indirect* {.defaultWith(abs).}: int
+    empty* {.defaultWith(makeEmpty), skipDeserializing.}: Point
+    key* {.defaultWith(makeKey), skipDeserializing.}: Key
+    applied* {.defaultWith(makeApplied), skipDeserializing.}: Id[int]
   Other* = object
-    number* {.defaultValue: Natural(9), skipped.}: Natural
-    size* {.defaultValue: len(10), skipped.}: len
-    option* {.defaultValue: Opt(), skipped.}: Opt
+    number* {.defaultWith(makeNumber), skipped.}: Natural
+    size* {.defaultWith(makeSize), skipped.}: len
+    option* {.defaultWith(makeOption), skipped.}: Opt
     visible* {.defaultValue.}: int
   OtherOut* = object
     number* {.skipped.}: Natural

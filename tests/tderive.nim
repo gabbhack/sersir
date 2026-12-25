@@ -27,7 +27,7 @@ type
     quota* {.defaultValue: 3, skipSerializeIf(isZero).}: int
     memo* {.skipped.}: string
     secret: string
-  FlagsIn {.deserialize(defaultValue(defaultFor[int]())).} = object
+  FlagsIn {.deserialize(defaultWith(defaultFor[int])).} = object
     writeOnly {.skipDeserializing.}: int
     readOnly: int
     oldName {.renameDeserialize("old").}: int

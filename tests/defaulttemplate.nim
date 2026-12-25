@@ -2,6 +2,7 @@ import sersir, named, std/[assertions, opt]
 
 template default*(t: typedesc[bool]): bool = true
 template enabled*(): bool = default(bool)
+template builtinBool*(): bool = system.default(bool)
 template supply*[T](): T = T(6)
 
 # Local declarations shadow system routines. Qualify system arithmetic explicitly.
@@ -11,19 +12,26 @@ func `-`*[T](a, b: T): int = 77
 template `div`*(a, b: int): int = 12
 func some*[T](v: int8): Opt[T] = opt.some(T(99))
 
+template makeAdd*(): int = system.`+`(1, 2)
+template makeMultiply*(): int = system.`*`(1, 2)
+template makeSubtract*(): int = 1 - 2
+template makeDivide*(): int = 1 div 2
+template makePicked*(): Opt[int] = opt.some[int](v = 1)
+template makePositional*(): Opt[int] = opt.some[int](1)
+
 type
   Options* {.serde.} = object
     implicit* {.defaultValue.}: bool
-    explicit* {.defaultValue: default(bool).}: bool
-    builtin* {.defaultValue: system.default(bool).}: bool
-    factory* {.defaultValue: enabled().}: bool
-    bare* {.defaultValue: supply[int]().}: int
-    add* {.defaultValue: system.`+`(1, 2).}: int
-    multiply* {.defaultValue: system.`*`(1, 2).}: int
-    subtract* {.defaultValue: 1 - 2.}: int
-    divide* {.defaultValue: 1 div 2.}: int
-    picked* {.defaultValue: opt.some[int](v = 1).}: Opt[int]
-    positional* {.defaultValue: opt.some[int](1).}: Opt[int]
+    explicit* {.defaultWith(enabled).}: bool
+    builtin* {.defaultWith(builtinBool).}: bool
+    factory* {.defaultWith(defaulttemplate.enabled).}: bool
+    bare* {.defaultWith(supply[int]).}: int
+    add* {.defaultWith(makeAdd).}: int
+    multiply* {.defaultWith(makeMultiply).}: int
+    subtract* {.defaultWith(makeSubtract).}: int
+    divide* {.defaultWith(makeDivide).}: int
+    picked* {.defaultWith(makePicked).}: Opt[int]
+    positional* {.defaultWith(makePositional).}: Opt[int]
 
 proc localTemplate*() =
   var empty = script(@[], @[])

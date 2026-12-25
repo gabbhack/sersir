@@ -266,6 +266,7 @@ func missingText(m: MissingKind): string =
   of Required: "required"
   of ImplicitDefault: "implicit"
   of ExplicitDefault: "explicit"
+  of DefaultFactory: "factory"
 
 func roleText(r: FieldRole): string =
   case r

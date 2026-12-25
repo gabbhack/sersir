@@ -2,7 +2,7 @@ import sersir
 
 template hide*[T](v: T): bool = true
 func omit*[T](v: T): bool = true
-func preset*[T](v: T): int = 5
+func preset*[T](): int = 5
 template emit*[T](v: T; w: untyped) = serialize(w, 6)
 template take*(r: untyped): int = deserialize(r, int) + 1
 template offset*[T](r: untyped): T = T(deserialize(r, int) + 2)
@@ -22,4 +22,4 @@ type
     c*: T
     d* {.deserializeWith(take).}: int
     e* {.deserializeWith(offset[int]).}: int
-    f* {.defaultValue: preset[T](default(T)).}: int
+    f* {.defaultWith(preset[T]).}: int
