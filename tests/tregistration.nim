@@ -3,7 +3,7 @@ import std/assertions
 import sersir, named, packed
 from markedmodels import User, Box, Request, Response, make, Local, Base, first, Unmarked, PublicChild
 from markedmodels import Custom
-from otherpragma import ForeignMarker, ForeignField
+from otherpragma import ForeignMarker, ForeignAlias, ForeignField, ForeignFieldAlias
 
 type Other = object
   id: int
@@ -15,9 +15,12 @@ when Request is Serializable[PackedWriter]: {.error: "read-only type accepted fo
 # Only pragmas defined by Sersir can opt a model in or change a wire name.
 when ForeignMarker is Serializable[PackedWriter]: {.error: "foreign write".}
 when ForeignMarker is Deserializable[PackedReader]: {.error: "foreign read".}
-deriveSerialize(ForeignField)
+when ForeignAlias is Serializable[PackedWriter]: {.error: "foreign alias write".}
+when ForeignAlias is Deserializable[PackedReader]: {.error: "foreign alias read".}
 var unrelated: KeyWriter
 assert must(encode(unrelated, ForeignField(value: 6))) == @["value"]
+var unrelatedAlias: KeyWriter
+assert must(encode(unrelatedAlias, ForeignFieldAlias(value: 6))) == @["value"]
 
 var keys: KeyWriter
 assert must(encode(keys, make())) == @["user_id", "n"]
@@ -70,10 +73,10 @@ type
   Input {.defaultValue: 9.} = object
     x {.aliases("n").}: int
 
-# No opt-in required in the imported type's own source.
-deriveSerde(Unmarked, Number, Fixed, Selected[int], Outcome, Profile)
+deriveSerde(Number, Fixed, Selected[int], Outcome, Profile)
 deriveSerialize(Output)
 deriveDeserialize(Input)
+when Unmarked is Serializable[PackedWriter]: {.error: "unmarked foreign write".}
 when Selected[bool] is Serializable[PackedWriter]: {.error: "unregistered specialization".}
 when Output is Deserializable[PackedReader]: {.error: "write-only registration".}
 when Input is Serializable[PackedWriter]: {.error: "read-only registration".}
@@ -101,7 +104,6 @@ template roundTrip(value, wire: untyped) {.untyped.} =
       assert must(encode(again, item)) == wire
     except SerdeFailure as failure: panic diagnostic(failure).message
 
-roundTrip(Unmarked(value: 3), @[3'u8])
 roundTrip(Number[int8](n: 7), @[7'u8])
 roundTrip(Fixed[2](items: [5'u8, 8]), @[2'u8, 5, 8])
 roundTrip(Selected[int](item: 5), @[5'u8])
@@ -131,11 +133,9 @@ var extra = script(@["extra", "value"], @[2, 4])
 assert must(decode(extra, OpenRecord)).value == 4
 assert lastKey == "OpenRecord.extra" and extra.skipped == 1
 
-# Registration is per direction, including when a marker supplies one half.
+# Registration is per direction for unmarked local types; aliases reuse the owner.
 type
   Split = object
-    id: int
-  Half {.serialize.} = object
     id: int
   Choice[T] = object
     value: T
@@ -147,13 +147,12 @@ type
     id: int
   Also = Another
 deriveSerialize(Split)
-deriveDeserialize(Split, Half)
-deriveSerde(Choice[bool], Choice[int], Inner, Outer, Also)
+deriveDeserialize(Split)
+deriveSerde(Choice[bool], Choice[int], Inner, Outer, Another)
 roundTrip(Split(id: 5), @[5'u8])
-roundTrip(Half(id: 3), @[3'u8])
 roundTrip(Choice[bool](value: true), @[1'u8])
 roundTrip(Outer[int](item: Inner[int](child: Choice[int](value: 7))), @[7'u8])
-roundTrip(Another(id: 9), @[9'u8])
+roundTrip(Also(id: 9), @[9'u8])
 
 # Ref is part of the overload identity; ordinary aliases are not.
 type
@@ -178,9 +177,8 @@ roundTrip(Link(n: 5), @[5'u8])
 roundTrip(Entry[int](n: 6), @[6'u8])
 roundTrip(Pick[int](n: 7), @[7'u8])
 
-# An external writer can omit a private field without access to it.
+# Owner-marked writers can omit private fields with explicit skip policies.
 from markedmodels import PublicOnly, PublicWrite, Excluded
-deriveSerialize(PublicOnly, PublicWrite, Excluded)
 var visible, writeOnly, skippedField: KeyWriter
 assert must(encode(visible, PublicOnly(id: 1))) == @["id"]
 assert must(encode(writeOnly, PublicWrite(id: 2))) == @["id"]
@@ -240,7 +238,7 @@ type
 
 template ssRegister(op: static[string]; t: typedesc[ScalarLink]; head: string) = {.error: "attached registration".}
 deriveSerde(ScalarLink)
-deriveSerde(ScalarRef[int], ref Value, NumberAlias[int])
+deriveSerde(ScalarRef[int], ref Value, NumberBox[int])
 var scalarKeys, refKeys, valueKeys, aliasKeys: KeyWriter
 assert must(encode(aliasKeys, NumberBox[int](value: 1))).len == 0
 var aliasInput = script(@[], @[1])

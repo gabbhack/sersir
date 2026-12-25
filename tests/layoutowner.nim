@@ -18,14 +18,14 @@ type
     userId* {.aliases("old", SnakeCase), deserWith(Shift).}: int
     count* {.defaultValue: preset[N](), skipSerializeIf(omit).}: int
   Detail*[N: static[int]] {.serde(defaultValue(N)).} = object of Head[N]
-    local: int
+    local {.included.}: int
     number* {.defaultValue.}: Number
   Nested*[T] {.serde.} = object
     detail* {.flatten.}: Detail[7]
     token*: T
   Envelope*[T] {.serde(denyUnknownFields, renameAll(KebabCase)).} = object
     rowId*: int
-    nested {.flatten.}: Nested[T]
+    nested {.flatten, included.}: Nested[T]
 
 proc serialize*[S: Serializer](t: typedesc[Shift]; v: int; s: var S) {.raises: SerdeFailure.} = put(v, s)
 proc deserialize*[D: Deserializer](t: typedesc[Shift]; d: var D): int {.raises: SerdeFailure.} = get(d)

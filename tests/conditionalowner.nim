@@ -15,7 +15,7 @@ type
       number* {.aliases("old"), defaultValue: 9.}: int
   Derived*[T] = object of Header[T]
     count*: int
-  Row*[T] = object
+  Row*[T] {.serde.} = object
     when T is int:
       header* {.external, flatten.}: Derived[T]
     else:
