@@ -269,23 +269,22 @@ mutation. For derived fields, a writer may also implement
 
 ## Derivation and errors
 
-The [typed plugin](../src/sersir/plugin/derivecodec.nim) supports two registration
-paths. For a marker, a concept checks the requested direction against the
-**resolved pragma symbol**. Its predicate returns a private nominal type.
-The automatic body verifies the marker independently;
-a client procedure of the same name is not a registration. For explicit registration,
-the plugin emits overloads for the listed types. Both paths instantiate the
-same [schema](../src/sersir/plugin/schema.nim) and [generator](../src/sersir/plugin/generate.nim)
-for a concrete model, adapter and direction. There is no runtime registry.
+The [typed plugin](../src/sersir/plugin/derivecodec.nim) uses a single grouped
+owner-marker entry point (`{.serde(...).}`, `{.serialize(...).}`, or
+`{.deserialize(...).}`) on the declaring `object` or `ref object`. A concept
+checks the requested direction against the **resolved pragma symbol**, returning
+a private nominal type; the automatic body verifies the marker independently so
+a client procedure of the same name cannot register a model. Every concrete
+`(model, adapter, direction)` specialization passes through
+[schema](../src/sersir/plugin/schema.nim),
+[plan](../src/sersir/plugin/plan.nim) (validating local PAIR consistency,
+key tables, missing policies and the non-Cartesian constructor graph) and
+[generator](../src/sersir/plugin/generate.nim). There is no runtime registry.
 
-Sem can resolve `Alias[int]` to `Payload[int]` or `ref Payload[int]`
-before the typed plugin sees it. One syntax pass per explicit `derive*`
-call preserves the family name alongside each specialization. Registration
-checks the named declaration for misplaced `transparent`, but uses the
-resolved type for the overload. Only an `object` or `ref object` owns a
-layout. Aliases of the same type share one overload.
+Only the declaring `object` or `ref object` owns a layout; aliases to a marked
+type share its generated codec without registering separate policies.
 
-Both paths identify the specializing module by the compiler's `CodecSite[T]`
+The plugin identifies the specializing module via the compiler's `CodecSite[T]`
 instance, not an import name. Internal requests use structural tuples for
 both type witnesses `(T,)`, `(A,)` and the operands `(adapter, value)`.
 Neither the model nor the adapter can attach an overload to intercept the
@@ -378,8 +377,8 @@ four explicit classes:
 
 | Class | Operations | Resolution & isolation mechanism |
 |---|---|---|
-| **Open** (Nimony ADL/overloads) | `serialize(s, v)`, `deserialize(d, T)`, manual whole-collection codecs (`seq[T]`, `Opt[T]`, `Table[K, V]`, `array[N, T]`), adapter protocol hooks (`beginRecord`, `writeField`, `writeStaticField`, `nextField`, `nextKnownField`, `nextPlannedField`, `readPresence`, `skipValue` via `ignoreValue`, etc.) | Unbound identifiers in `generate.nim` skeleton and checked generic concepts in `codecs.nim` / `maps.nim`. No separate pair witness is required on a manual codec. |
-| **Closed** (Sersir bookkeeping) | `emptySlot`, `filled`, `present`, `supplied`, `takeField`, `takeReady`, `emptyOption`, `isSomeOption`, `peekTag`, `requireFields`, `requireWidth`, `requireNamed`, `ignoreValue`, `closeVariant`, `readVariant`, `finishVariant`, `readTag`, `readContent`, `finishContent`, `selfConversion`, `absentOnly`, `ssHasMarker`, `reject`, `spellingHint`, `position`, `checkedSpelling`, `ssCheckConst`, `ssCheckBinding`, `ssBindExpr`, `ssRegister`, `optSome` (`std/opt.some`), `tableLookup` (`std/tables.contains`), `tableStore` (`std/tables.[]=`), `seqAppender` (`system.add`), `sequenceWriter`, `system.default(T)` for implicit defaults, and NIF primitives (`IncS`, `EqX`, `LtX`, `LeX`, `NotX`, `AndX`, `OrX`, `ArratX`) | Anchored closed choices (`CchoiceX` + non-callable compiler-namespace anchor via `anchors.nim`), `plugin/stdops.nim`, local proc pointers in `codecs.nim`, and direct NIF primitives in `generate.nim`. |
+| **Open** (Nimony ADL/overloads) | `serialize(s, v)`, `deserialize(d, T)`, manual whole-collection codecs (`seq[T]`, `Opt[T]`, `Table[K, V]`, `array[N, T]`), adapter protocol hooks (`beginRecord`, `writeField`, `writeStaticField`, `nextField`, `nextMatchedField`, `peekKind`, `readPresence`, `skipValue` via `ignoreValue`, etc.) | Unbound identifiers in `generate.nim` skeleton and checked generic concepts in `codecs.nim` / `maps.nim`. No separate pair witness is required on a manual codec. |
+| **Closed** (Sersir bookkeeping) | `emptySlot`, `filled`, `present`, `supplied`, `takeField`, `takeReady`, `emptyOption`, `isSomeOption`, `peekTag`, `requireFields`, `requireWidth`, `requireNamedWriter`, `requireNamedReader`, `requireNonNil`, `checkWriteMode`, `checkReadMode`, `selectBranch`, `fallbackBranch`, `ignoreValue`, `closeVariant`, `readVariant`, `finishVariant`, `readTag`, `readContent`, `finishContent`, `selfConversion`, `absentOnly`, `ssHasMarker`, `reject`, `spellingHint`, `position`, `checkedSpelling`, `ssCheckConst`, `ssCheckBinding`, `ssBindExpr`, `ssCheckViaCycle`, `optSome` (`std/opt.some`), `tableLookup` (`std/tables.contains`), `tableStore` (`std/tables.[]=`), `seqAppender` (`system.add`), `sequenceWriter`, `system.default(T)` for implicit defaults, and NIF primitives (`IncS`, `EqX`, `LtX`, `LeX`, `NotX`, `AndX`, `OrX`, `ArratX`) | Anchored closed choices (`CchoiceX` + non-callable compiler-namespace anchor via `anchors.nim`), `plugin/stdops.nim`, local proc pointers in `codecs.nim`, and direct NIF primitives in `generate.nim`. |
 | **Declaration-site** (owner-bound user refs) | `defaultValue` (named constants & simple enum members), `defaultWith(make)` / `defaultWith(m.make[T])`, `validate`, `skipSerializeIf`, `with(C)` type ref, `via(W)` wire type ref, `onUnknownKeys` | `plugin/binding.nim`: `from "<owner-file>" as ssModule<owner> import nil`, dormant lookup template filtered by semantic `moduleId == owner`, anchored `CchoiceX` on calls, and compile-time checks (`ssCheckBinding`, `ssCheckConst`, `ssCheckViaCycle`). |
 | **Local** (hygienic NIF locals) | All generated variables/constants (`ssObj`, `ssWriter`, `ssReader`, `result`, `ssIndex`, `ssCount`, `ssSlot`, `ssPath`, `ssNames`, `ssSlots`, `ssOrder`, `ssExpected`, `ssLookup`, `ssKey`, `ssName`, `ssPosition`, `ssNumber`, `ssOrdinal`, `ssPositions`, `ssValue*`, `ssIgnored*`, `ssSpelling*`, `ssGroup*`, `ssOffset`, `ssGate*`, `ssActive*`, `ssBranch*`, `ssTag*`, `ssScalar*`, `ssWrite*`, `ssInner`, `ssRequired`, `ssNif*`) | Fresh `genSym()` per declaration in `generate.nim:splice`, scoped to the skeleton only; user nodes are spliced verbatim without entering `c.locals`. |
 
