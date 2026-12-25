@@ -82,7 +82,7 @@ expect(@["a", "y"], @[1, 2], missingField, "/b")
 expect(@["a", "b", "other", "y"], @[1, 0, 3, 2], invalidValue, "/y")
 expect(@["a", "b", "other", "old/~"], @[1, 0, 3, 2], invalidValue, "/old~1~0")
 expect(@["a", "b", "other"], @[1, 0, 3], missingField, "/a~1b~0")
-expect(@["a", "b", "data", "other"], @[1, 0, 1, 2], invalidValue, "")
+expect(@["a", "b", "data", "other"], @[1, 0, 1, 2], invalidValue, "/other")
 expect(@["a", "b"], @[1, 0], invalidValue, "")
 
 type Payload[T] {.serde.} = object

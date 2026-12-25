@@ -113,6 +113,8 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
     of "supplied": libraryCall("supplied")
     of "requireFields": libraryCall("requireFields")
     of "requireWidth": libraryCall("requireWidth")
+    of "selectBranch": libraryCall("selectBranch")
+    of "fallbackBranch": libraryCall("fallbackBranch")
     of "peekTag": libraryCall("peekTag")
     of "takeReady": libraryCall("takeReady")
     of "emptySlot": libraryCall("emptySlot")
@@ -612,6 +614,27 @@ proc readPrefix(c: var Code; m: Layout; lp: LayoutPlan) =
       c.line(6, "inc ssCount")
     inc ordinal
 
+proc isUntagged(m: Layout; choice: Choice): bool =
+  choice.native or m.fields[choice.tag].opts.untagged
+
+proc untaggedOwners(m: Layout; gate: GateId): seq[tuple[choice: ChoiceId, arm: GateId]] =
+  result = @[]
+  var cur = gate
+  while cur != Shared:
+    var next = Shared
+    for cIdx, choice in m.choices:
+      var matched = false
+      for arm in choice.arms:
+        if arm.id == cur:
+          if m.isUntagged(choice):
+            result.add (choice: cIdx, arm: arm.id)
+          next = if choice.native: Shared else: m.fields[choice.tag].gate
+          matched = true
+          break
+      if matched: break
+    if next == cur: break
+    cur = next
+
 proc inputPath(c: var Code; fp: FieldPlan; i: FieldId): string =
   if fp.pathSource == DynamicSpelling: "ssSpelling" & $i else: c.literal(fp.canonicalKey)
 
@@ -647,7 +670,10 @@ proc emitRead(c: var Code; schema: Schema; m: Layout; lp: LayoutPlan) =
     if not fp.readActive:
       c.line(8, ignored(i) & " = true")
       c.line(8, "ignoreValue(ssReader)")
-    else: c.readValue(f, value(i), 8)
+    else:
+      for owner in m.untaggedOwners(fp.gate):
+        c.line(8, "selectBranch(ssChosen" & $owner.choice & ", " & $owner.arm & ")")
+      c.readValue(f, value(i), 8)
   let indent = if m.fields.len == 0: 6 else: 8
   if m.fields.len != 0: c.line(6, "else:")
   if schema.opts.tagging.kind == InternalTag:
@@ -700,21 +726,16 @@ proc fieldValue(c: var Code; f: Field; fp: FieldPlan; i: FieldId; indent: int; s
   if staged != "": return "takeReady(" & v & ")"
   result = "takeField(" & v & ", " & c.literal(fp.canonicalKey) & ")"
 
-proc infer(c: var Code; m: Layout; choice: Choice; indent: int): string =
-  result = "ssBranch" & $head(choice.arms).id
-  c.line(indent, "var " & result & " = -1")
+proc infer(c: var Code; choiceIdx: ChoiceId; choice: Choice): string =
+  let chosen = "ssChosen" & $choiceIdx
   var fallback = Shared
   for arm in choice.arms:
     if arm.empty:
       fallback = arm.id
-      continue
-    var keys: seq[string] = @[]
-    for i, f in m.fields:
-      if f.gate == arm.id and not f.opts.noRead: keys.add seen(i)
-    c.line(indent, "if " & keys.join(" or ") & ":")
-    c.line(indent+2, "if 0 <= " & result & ": reject(invalidValue, \"ambiguous untagged record\")")
-    c.line(indent+2, result & " = " & $arm.id)
-  if fallback != Shared: c.line(indent, "if " & result & " == -1: " & result & " = " & $fallback)
+      break
+  if fallback != Shared:
+    return "fallbackBranch(" & chosen & ", " & $fallback & ")"
+  result = chosen
 
 proc arguments(c: var Code; m: Layout; items: Pool[FieldId, string]; active: seq[GateId]; parent: RecordId;
                fields: var seq[string]) =
@@ -751,7 +772,7 @@ proc construct(c: var Code; m: Layout; lp: LayoutPlan; model: string; indent: in
   for i in int(start) ..< m.choices.len:
     template choice: Choice = m.choices[ChoiceId(i)]
     if choice.native:
-      let selected = c.infer(m, choice, indent)
+      let selected = c.infer(ChoiceId(i), choice)
       c.line(indent, "case " & selected)
       for arm in choice.arms:
         c.line(indent, "of " & $arm.id & ":")
@@ -762,7 +783,7 @@ proc construct(c: var Code; m: Layout; lp: LayoutPlan; model: string; indent: in
     template f: Field = m.fields[choice.tag]
     if f.gate notin active: continue
     let selector = if prepared.len != 0: prepared[choice.tag]
-                   elif f.opts.untagged: c.infer(m, choice, indent)
+                   elif f.opts.untagged: c.infer(ChoiceId(i), choice)
                    else: c.fieldValue(f, lp.fields[choice.tag], choice.tag, indent)
     c.line(indent, "case " & selector)
     for arm in choice.arms:
@@ -817,14 +838,14 @@ proc constructIndependent(c: var Code; m: Layout; lp: LayoutPlan; model: string)
   var ready, keys: seq[string] = @[]
   var items = default(Pool[FieldId, string])
   for f in m.fields: items.add ""
-  for choice in m.choices:
+  for cIdx, choice in m.choices:
     let i = choice.tag
     template f: Field = m.fields[i]
     let tag = "ssTag" & $i
     items[i] = tag
     for arm in choice.arms: c.line(2, "var " & gate(arm.id, "ssActive") & " = false")
     if f.opts.untagged:
-      let inferred = c.infer(m, choice, 2)
+      let inferred = c.infer(cIdx, choice)
       c.line(2, "let " & tag & " = " & inferred)
       c.line(2, "case " & tag)
       for arm in choice.arms:
@@ -948,6 +969,9 @@ proc readRecord(c: var Code; schema: Schema; m: Layout; lp: LayoutPlan; model: s
       c.line(2, "var " & ignored(i) & " = false")
     elif not lp.grouped(i):
       c.line(2, "var " & value(i) & " = emptySlot(" & c.slot(f.decl.typ) & ")")
+  for cIdx, choice in m.choices:
+    if m.isUntagged(choice):
+      c.line(2, "var ssChosen" & $cIdx & " = -1")
   if lp.tagPrefix: c.readPrefix(m, lp)
   let internal = schema.opts.tagging.kind == InternalTag
   if internal:

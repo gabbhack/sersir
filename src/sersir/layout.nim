@@ -74,6 +74,14 @@ proc missing(key: string) {.raises: SerdeFailure, noreturn.} =
 proc requireWidth*(actual, expected: int) {.inline, raises: SerdeFailure.} =
   if actual != expected: reject(invalidValue, "wrong positional field count")
 
+proc selectBranch*(chosen: var int; branch: int) {.inline, raises: SerdeFailure.} =
+  if chosen != -1 and chosen != branch:
+    reject(invalidValue, "conflicting untagged branch")
+  chosen = branch
+
+func fallbackBranch*(chosen, fallback: int): int {.inline.} =
+  if chosen == -1: fallback else: chosen
+
 proc requireFields*(ready: openArray[bool]; keys: openArray[string]) {.raises: SerdeFailure.} =
   if keys.len != ready.len: reject(invalidValue, "inconsistent field metadata")
   for i in 0 ..< ready.len:
@@ -144,7 +152,7 @@ proc expectKey(field: NamedField; expected, previous: string) {.raises: SerdeFai
     atPath(key):
       if previous == "": reject(invalidValue, "expected the tag first")
       if key == previous: reject(duplicateField, "duplicate tag")
-      reject(unknownField, "expected the content key")
+      reject(invalidValue, "expected the content key")
   of NameEnd(): missing(expected)
 
 proc readTag*[D: NamedDeserializer](d: var D; tag: string; names: openArray[string]): int {.raises: SerdeFailure.} =
