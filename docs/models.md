@@ -157,27 +157,37 @@ The reader resolves selectors before computing the record width. For
 
 ## Registration and visibility
 
-- `deriveSerde(A, B, Box)` registers two types and all specializations of
-  `Box`. Use `deriveSerde(Box[int])` instead to select one specialization.
-  The directional forms accept the same arguments. Register a given type
-  and direction once. A family overlaps every instance; distinct instances
-  can coexist. `Alias = Payload` shares the registration of `Payload`;
-  `Link = ref Payload` needs its own registration but uses `Payload`'s fields
-  and layout. Explicit registration rejects `transparent` on either kind
-  of alias, including generic specializations. Annotate the target object
-  or declare a new wrapper for a different layout. For `Link[T] = ref Val[T]`,
-  `deriveSerde(Link[int])` is independent of a marker on `Val[T]` and does
-  not register `Link[bool]`. A generic `ref object` supports family
-  registration. For a generic alias such as
-  `Narrow[V] = ref Both[int, V]`, register concrete types (`Narrow[int]`)
-  to avoid covering unrelated arguments. Keep the registering module in
-  scope. Duplicate explicit registrations are checked within it.
-- Register in the declaring module to include private fields. Explicit
-  registration of a third-party type cannot grant access to hidden fields.
-  A writer can omit such fields with `skipPrivate` or `skipSerializing`.
-  It still needs access to branch selectors. A reader constructs the object,
-  including skipped fields. An external base must authorize access to any
-  private fields needed in that direction.
+- Put a single owner marker (`serde`, `serialize` or `deserialize`) on the
+  original type declaration. Aliases (`Alias = Payload`) reuse the target's
+  schema without separate registration and reject visible Sersir policies with
+  the alias symbol and pragma location. Foreign pragmas with the same spelling
+  keep their own module owner and are ignored.
+  - **Compiler erasure limit (Nimony 0.6.5):** Nimony drops custom type pragmas
+    after the first (`{.foreignTag, serde.}` or
+    `{.foreignTag, renameAll(SnakeCase).}`) and resolves non-generic type
+    aliases (`Alias = Payload`) to their target before generic instantiation.
+    Sersir never applies an erased alias policy and cannot diagnose a pragma
+    removed by the compiler before plugins run; always put a single grouped
+    Sersir marker as the only (or first) custom type pragma on the original
+    declaration.
+  External modules cannot register foreign types or generic specializations
+  (`Box[int]`); use a local nominal wrapper or an explicit custom codec instead.
+  Separate nominal `ref object` declarations remain distinct from value objects.
+- **Public privacy boundary (D2 / D2+):** Every unexported field on a public
+  boundary — exported models (including `ref object` before `.Obj` and exported
+  generics via their declaration head), private bases of public children,
+  flattened children, exported aliases used externally, and marked nested types
+  reached through non-excluded structural edges (`seq`, `Opt`, `array`, `tuple`,
+  `Table`, generics) — requires an explicit owner policy: `skipPrivate` on the
+  owner type, `skipped` on the field, or `included` on the private field.
+  `included` applies only to private fields and cannot be combined with skip
+  annotations. A parent policy never replaces a child owner's policy; completely
+  excluded edges do not publish the child. Local use of an unexported type
+  inside its declaring module does not require a policy and never caches local
+  permission for public boundaries.
+- Policy and access are checked separately: `included` lets the owner's codec
+  read and construct the private field across modules without exporting the
+  field to clients.
 - For marked models, importing the outer type and `sersir` suffices for nested
   types and constructors. Declare and export [hooks](annotations.md#hooks)
   in the module that owns the annotated field.

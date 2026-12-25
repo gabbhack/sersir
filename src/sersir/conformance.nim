@@ -144,11 +144,12 @@ template checkRoundTrips*(write, read: untyped) =
 # Opt-in profiles. Keep write and read checks independent wherever possible.
 type
   Registered = object
-    a: int
+    a {.included.}: int
   Marked {.serde.} = object
-    a: int
+    a {.included.}: int
   Pair {.denyUnknownFields.} = object
-    a, b: int
+    a {.included.}: int
+    b {.included.}: int
   Lookup = object
   AfterSkip = object
   MapProbe = object

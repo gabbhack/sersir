@@ -72,12 +72,11 @@ type pragma. For `Alias = Payload` or `Link = ref Payload`, annotate
 import sersir
 
 type
-  Payload[T] {.transparent.} = object
+  Payload[T] {.serde(transparent).} = object
     value: T
   Alias[T] = Payload[T]
-  Link[T] = ref Payload[T]
-
-deriveSerde(Alias[int], Link[int]) # Also registers Payload[int].
+  Link[T] {.serde(transparent).} = ref object
+    value: T
 ```
 
 - Exactly one field must participate **per generated direction**, including
@@ -104,7 +103,7 @@ deriveSerde(Alias[int], Link[int]) # Also registers Payload[int].
   a flag can mark `readPresence` with [`{.framedPresence.}`](design.md#structural-annotations)
   to read finite chains. Ordinary options and finite writes are unchanged.
 
-**`flatten`** is the only Sersir annotation allowed on the container field.
+**`flatten`** excludes other field annotations except `included` on a private field.
 It inserts a concrete value object's fields at that position, base first,
 recursing through further `flatten` fields. A value object can inherit from
 a `ref object`; the field itself cannot be a ref. The child needs no registration.
