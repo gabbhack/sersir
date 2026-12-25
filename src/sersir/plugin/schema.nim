@@ -885,6 +885,20 @@ proc remaining(tag, declarations: NifCursor; arms: seq[Arm]): seq[NifCursor] {.r
   for name in names:
     if spelling(name) notin used: result.add name
 
+proc isUntaggedSelector(typ, declarations: NifCursor): bool =
+  var cur = typ
+  var seen: seq[SymId] = @[]
+  while cur.kind == Symbol:
+    if cur.symId in seen: return false
+    seen.add cur.symId
+    let decl = findTypeDecl(declarations, cur.symId)
+    if not decl.hasMore: return false
+    let body = decl.asTypeDecl.body
+    if body.typeKind == EnumT: return true
+    if body.kind == Symbol: cur = body
+    else: return false
+  result = cur.typeKind == BoolT
+
 proc addItem(m: var Layout; ctx: Context; owner: Options;
              n: NifCursor; gate: GateId; payload: bool) {.raises: SchemaError.}
 
@@ -902,6 +916,9 @@ proc addCase(m: var Layout; ctx: Context; owner: Options;
     m.choices.add Choice(native: false, tag: tag)
   let inferred = native or m.fields[tag].opts.untagged
   let label = if native: owner.label else: m.fields[tag].opts.label
+  if not native and m.fields[tag].opts.untagged:
+    if not isUntaggedSelector(m.fields[tag].decl.typ, ctx.declarations):
+      bad(n, "untagged selector must be bool or ordinal enum on " & label)
   if inferred: m.namedOnly = true
   var emptyCount = 0
   skip part
@@ -918,16 +935,16 @@ proc addCase(m: var Layout; ctx: Context; owner: Options;
       if arm.labels.len == 0: bad(part, "else needs a bool or enum selector on " & label)
     if inferred and arm.labels.len != 1: bad(part, "untagged needs one selector per branch on " & label)
     let first = m.fields.len
+    let firstRecord = m.records.len
     m.addItem(ctx, owner, body, arm.id, native)
     if inferred:
       var anchored = false
-      arm.empty = true
+      arm.empty = m.fields.len == first and m.records.len == firstRecord
       for i in first ..< m.fields.len:
         template f: Field = m.fields[FieldId(i)]
-        if f.opts.noRead and f.opts.noWrite: continue
-        arm.empty = false
         if f.gate == arm.id and not f.opts.noRead and not f.opts.noWrite and
-            not f.opts.predicate.hasMore and f.opts.missing.kind != RestoreNone and f.output in f.inputs:
+            not f.opts.predicate.hasMore and f.opts.missing.kind == Required and
+            (ctx.mode != PairedMode or f.output in f.inputs):
           anchored = true
       if not arm.empty and not anchored: bad(part, "untagged branch needs a stable visible key on " & label)
       if arm.empty: inc emptyCount
@@ -1184,8 +1201,8 @@ proc analyzeImpl(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
     let via = if decl.name.symId == hierarchy[0].name.symId: modelName else: rootName
     decl.requireRecord(declarations, direction, via)
   var sum = default(NifCursor)
+  var explicitCase = false
   for part in parts:
-    var explicitCase = false
     var field = part.body.firstChild
     skip field
     while field.hasMore:
@@ -1193,7 +1210,7 @@ proc analyzeImpl(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
         bad(field, "transparent cannot be a variant: " & result.name)
       if native(field):
         if sum.hasMore: bad(field, "multiple native sum sections")
-        if customSum and explicitCase:
+        if explicitCase:
           bad(field, "put the native sum before explicit case sections on " & result.name)
         sum = field
       elif field.stmtKind == CaseS: explicitCase = true

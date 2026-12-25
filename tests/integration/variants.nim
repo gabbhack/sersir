@@ -1,0 +1,136 @@
+## Independent JSON (buffer + 1-byte stream) and MessagePack wire vectors for S28
+## (A63, A78, A79, A80, A81): external, internal, adjacent, untagged sums,
+## shared fields before/after case, mixed native + explicit case, error paths.
+import std/[assertions, opt, streams]
+import sersir, sersir_json, sersir_json/io, sersir_msgpack, checkcalls
+
+type
+  ExtShape {.serde(renameAll(CamelCase)).} = object
+    header: int
+    case
+    of Circle: radius: int
+    of Point: discard
+    footer: int
+
+  IntShape {.serde(tag("type"), renameAll(CamelCase)).} = object
+    header: int
+    case
+    of Circle: radius: int
+    of Point: discard
+    footer: int
+
+  AdjShape {.serde(tag("type"), content("data"), renameAll(CamelCase)).} = object
+    header: int
+    case
+    of Circle: radius: int
+    of Point: discard
+    footer: int
+
+  Event {.serde(untagged).} = object
+    id: int
+    case
+    of Click:
+      x {.aliases("pos/x~").}: int
+      note {.omitNone.}: Opt[string]
+    of Resize:
+      width {.aliases("w/a~").}: int
+    of Nullable:
+      optVal: Opt[int]
+    of Idle:
+      discard
+
+  MixedShape {.serde(tag("type"), renameAll(CamelCase)).} = object
+    header: int
+    case
+    of Circle: radius: int
+    of Point: discard
+    case bordered: bool
+    of true: stroke: int
+    else: discard
+    footer: int
+
+template readStream(text: string; T: untyped): untyped {.untyped.} =
+  readJson(newStringStream(text), T)
+
+# A78: External, internal, adjacent with shared fields before & after case
+let extCircleJson = """{"circle":{"header":1,"radius":10,"footer":2}}"""
+let extPointJson = """{"point":{"header":3,"footer":4}}"""
+assert must(toJson(ExtShape.Circle(header: 1, radius: 10, footer: 2))) == extCircleJson
+assert must(toJson(ExtShape.Point(header: 3, footer: 4))) == extPointJson
+let extMp = must(toMsgPack(ExtShape.Circle(header: 1, radius: 10, footer: 2)))
+assert must(toJson(must(fromMsgPack(extMp, ExtShape)))) == extCircleJson
+assert must(toMsgPack(must(fromJson(extCircleJson, ExtShape)))) == extMp
+assert must(toMsgPack(must(readStream(extCircleJson, ExtShape)))) == extMp
+
+let intCircleJson = """{"type":"circle","header":1,"radius":10,"footer":2}"""
+let intPointJson = """{"type":"point","header":3,"footer":4}"""
+assert must(toJson(IntShape.Circle(header: 1, radius: 10, footer: 2))) == intCircleJson
+assert must(toJson(IntShape.Point(header: 3, footer: 4))) == intPointJson
+let intMp = must(toMsgPack(IntShape.Circle(header: 1, radius: 10, footer: 2)))
+assert must(toJson(must(fromMsgPack(intMp, IntShape)))) == intCircleJson
+assert must(toMsgPack(must(fromJson("""{"type":"circle","footer":2,"radius":10,"header":1}""", IntShape)))) == intMp
+
+let adjCircleJson = """{"type":"circle","data":{"header":1,"radius":10,"footer":2}}"""
+let adjPointJson = """{"type":"point","data":{"header":3,"footer":4}}"""
+assert must(toJson(AdjShape.Circle(header: 1, radius: 10, footer: 2))) == adjCircleJson
+assert must(toJson(AdjShape.Point(header: 3, footer: 4))) == adjPointJson
+let adjMp = must(toMsgPack(AdjShape.Circle(header: 1, radius: 10, footer: 2)))
+assert must(toJson(must(fromMsgPack(adjMp, AdjShape)))) == adjCircleJson
+assert must(toMsgPack(must(fromJson(adjCircleJson, AdjShape)))) == adjMp
+
+# A78: Mixed native + explicit case with shared field before native case
+let mixJson = """{"type":"circle","header":1,"radius":10,"bordered":true,"stroke":3,"footer":2}"""
+let mixVal = MixedShape.Circle(header: 1, radius: 10, bordered: true, stroke: 3, footer: 2)
+assert must(toJson(mixVal)) == mixJson
+let mixMp = must(toMsgPack(mixVal))
+assert must(toJson(must(fromMsgPack(mixMp, MixedShape)))) == mixJson
+assert must(toMsgPack(must(fromJson(mixJson, MixedShape)))) == mixMp
+
+# A79: Tag not first, duplicate tag, wrong adjacent payload key, unknown tag (JSON + MP)
+block:
+  let e1 = rejected(fromJson("""{"radius":10,"type":"circle","header":1,"footer":2}""", IntShape))
+  assert e1.kind == invalidValue and e1.path == "/radius"
+  let e2 = rejected(fromJson("""{"type":"unknown","header":1,"footer":2}""", IntShape))
+  assert e2.kind == invalidValue and e2.path == "/type"
+  let e3 = rejected(fromJson("""{"type":"point","header":1,"footer":2,"type":"point"}""", IntShape))
+  assert e3.kind == duplicateField and e3.path == "/type"
+  let e4 = rejected(fromJson("""{"type":"point","wrong":{"header":1,"footer":2}}""", AdjShape))
+  assert e4.kind == invalidValue and e4.path == "/wrong"
+  let e5 = rejected(readStream("""{"type":"point","wrong":{"header":1,"footer":2}}""", AdjShape))
+  assert e5.kind == invalidValue and e5.path == "/wrong"
+  let e6 = rejected(fromJson("""{"type":"point","type":"point"}""", AdjShape))
+  assert e6.kind == duplicateField and e6.path == "/type"
+  # Independent MessagePack map: {"type":"point","wrong":{}}
+  let mpWrongPayload = [0x82'u8, 0xa4, 116, 121, 112, 101, 0xa5, 112, 111, 105, 110, 116,
+                        0xa5, 119, 114, 111, 110, 103, 0x80]
+  let e7 = rejected(fromMsgPack(mpWrongPayload, AdjShape))
+  assert e7.kind == invalidValue and e7.path == "/wrong"
+
+# A80, A63, A81: Untagged with shared id, omitNone sibling, bare Opt anchor, conflict path on 2nd key
+block:
+  assert must(toJson(Event.Click(id: 1, x: 5, note: none[string]()))) == """{"id":1,"x":5}"""
+  assert must(toJson(Event.Nullable(id: 2, optVal: none[int]()))) == """{"id":2,"optVal":null}"""
+  let decNull = must(fromJson("""{"id":2,"optVal":null}""", Event))
+  case decNull
+  of Nullable(v): assert decNull.id == 2 and v.isNone
+  else: assert false
+
+  let decIdle = must(fromJson("""{"id":9}""", Event))
+  case decIdle
+  of Idle(): assert decIdle.id == 9
+  else: assert false
+
+  # Conflict in both orders -> invalidValue on 2nd conflicting key
+  let ec1 = rejected(fromJson("""{"id":1,"x":5,"w/a~":10}""", Event))
+  assert ec1.kind == invalidValue and ec1.path == "/w~1a~0"
+  let ec2 = rejected(fromJson("""{"id":1,"width":10,"pos/x~":5}""", Event))
+  assert ec2.kind == invalidValue and ec2.path == "/pos~1x~0"
+
+  # Corrupted known branch value -> wrongType on that key, NOT Idle fallback
+  let ebad = rejected(fromJson("""{"id":1,"pos/x~":"oops"}""", Event))
+  assert ebad.kind == wrongType and ebad.path == "/pos~1x~0"
+
+  # Independent MessagePack conflict: {"id":1,"x":5,"width":10}
+  let mpConf = [0x83'u8, 0xa2, 105, 100, 1, 0xa1, 120, 5, 0xa5, 119, 105, 100, 116, 104, 10]
+  let ecMp = rejected(fromMsgPack(mpConf, Event))
+  assert ecMp.kind == invalidValue and ecMp.path == "/width"

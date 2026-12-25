@@ -91,11 +91,15 @@ except SerdeFailure as failure:
 
 - **Internal and adjacent** layouts require the tag **first**. Its value
   is the styled constructor name. The reader rejects an earlier key before
-  consuming its value. Use an [explicit selector](#case-objects-case-kind-k)
+  consuming its value, reports duplicate tags as `duplicateField`, and
+  reports an unexpected adjacent payload key as `invalidValue` on that key
+  without skipping it. Use an [explicit selector](#case-objects-case-kind-k)
   for an unordered internal tag. The new options require `NamedLayout`
   and reject positional formats at specialization time.
-- With both kinds of `case` in one object, put the native sum first.
-  Nimony `e5cbbd77` checks only the first `case` for named constructors.
+- With both kinds of `case` in one object, put the native sum before any
+  explicit `case` section (ordinary shared fields may appear before or after
+  the native `case`). Nimony `e5cbbd77` checks only the first `case` for
+  named constructors.
 - Use distinct, nonempty string literals for `tag` and `content`. Naming
   styles leave these keys unchanged. An internal tag reserves its key
   across aliases and flattened fields. An adjacent envelope has exactly
@@ -105,7 +109,9 @@ except SerdeFailure as failure:
   as inferred selectors. Each branch has its own field spellings and one
   constructor. Shared fields provide no evidence. At most one empty branch
   can serve as the fallback. Conflicting evidence always gives
-  `invalidValue`. With no evidence the reader needs a fallback.
+  `invalidValue` on the second conflicting key, and a malformed value on a
+  known branch fails on that key without falling back. With no evidence the
+  reader needs a fallback.
 - Error paths follow wire keys. For the circle above, a bad tag is at
   `/type`. A bad radius is at `/data/radius` for the adjacent layout and
   `/radius` for internal and untagged layouts.

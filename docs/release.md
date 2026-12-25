@@ -42,7 +42,7 @@ new wire format. Model entry points stay the same. In hand-written adapters:
 3. Replace `nextKnownField` / `nextPlannedField` (`KnownKey` / `PlanMatch`)
    with the single optional `nextMatchedField(index, names, expected, plan, canSkip): MatchedField`
    using `matchKey(slice, names, plan)` from `sersir/keys`.
-4. Named-only layouts (`tag`/`content`, `untagged`, `skipSerializeIf`,
+4. Named-only layouts (`tag`/`content`, `untagged`, `omitNone`, `skipSerializeIf`,
    directional skips) are now compile-time specialization errors on positional
    adapters instead of runtime `unsupportedValue`.
 5. Check [annotation binding](annotations.md#hooks): keep `defaultValue` to

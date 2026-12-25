@@ -2696,3 +2696,267 @@ type Item {.serde.} = object
 var r = script(@[], @[])
 discard decode(r, Item)
 NIM
+
+# S28 variant and untagged key-selection rejects (A63, A78, A81, §13).
+reject s28A63OmitNoneNativeUntagged 'sersir: untagged branch needs a stable visible key' <<'NIM'
+import sersir, named, std/opt
+type Item {.serde(untagged).} = object
+  case
+  of Present: age {.omitNone.}: Opt[int]
+  of Empty: discard
+var r = script(@[], @[])
+discard decode(r, Item)
+NIM
+reject s28A63OmitNoneFlattenedNative 'sersir: untagged branch needs a stable visible key' <<'NIM'
+import sersir, named, std/opt
+type
+  OnlyOmit = object
+    age {.omitNone.}: Opt[int]
+  Item {.serde(untagged).} = object
+    case
+    of Present: data {.flatten.}: OnlyOmit
+    of Empty: discard
+var r = script(@[], @[])
+discard decode(r, Item)
+NIM
+reject s28A63OmitNoneFlattenedExplicit 'sersir: untagged branch needs a stable visible key' <<'NIM'
+import sersir, named, std/opt
+type
+  OnlyOmit = object
+    age {.omitNone.}: Opt[int]
+  Item {.serde.} = object
+    case kind {.untagged.}: bool
+    of true: data {.flatten.}: OnlyOmit
+    of false: discard
+var r = script(@[], @[])
+discard decode(r, Item)
+NIM
+reject s28A78ExplicitBeforeNativeExternal 'sersir: put the native sum before explicit case sections' <<'NIM'
+import sersir, named
+type Bad {.serde.} = object
+  case flag: bool
+  of true: x: int
+  else: discard
+  case
+  of Alpha: a: int
+  of Beta: discard
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s28A78ExplicitBeforeNativeInternal 'sersir: put the native sum before explicit case sections' <<'NIM'
+import sersir, named
+type Bad {.serde(tag("type")).} = object
+  case flag: bool
+  of true: x: int
+  else: discard
+  case
+  of Alpha: a: int
+  of Beta: discard
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s28A78ExplicitBeforeNativeAdjacent 'sersir: put the native sum before explicit case sections' <<'NIM'
+import sersir, named
+type Bad {.serde(tag("type"), content("data")).} = object
+  case flag: bool
+  of true: x: int
+  else: discard
+  case
+  of Alpha: a: int
+  of Beta: discard
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s28A78ExplicitBeforeNativeUntagged 'sersir: put the native sum before explicit case sections' <<'NIM'
+import sersir, named
+type Bad {.serde(untagged).} = object
+  case flag: bool
+  of true: x: int
+  else: discard
+  case
+  of Alpha: a: int
+  of Beta: discard
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s28A78ExplicitBaseBeforeNativeDerived 'sersir: put the native sum before explicit case sections' <<'NIM'
+import sersir, named
+type
+  Base {.serde, inheritable.} = object
+    case flag: bool
+    of true: x: int
+    else: discard
+  Derived {.serde.} = object of Base
+    case
+    of Alpha: a: int
+    of Beta: discard
+var r = script(@[], @[])
+discard decode(r, Derived)
+NIM
+reject s28A78PositionalAdjacentWrite 'sersir: this schema requires a named record format' <<'NIM'
+import sersir, packed
+type Adj {.serde(tag("type"), content("data")).} = object
+  case
+  of A: x: int
+  of B: discard
+var w: PackedWriter
+discard encode(w, Adj.B())
+NIM
+reject s28A78PositionalAdjacentRead 'sersir: this schema requires a named record format' <<'NIM'
+import sersir, packed
+type Adj {.serde(tag("type"), content("data")).} = object
+  case
+  of A: x: int
+  of B: discard
+var d = reader([])
+discard decode(d, Adj)
+NIM
+reject s28A78PositionalUntaggedWrite 'sersir: this schema requires a named record format' <<'NIM'
+import sersir, packed
+type Bare {.serde(untagged).} = object
+  case
+  of A: x: int
+  of B: discard
+var w: PackedWriter
+discard encode(w, Bare.B())
+NIM
+reject s28A81TwoEmptyNative 'sersir: untagged has multiple empty branches' <<'NIM'
+import sersir, named
+type Bad {.serde(untagged).} = object
+  case
+  of A: discard
+  of B: discard
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s28A81TwoEmptyExplicit 'sersir: untagged has multiple empty branches' <<'NIM'
+import sersir, named
+type
+  K = enum kA, kB, kC
+  Bad {.serde.} = object
+    case kind {.untagged.}: K
+    of kA: discard
+    of kB: discard
+    of kC: x: int
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s28A81OverlapAliasNative 'sersir: duplicate read name: shared' <<'NIM'
+import sersir, named
+type Bad {.serde(untagged).} = object
+  case
+  of A: a {.aliases("shared").}: int
+  of B: b {.aliases("shared").}: int
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s28A81OverlapAliasExplicit 'sersir: duplicate read name: shared' <<'NIM'
+import sersir, named
+type Bad {.serde.} = object
+  case kind {.untagged.}: bool
+  of true: a {.aliases("shared").}: int
+  of false: b {.aliases("shared").}: int
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s28A81SoleDefaultValue 'sersir: untagged branch needs a stable visible key' <<'NIM'
+import sersir, named
+type Bad {.serde(untagged).} = object
+  case
+  of A: x {.defaultValue: 1.}: int
+  of B: discard
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s28A81SoleDefaultWith 'sersir: untagged branch needs a stable visible key' <<'NIM'
+import sersir, named
+func mk(): int = 1
+type Bad {.serde(untagged).} = object
+  case
+  of A: x {.defaultWith(mk).}: int
+  of B: discard
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s28A81SoleTypeDefault 'sersir: untagged branch needs a stable visible key' <<'NIM'
+import sersir, named
+type Bad {.serde(untagged, defaultValue).} = object
+  case
+  of A: x: int
+  of B: discard
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s28A81SoleSkipped 'sersir: untagged branch needs a stable visible key' <<'NIM'
+import sersir, named
+type Bad {.serde(untagged).} = object
+  case
+  of A: x {.skipped, defaultValue: 1.}: int
+  of B: y: int
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s28A81SoleSkipSerializeIf 'sersir: untagged branch needs a stable visible key' <<'NIM'
+import sersir, named
+func isZero(x: int): bool = x == 0
+type Bad {.serialize(untagged).} = object
+  case
+  of A: x {.skipSerializeIf(isZero).}: int
+  of B: discard
+var w: KeyWriter
+discard encode(w, Bad.A(x: 1))
+NIM
+reject s28A81UntaggedWithTag 'sersir: untagged conflicts with tag' <<'NIM'
+import sersir, named
+type Bad {.serde(untagged, tag("type")).} = object
+  case
+  of A: x: int
+  of B: discard
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s28A81UntaggedWithContent 'sersir: content requires tag' <<'NIM'
+import sersir, named
+type Bad {.serde(untagged, content("data")).} = object
+  case
+  of A: x: int
+  of B: discard
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s28A81UntaggedIntSelector 'sersir: untagged selector must be bool or ordinal enum' <<'NIM'
+import sersir, named
+type Bad {.serde.} = object
+  case kind {.untagged.}: int
+  of 0: a: int
+  else: b: int
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s28A81UntaggedCharSelector 'sersir: untagged selector must be bool or ordinal enum' <<'NIM'
+import sersir, named
+type Bad {.serde.} = object
+  case kind {.untagged.}: char
+  of 'a': a: int
+  else: b: int
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s28A81EmptyTagName 'sersir: tag requires a nonempty string literal' <<'NIM'
+import sersir, named
+type Bad {.serde(tag("")).} = object
+  case
+  of A: x: int
+  of B: discard
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM
+reject s28A81SameTagContent 'sersir: tag and content require distinct keys' <<'NIM'
+import sersir, named
+type Bad {.serde(tag("k"), content("k")).} = object
+  case
+  of A: x: int
+  of B: discard
+var r = script(@[], @[])
+discard decode(r, Bad)
+NIM

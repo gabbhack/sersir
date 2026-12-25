@@ -345,11 +345,15 @@ for an internal tag or `tag("type"), content("data")` for an adjacent one.
 
 On an explicit `bool` or ordinal enum discriminator, omit the tag and infer
 one branch from its keys. `{"value":5}` selects `true`; `{"error":"no"}`
-selects `false`. Evidence for two branches fails. A single empty branch may
-serve as the fallback; otherwise no evidence fails too.
+selects `false`. Evidence for two branches fails with `invalidValue` on the
+second conflicting key. A single empty branch may serve as the fallback;
+otherwise no evidence fails too.
 
-Use one selector per branch. Each nonempty branch needs a direct, unconditional
-key visible under the same name in both directions. No other annotation may
+Use one selector per branch. Each nonempty branch needs a direct, required,
+unconditional key visible under the same name in both directions (a required
+`Opt[T]` without a default or `omitNone` qualifies, because its key is always
+present even for `null`; a sole `defaultValue`/`defaultWith`, `omitNone`,
+`skipped`, or `skipSerializeIf` key does not). No other annotation may
 share the inferred tag. Explicit tags support grouped labels and renaming;
 do not skip or conditionally omit a selector. Under `skipPrivate`, export
 its field or use `untagged`. A record default does not implicitly default
