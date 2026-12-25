@@ -1,7 +1,7 @@
 import checkcalls
 import std/assertions
 import sersir, named, packed
-from markedmodels import User, Box, Request, Response, make, Local, Base, first, Unmarked, PublicChild
+from markedmodels import UserIn, BoxOut, BoxIn, Request, Response, make, Local, Base, first, Unmarked, PublicChild
 from markedmodels import Custom
 from otherpragma import ForeignMarker, ForeignAlias, ForeignField, ForeignFieldAlias
 
@@ -25,14 +25,14 @@ assert must(encode(unrelatedAlias, ForeignFieldAlias(value: 6))) == @["value"]
 var keys: KeyWriter
 assert must(encode(keys, make())) == @["user_id", "n"]
 var fields = script(@["password", "user_id"], @[42, 7])
-let user = must(decode(fields, User))
+let user = must(decode(fields, UserIn))
 assert user.userId == 7 and user.visits == 3 and user.password == 42
 
 var w: PackedWriter
-let bytes = must(encode(w, Box[Response](item: Response(id: 5, token: "secret"))))
+let bytes = must(encode(w, BoxOut[Response](item: Response(id: 5, token: "secret"))))
 assert bytes == @[5'u8]
 var d = reader(bytes)
-assert must(decode(d, Box[Request])).item.id == 5
+assert must(decode(d, BoxIn[Request])).item.id == 5
 
 # A type-only import must not require exporting the fields of a registered type.
 var localReader = reader(@[3'u8])

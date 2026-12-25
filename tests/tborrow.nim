@@ -43,7 +43,7 @@ proc byteStart(bytes: openArray[byte]): uint {.raises: SerdeFailure.} =
 proc byteHook[D: Deserializer](d: var D): uint {.raises: SerdeFailure.} = d.readByteSlice(byteStart)
 
 type
-  ByteProbe {.serde.} = object
+  ByteProbe {.deserialize.} = object
     start {.deserializeWith(byteHook).}: uint
     id: int
 proc checkHooks() =

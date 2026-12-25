@@ -2,7 +2,7 @@
 ## even on an explicitly specialized qualified call in Nimony 0.6.5.
 import checkcalls
 import sersir, named, packed, std/assertions
-from hookscope import Row
+from hookscope import RowIn, RowOut
 
 type Id = distinct int
 func hide*[T](v: Id): bool = false
@@ -38,11 +38,11 @@ proc endRecord*(s: var NamedBytesWriter) = discard
 proc finishWrite*(s: var NamedBytesWriter): seq[byte] = move(s.data)
 
 var writer: NamedBytesWriter
-assert must(encode(writer, Row[Id](c: Id(3)))) == @[6'u8, 0, 0, 0]
+assert must(encode(writer, RowOut[Id](c: Id(3)))) == @[6'u8, 0, 0, 0]
 var d = script(@["a", "b", "c", "d", "e"], @[1, 2, 3, 4, 5])
-let row = must(decode(d, Row[Id]))
+let row = must(decode(d, RowIn[Id]))
 assert int(row.a) == 1 and int(row.c) == 3
 assert row.d == 5 and row.e == 7 and row.f == 5
 var unknown = script(@["other"], @[])
-let e = rejected(decode(unknown, Row[Id]))
+let e = rejected(decode(unknown, RowIn[Id]))
 assert e.kind == unknownField and e.message == "owner:other"

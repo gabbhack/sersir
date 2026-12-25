@@ -40,9 +40,14 @@ type
     case
     of Item: id: int
     of Done: discard
-  NamedOnly {.serde.} = object
+  NamedOnlyOut {.serialize.} = object
+    a {.skipSerializeIf(isZero).}: int
+    b: int
+  NamedOnlyIn {.deserialize.} = object
     a {.skipDeserializing, defaultValue: 7.}: int
     b: int
+
+func isZero(x: int): bool = x == 0
 
 deriveSerde(Registered)
 var constructorKeys, tagKeys, contentKeys: KeyWriter
@@ -62,5 +67,5 @@ case must(decode(r, Registered))
 of Start(): discard
 of Stop(): panic "changed explicit variant"
 var namedInput = script(@["extra", "b"], @[9, 42])
-let row = must(decode(namedInput, NamedOnly))
+let row = must(decode(namedInput, NamedOnlyIn))
 assert row.a == 7 and row.b == 42 and namedInput.skipped == 1

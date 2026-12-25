@@ -1,7 +1,8 @@
 {.feature: "staticContracts".}
 ## Typed plugin: register explicit overloads, decide marker constraints, or
 ## instantiate one codec body. All requests use Nimony's declaration cache.
-import plugins, schema, generate, markers, binding, forwarding
+import plugins, schema, plan, generate, markers, binding, forwarding
+import std/strutils
 
 proc markerModule(): string =
   # Match our pragmas by symbol owner, not by spelling at the use site.
@@ -168,23 +169,64 @@ proc requestGeneric(decl: TypeDecl; defs: NifCursor; missing: var seq[SymId]): N
     result = findTypeDecl(defs, head)
     if not result.hasMore and head notin missing: missing.add head
 
-proc requestFields(node, defs, generic: NifCursor; origin: string; visited, missing: var seq[SymId]) =
+proc requestChildTypes(typ, defs: NifCursor; visited, missing: var seq[SymId]) =
+  if typ.typeKind == RefT:
+    requestChildTypes(typ.firstChild, defs, visited, missing)
+    return
+  if typ.typeKind == ArrayT:
+    for child in typ.children: requestChildTypes(child, defs, visited, missing)
+    return
+  if typ.typeKind == TupleT:
+    for child in typ.children:
+      if child.otherKind in {FldU, GfldU}:
+        requestChildTypes(child.asLocal.typ, defs, visited, missing)
+      elif child.kind == TagLit and child.tagText == "kv":
+        var v = child.firstChild
+        skip v
+        if v.hasMore: requestChildTypes(v, defs, visited, missing)
+      else:
+        requestChildTypes(child, defs, visited, missing)
+    return
+  if typ.kind != Symbol or typ.symId in visited: return
+  visited.add typ.symId
+  let n = findTypeDecl(defs, typ.symId)
+  if not n.hasMore:
+    if typ.symId notin missing: missing.add typ.symId
+    return
+  let d = n.asTypeDecl
+  if d.body.kind == Symbol or d.body.typeKind == RefT:
+    requestChildTypes(d.body, defs, visited, missing)
+    return
+  if d.genericHead.hasMore:
+    discard d.requestGeneric(defs, missing)
+    if d.genericHead.symId.symBasename in ["seq", "Opt", "Table"]:
+      var arg = d.genericHead
+      skip arg
+      while arg.hasMore:
+        requestChildTypes(arg, defs, visited, missing)
+        skip arg
+
+proc requestFields(node, defs, generic: NifCursor; origin: string; visited, childVisited, missing: var seq[SymId]) =
   # Batch each frontier of structural fields. Ordinary values (including
   # recursive ones) still go through their open codec, never this walk.
-  if node.otherKind in {FldU, GfldU} and node.asLocal.flattened(generic, origin):
-    var arg = node.asLocal.typ
-    while arg.kind == Symbol and arg.symId notin visited:
-      visited.add arg.symId
-      let n = findTypeDecl(defs, arg.symId)
-      if not n.hasMore:
-        if arg.symId notin missing: missing.add arg.symId
-        break
-      let decl = n.asTypeDecl
-      let head = decl.requestGeneric(defs, missing)
-      arg = decl.body
-      if arg.typeKind == ObjectT:
-        requestFields(arg, defs, head, origin, visited, missing)
-        arg = decl.recordBase
+  if node.otherKind in {FldU, GfldU}:
+    let local = node.asLocal
+    if local.flattened(generic, origin):
+      var arg = local.typ
+      while arg.kind == Symbol and arg.symId notin visited:
+        visited.add arg.symId
+        let n = findTypeDecl(defs, arg.symId)
+        if not n.hasMore:
+          if arg.symId notin missing: missing.add arg.symId
+          break
+        let decl = n.asTypeDecl
+        let head = decl.requestGeneric(defs, missing)
+        arg = decl.body
+        if arg.typeKind == ObjectT:
+          requestFields(arg, defs, head, origin, visited, childVisited, missing)
+          arg = decl.recordBase
+    else:
+      requestChildTypes(local.typ, defs, childVisited, missing)
   # An else arm needs the enum members not mentioned in the explicit arms.
   if node.stmtKind == CaseS:
     let tag = node.firstChild.asLocal.typ
@@ -193,7 +235,7 @@ proc requestFields(node, defs, generic: NifCursor; origin: string; visited, miss
         if arm.otherKind == ElseU and not findDecl(defs, tag.symId).hasMore and tag.symId notin missing:
           missing.add tag.symId
   if node.typeKind == ObjectT or node.stmtKind in {CaseS, StmtsS} or node.otherKind in {OfU, ElseU}:
-    for child in node.children: requestFields(child, defs, generic, origin, visited, missing)
+    for child in node.children: requestFields(child, defs, generic, origin, visited, childVisited, missing)
 
 proc requestBoundaryType(typ, defs: NifCursor; origin, direction: string;
                          visited, flatVisited, missing: var seq[SymId];
@@ -283,7 +325,7 @@ proc requestBoundaryType(typ, defs: NifCursor; origin, direction: string;
     var curHead = head
     var seenBases: seq[SymId] = @[decl.name.symId]
     while true:
-      requestFields(cur.body, defs, curHead, origin, flatVisited, missing)
+      requestFields(cur.body, defs, curHead, origin, flatVisited, visited, missing)
       requestBoundaryFields(cur.body, defs, curHead, origin, direction, visited, flatVisited, missing, boundaryVisited)
       var baseArg = cur.recordBase
       if baseArg.typeKind == RefT: baseArg = baseArg.firstChild
@@ -325,21 +367,23 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   let model = if request.typeKind == TupleT: request.firstChild else: request
   var anchor = request
   skip anchor
-  if op in ["ssWriteBody", "ssReadBody"]:
+  if op in ["ssWriteBody", "ssReadBody", "ssReadBodyWith"]:
     # The model can be concrete before the adapter. Do not select field
     # operations until both are known. The final tuple carries the adapter type.
     var adapterType = anchor
-    for i in 0 ..< 3: skip adapterType # site, context, operand pair
+    let skips = if op == "ssReadBodyWith": 4 else: 3 # site, [hints,] context, operand pair
+    for i in 0 ..< skips: skip adapterType
     let adapter = adapterType.firstChild
     if adapter.kind == Symbol:
       let ad = findDecl(defs, adapter.symId)
       if not ad.hasMore: return needTypes(adapter.symId)
       if isTypevarDecl(ad): return deferExpansion()
   let origin = markerModule()
+  let dump = op == "ssPlanDump"
   let writing = op in ["writeFlag", "ssWriteBody"]
   let direction = if writing: "serialize" else: "deserialize"
   var hierarchy: seq[TypeDecl] = @[]
-  var seen, visited, missing: seq[SymId] = @[]
+  var seen, visited, childVisited, missing: seq[SymId] = @[]
   var arg = model
   var refs = 0
   var outerExported = false
@@ -378,19 +422,45 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
         return
       # Only explicit overloads supply a site. Never authorize a body based
       # on structural concept satisfaction alone.
-      if anchor.kind == StrLit and anchor.stringValue == "" and not marked:
+      if not dump and anchor.kind == StrLit and anchor.stringValue == "" and not marked:
         bad(model, "missing " & direction & " registration for " & typeDisplayName(decl))
     if decl.body.typeKind != ObjectT: bad(arg, "expected an object or ref object")
     hierarchy.add decl
     let head = decl.requestGeneric(defs, missing)
     if hierarchy.len == 1 and decl.isExportedDecl(defs): outerExported = true
     if not decl.badStorage(defs).hasMore:
-      requestFields(decl.body, defs, head, origin, visited, missing)
+      requestFields(decl.body, defs, head, origin, visited, childVisited, missing)
     arg = decl.recordBase
   if missing.len != 0: return needTypes(missing)
-  if anchor.kind != StrLit: bad(input, "expected registration site")
   if hierarchy.len == 0: bad(input, "expected a model declaration")
-  let site = anchor.stringValue
+  if dump:
+    let mode = hierarchy[0].declaredMode(origin)
+    let hintText = if anchor.kind == StrLit: anchor.stringValue else: ""
+    let hints = parseHints(hintText, anchor)
+    let schema = analyze(model, defs, hierarchy, origin, direction, "", mode)
+    let compiled = buildPlan(schema, hints)
+    result = createTree()
+    result.addStrLit dumpPlan(compiled, not hints.semanticOnly)
+    return
+  if anchor.kind != StrLit: bad(input, "expected registration site")
+  var site = anchor.stringValue
+  var mode = PairedMode
+  if site == "":
+    mode = hierarchy[0].declaredMode(origin)
+  elif site.startsWith("paired:"):
+    mode = PairedMode
+    site = site[7 .. ^1]
+  elif site.startsWith("write:"):
+    mode = WriteOnlyMode
+    site = site[6 .. ^1]
+  elif site.startsWith("read:"):
+    mode = ReadOnlyMode
+    site = site[5 .. ^1]
+  var hints = default(PlanHints)
+  if op == "ssReadBodyWith":
+    skip anchor
+    if anchor.kind != StrLit: bad(anchor, "expected plan strategy hints")
+    hints = parseHints(anchor.stringValue, anchor)
   # The compiler owns the CodecSite[T] instance in the specializing
   # module. Reuse its module suffix; no import-name lookup is needed.
   skip anchor
@@ -405,7 +475,8 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
       if not decl.badStorage(defs).hasMore:
         requestBoundaryFields(decl.body, defs, head, origin, direction, bSeen, visited, missing, bVisited)
     if missing.len != 0: return needTypes(missing)
-  let schema = analyze(model, defs, hierarchy, origin, direction, site, publicBoundary, refs)
+  let schema = analyze(model, defs, hierarchy, origin, direction, site, mode, publicBoundary, refs)
+  let compiled = buildPlan(schema, hints)
   let path = schema.forwarding(hierarchy[0].name.symId, refs, defs, origin, direction, missing)
   if missing.len != 0: return needTypes(missing)
   result = createTree()
@@ -419,7 +490,7 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   let adapter = value
   skip value
   if adapter.kind != Symbol or value.kind != Symbol: bad(operands, "expected argument symbols")
-  result.generate(schema, writing, client, path, adapter.symId, value.symId)
+  result.generate(schema, compiled, writing, client, path, adapter.symId, value.symId)
 
 try: saveTree expand(loadPluginInput(), loadTypeDefinitions())
 except SchemaError as e: saveTree errorTree(e.msg, e.where)

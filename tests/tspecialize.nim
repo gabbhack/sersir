@@ -28,8 +28,11 @@ assert rejected(decode(extra, Box[4])).kind == unknownField
 # T arrives as a semantic type, not a tuple or array literal. Check both
 # field and record options, using nonzero sentinels for failed reads.
 func omit[T](v: T): bool = true
-type FieldDefault[T] {.serde.} = object
-  n {.defaultValue: default(T), skipSerializeIf(omit[T]).}: T
+type
+  FieldDefault[T] {.deserialize.} = object
+    n {.defaultValue: default(T).}: T
+  FieldDefaultOut[T] {.serialize.} = object
+    n {.skipSerializeIf(omit[T]).}: T
 
 assert must(decode(d, FieldDefault[(int, int)])).n == (0, 0)
 assert must(decode(d, FieldDefault[array[2, int]])).n == [0, 0]
@@ -39,7 +42,7 @@ assert point.x == 0 and point.y == 0
 assert must(decode(d, ByParam[(int, int)])).n == (0, 0)
 assert must(decode(d, ByParam[array[2, int]])).n == [0, 0]
 var keys: KeyWriter
-assert must(encode(keys, FieldDefault[(int, int)](n: (2, 4)))) == @[]
+assert must(encode(keys, FieldDefaultOut[(int, int)](n: (2, 4)))) == @[]
 
 # A type parameter can have the spelling of a label, not its meaning.
 type Point = object

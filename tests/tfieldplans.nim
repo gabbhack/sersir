@@ -45,17 +45,20 @@ template writeStaticField*(w: var KeyWriter; index: RecordPosition; key: static[
 func zero(x: int): bool = x == 0
 
 type
-  Row {.serde.} = object
+  Row {.deserialize.} = object
     id {.aliases("old/~").}: int
-    extra {.skipSerializeIf(zero), defaultValue: 0.}: int
-  Conditional {.serde.} = object
+    extra {.defaultValue: 0.}: int
+  RowOut {.serialize.} = object
+    id: int
+    extra {.skipSerializeIf(zero).}: int
+  Conditional {.serialize.} = object
     first {.skipSerializeIf(zero).}: int
     required: int
   External {.serde.} = object
     case
     of First: id: int
     of Empty: discard
-  Internal {.serde(tag("type")).} = object
+  Internal {.serialize(tag("type")).} = object
     case
     of Second: id: int
     of Omitted: extra {.skipSerializeIf(zero).}: int
@@ -82,7 +85,7 @@ template checkKeys(value, expected: untyped) {.untyped.} =
     let keys = must(encode(output, value))
     assert keys == expected and emitted == keys.len
 
-checkKeys(Row(id: 1), @["id"])
+checkKeys(RowOut(id: 1), @["id"])
 checkKeys(Conditional(required: 2), @["required"])
 checkKeys(Conditional(first: 1, required: 2), @["first", "required"])
 checkKeys(First(id: 1), @["First", "id"])

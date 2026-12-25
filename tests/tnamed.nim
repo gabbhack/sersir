@@ -67,7 +67,7 @@ assert rejected(decode(notNumeric, Table[int, int])).kind == unsupportedValue
 
 # Registration is not a wire policy. Explicit exclusions are known even in strict mode.
 type
-  Strict {.serde(renameAll(SnakeCase), denyUnknownFields).} = object
+  Strict {.deserialize(renameAll(SnakeCase), denyUnknownFields).} = object
     userId: int
     ignored {.skipDeserializing.}: int
   Open {.serdeOptions(renameAll(SnakeCase)).} = object
@@ -84,7 +84,7 @@ assert must(decode(excluded, Strict)).userId == 5
 assert excluded.skipped == 1
 
 # Excluded fields have independent presence, shared across their spellings.
-type Redacted {.serde(denyUnknownFields).} = object
+type Redacted {.deserialize(denyUnknownFields).} = object
   id {.skipDeserializing, aliases("old"), defaultValue: 9.}: int
   rest {.skipped.}: int
 var separate = script(@["old", "rest"], @[1, 2])

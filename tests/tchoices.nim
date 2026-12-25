@@ -54,7 +54,7 @@ proc unused(): int =
   panic "inactive fallback evaluated"
   0
 
-type Multiple[T] {.serde.} = object
+type Multiple[T] {.deserialize.} = object
   case a {.deserializeWith: flag.}: bool
   of true: x {.renamed("a/b~").}: T
   else: y {.aliases("old/~"), defaultValue: unused().}: int
@@ -103,7 +103,7 @@ try:
   assert v.primary == @[1'u8, 2] and v.backup == @[3'u8]
 except SerdeFailure as failure: panic diagnostic(failure).message
 
-type Job {.serde.} = object
+type Job {.deserialize.} = object
   case active {.deserializeWith: flag.}: bool
   of false: discard
   of true: payload {.aliases("old/~").}: int

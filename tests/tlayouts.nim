@@ -8,8 +8,11 @@ type
     id: Box[int]
   Stamp {.transparent.} = object of Header
     cache {.skipped, defaultValue: 9.}: int
-  Split {.serde(transparent).} = ref object
+  SplitIn {.deserialize(transparent).} = ref object
     send {.skipDeserializing, defaultValue: 2.}: int
+    receive: int
+  SplitOut {.serialize(transparent).} = ref object
+    send: int
     receive {.skipSerializing.}: int
   InOnly {.deserialize(transparent).} = object
     ignored {.skipDeserializing.}: int
@@ -20,7 +23,7 @@ type
   Empty = object
   Pair {.serdeOptions(renameAll(SnakeCase), denyUnknownFields).} = object
     leftId: Stamp
-    rightId {.renameDeserialize("r"), renameSerialize("right").}: int
+    rightId {.aliases("r", SnakeCase).}: int
   Inner[T] = object
     pair {.flatten.}: T
     next: int
@@ -45,10 +48,10 @@ roundtrip(Box[Opt[int]], [0'u8])
 roundtrip(Flat[Alias], [1'u8, 2, 3, 4, 5])
 roundtrip(Box[Flat[Pair]], [1'u8, 2, 3, 4, 5])
 var scalar = reader([7'u8])
-let s = must(decode(scalar, Split))
+let s = must(decode(scalar, SplitIn))
 assert s.send == 2 and s.receive == 7
 var out1, out2: PackedWriter
-assert must(encode(out1, s)) == @[2'u8]
+assert must(encode(out1, SplitOut(send: s.send, receive: s.receive))) == @[2'u8]
 assert must(encode(out2, OutOnly(value: 4))) == @[4'u8]
 var in1 = reader([4'u8])
 assert must(decode(in1, InOnly)).value == 4
@@ -68,7 +71,7 @@ let v = must(decode(d, Box[Flat[Pair]]))
 assert d.skipped == 1 and v.value.inner.pair.leftId.cache == 9
 assert v.value.inner.pair.leftId.id.value == 2 and v.value.inner.pair.rightId == 3
 var keys: KeyWriter
-assert must(encode(keys, v)) == @["first", "left_id", "right", "next", "last"]
+assert must(encode(keys, v)) == @["first", "left_id", "right_id", "next", "last"]
 
 type
   Choices {.serde.} = object
@@ -79,11 +82,16 @@ type
     case
     of Yes: selected {.flatten.}: Pair
     of No: other: int
-  Sparse = object
+  SparseIn = object
     opt: Opt[int]
-    hidden {.skipSerializing, defaultValue: 8.}: int
-  Outer {.serde.} = object
-    sparse {.flatten.}: Sparse
+    hidden {.skipDeserializing, defaultValue: 8.}: int
+  OuterIn {.deserialize.} = object
+    sparse {.flatten.}: SparseIn
+  SparseOut = object
+    opt: Opt[int]
+    hidden {.skipSerializeIf(isEight).}: int
+  OuterOut {.serialize.} = object
+    sparse {.flatten.}: SparseOut
   Wide {.serde.} = object
     first: int
     part {.flatten.}: Many
@@ -91,13 +99,15 @@ type
   Many = object
     a, b, c, d, e, f, g, h, i, j, k, l, m, n: int
 
+func isEight(x: int): bool = x == 8
+
 roundtrip(Box[Choices], [1'u8, 7, 8])
 roundtrip(Choices, [0'u8, 5])
 roundtrip(Sum, [0'u8, 7, 8])
 roundtrip(Box[Sum], [1'u8, 5])
 roundtrip(Wide, [0'u8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
 var noneLeft = script(@[], @[])
-let defaults = must(decode(noneLeft, Outer))
+let defaults = must(decode(noneLeft, OuterIn))
 assert defaults.sparse.opt.isNone and defaults.sparse.hidden == 8
 
 # The projected field is a value even though its base is a ref object.
