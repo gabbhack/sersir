@@ -120,13 +120,13 @@ assert must(decode(emptyInput, Incoming)).count == 11
 
 # Notify the callback before skipping the unknown value.
 var lastKey {.threadvar.}: string
-proc report(model, key: string) = lastKey = model & "." & key
+proc report(key: string) = lastKey = key
 type OpenRecord {.deserialize(onUnknownKeys(report)).} = object
   value: int
 
 var extra = script(@["extra", "value"], @[2, 4])
 assert must(decode(extra, OpenRecord)).value == 4
-assert lastKey == "OpenRecord.extra" and extra.skipped == 1
+assert lastKey == "extra" and extra.skipped == 1
 
 # Aliases reuse the owner marker; generic families cover every specialization.
 type

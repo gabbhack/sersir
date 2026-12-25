@@ -35,7 +35,7 @@ type
     nums* {.skipped.}: array[2, int]
   MissingCodec* = object
   Unimplemented* {.serde.} = object
-    n* {.deserWith(MissingCodec).}: int
+    n* {.with(MissingCodec).}: int
 
 proc localSettings*() =
   var empty = script(@[], @[])

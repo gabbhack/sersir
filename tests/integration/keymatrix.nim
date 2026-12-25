@@ -12,8 +12,8 @@ import sersir_msgpack
 
 var seenUnknown {.threadvar.}: seq[string]
 
-proc recordUnknown(model, key: string) =
-  seenUnknown.add model & ":" & key
+proc recordUnknown(key: string) =
+  seenUnknown.add key
 
 type
   EmptyIgnore {.serde.} = object
@@ -123,17 +123,17 @@ block row2AndEmptyMatrix:
       seenUnknown.setLen(0)
       discard must(fromJson(jEmpty, EmptyCallback))
       assert seenUnknown.len == unknownCount
-      for i in 0 ..< unknownCount: assert seenUnknown[i] == "EmptyCallback:" & expectedCb[i]
+      for i in 0 ..< unknownCount: assert seenUnknown[i] == expectedCb[i]
 
       seenUnknown.setLen(0)
       discard must(readJson(newStringStream(jEmpty), EmptyCallback))
       assert seenUnknown.len == unknownCount
-      for i in 0 ..< unknownCount: assert seenUnknown[i] == "EmptyCallback:" & expectedCb[i]
+      for i in 0 ..< unknownCount: assert seenUnknown[i] == expectedCb[i]
 
       seenUnknown.setLen(0)
       discard must(fromMsgPack(mEmpty, EmptyCallback))
       assert seenUnknown.len == unknownCount
-      for i in 0 ..< unknownCount: assert seenUnknown[i] == "EmptyCallback:" & expectedCb[i]
+      for i in 0 ..< unknownCount: assert seenUnknown[i] == expectedCb[i]
 
       # Row2 (width 2): declaration order & reversed order
       var jRowFwd = jEntries
@@ -169,12 +169,12 @@ block row2AndEmptyMatrix:
         seenUnknown.setLen(0)
         let rcj = must(fromJson(buildJsonObj(jRowRev), Row2Callback))
         assert rcj.id == 9 and not rcj.ok and seenUnknown.len == unknownCount
-        for i in 0 ..< unknownCount: assert seenUnknown[i] == "Row2Callback:" & expectedCb[i]
+        for i in 0 ..< unknownCount: assert seenUnknown[i] == expectedCb[i]
 
         seenUnknown.setLen(0)
         let rcm = must(fromMsgPack(buildMpObj(mRowRev), Row2Callback))
         assert rcm.id == 9 and not rcm.ok and seenUnknown.len == unknownCount
-        for i in 0 ..< unknownCount: assert seenUnknown[i] == "Row2Callback:" & expectedCb[i]
+        for i in 0 ..< unknownCount: assert seenUnknown[i] == expectedCb[i]
 
 # Escaped keys & error paths inside skipped unknown values (both Row2 and Empty)
 block escapedAndErrors:

@@ -80,10 +80,11 @@ type User {.deserialize.} = object
 var input = reader(@[])
 discard decode(input, User)
 NIM
-reject twoHooks 'sersir: deserWith conflicts' <<'NIM'
+reject twoHooks 'sersir: conflicting node strategies: with cannot be combined with via on User.name' <<'NIM'
 import sersir, packed
+type Full = object
 type User {.serde.} = object
-  name {.deserWith(Full), deserializeWith(Partial).}: string
+  name {.with(Full), via(string).}: string
 var input = reader(@[])
 discard decode(input, User)
 NIM
@@ -260,16 +261,17 @@ discard encode(writer, Item(id: 1))
 NIM
 reject conflictingPolicy 'denyUnknownFields cannot be combined with onUnknownKeys' <<'NIM'
 import sersir, packed
-proc report(model, key: string) = discard
+proc report(key: string) = discard
 type Item {.serde(denyUnknownFields, onUnknownKeys(report)).} = object
   id: int
 var input = reader(@[])
 discard decode(input, Item)
 NIM
-reject privateHandler 'cannot resolve serializeWith(secret) on Hidden.id' <<'NIM'
+reject privateHandler 'cannot resolve with(SecretCodec) on Hidden.id' <<'NIM'
 import sersir, packed
 from handlers import Hidden
-proc secret[S: Serializer](v: int; s: var S) = discard
+type SecretCodec = object
+proc serialize[S: Serializer](s: var S; v: int; c: typedesc[SecretCodec]) = discard
 var w: PackedWriter
 discard encode(w, Hidden(id: 1))
 NIM
@@ -298,19 +300,21 @@ type
 var r = reader(@[])
 discard decode(r, User)
 NIM
-reject invalidHandler 'writeId(ssObj.id, ssWriter)' <<'NIM'
+reject invalidHandler 'Type mismatch' <<'NIM'
 import sersir, packed
-proc writeId(s: string) = discard
+type BadCodec = object
+proc serialize(s: string) = discard
 type User {.serialize.} = object
-  id {.serializeWith(writeId).}: int
+  id {.with(BadCodec).}: int
 var w: PackedWriter
 discard encode(w, User(id: 1))
 NIM
-reject wrongReturn 'readId(ssReader)' <<'NIM'
+reject wrongReturn 'sersir: with codec deserialize must return declared target type on User.id' <<'NIM'
 import sersir, packed
-proc readId(d: var PackedReader): string = "x"
+type BadCodec = object
+proc deserialize(d: var PackedReader; t: typedesc[int]; c: typedesc[BadCodec]): string = "x"
 type User {.deserialize.} = object
-  id {.deserializeWith(readId).}: int
+  id {.with(BadCodec).}: int
 var r = reader(@[])
 discard decode(r, User)
 NIM
@@ -335,9 +339,9 @@ type User {.serde.} = object
 var r = reader(@[])
 discard decode(r, User)
 NIM
-reject badUnknown 'cb("User",' <<'NIM'
+reject badUnknown 'too few arguments' <<'NIM'
 import sersir, packed
-proc cb(key: string) = discard
+proc cb(model, key: string) = discard
 type User {.serde(onUnknownKeys(cb)).} = object
   id: int
 var r = reader(@[])
@@ -409,17 +413,15 @@ type
 var w: PackedWriter
 discard encode(w, Link[int](x: 1))
 NIM
-reject missingExplicitWriter 'cannot resolve deserWith serialize on Unimplemented.n' <<'NIM'
+reject missingExplicitWriter 'Type mismatch' <<'NIM'
 import sersir, packed
 from settings import Unimplemented
-proc serialize[C; S: Serializer](c: typedesc[C]; v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v)
 var w: PackedWriter
 discard encode(w, Unimplemented(n: 2))
 NIM
-reject missingExplicitReader 'cannot resolve deserWith deserialize on Unimplemented.n' <<'NIM'
+reject missingExplicitReader 'Type mismatch' <<'NIM'
 import sersir, packed
 from settings import Unimplemented
-proc deserialize[C; D: Deserializer](c: typedesc[C]; d: var D): int {.raises: SerdeFailure.} = deserialize(d, int)
 var r = reader(@[])
 discard decode(r, Unimplemented)
 NIM
@@ -505,40 +507,15 @@ type Item {.serde.} = object
 var r = script(@[], @[])
 discard decode(r, Item)
 NIM
-reject foreignWitness 'sersir: unsupported deserWith expression on Parametric.n' <<'NIM'
+reject ambiguousWithCodec 'ambiguous call' <<'NIM'
 import sersir, packed
-from handlers import Parametric
-type Offset = object
-proc serialize[S: Serializer](c: typedesc[Offset]; v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v + 99)
+type LocalTag = object
+proc serialize[S: Serializer](s: var S; v: int; c: typedesc[LocalTag]) {.raises: SerdeFailure.} = serialize(s, v + 1)
+proc serialize[S: Serializer](s: var S; v: int; c: typedesc[LocalTag]) {.raises: SerdeFailure.} = serialize(s, v + 2)
+type Row {.serialize.} = object
+  n {.with(LocalTag).}: int
 var w: PackedWriter
-discard encode(w, Parametric[Offset](n: 5))
-NIM
-reject foreignReader 'sersir: unsupported deserWith expression on Parametric.n' <<'NIM'
-import sersir, packed
-from handlers import Parametric
-type Offset = object
-proc deserialize[D: Deserializer](c: typedesc[Offset]; d: var D): int {.raises: SerdeFailure.} = deserialize(d, int) - 99
-var r = reader([6'u8])
-discard decode(r, Parametric[Offset])
-NIM
-# Local instantiation and broad model operations cannot grant ownership of a foreign family.
-reject foreignGenericWriter 'sersir: unsupported deserWith expression on Parametric.n' <<'NIM'
-import sersir, packed
-from handlers import GenericOffset
-type Parametric[C] {.serde.} = object
-  n {.deserWith(C).}: int
-proc serialize[C; S: Serializer](c: typedesc[C]; v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v + 77)
-var w: PackedWriter
-discard encode(w, Parametric[GenericOffset[int]](n: 5))
-NIM
-reject foreignGenericReader 'sersir: unsupported deserWith expression on Parametric.n' <<'NIM'
-import sersir, packed
-from handlers import GenericOffset
-type Parametric[C] {.serde.} = object
-  n {.deserWith(C).}: int
-proc deserialize[C; D: Deserializer](c: typedesc[C]; d: var D): int {.raises: SerdeFailure.} = deserialize(d, int) - 77
-var r = reader([82'u8])
-discard decode(r, Parametric[GenericOffset[int]])
+discard encode(w, Row(n: 5))
 NIM
 
 # Structural annotations are checked on each concrete codec instantiation.
@@ -941,41 +918,43 @@ proc write(x: A) {.raises: SerdeFailure.} =
   var w = default(PackedWriter)
   discard encode(w, x)
 NIM
-reject mixedFrom 'sersir: conflicting read conversions' <<'NIM'
+reject duplicateVia 'sersir: duplicate pragma via on X' <<'NIM'
 import sersir, packed
-type X {.deserialize.} = object
-  n {.fromWire(int, first), tryFrom(int, second).}: int
+type X {.deserialize(via(int), via(string)).} = object
+  n: int
 var d = reader([])
 discard decode(d, X)
 NIM
-reject mixedInto 'sersir: write conversion conflicts' <<'NIM'
+reject mixedViaWith 'sersir: conflicting node strategies: with cannot be combined with via on X.n' <<'NIM'
 import sersir, packed
+type C = object
 type X {.serialize.} = object
-  n {.tryInto(first), serializeWith(second).}: int
+  n {.via(int), with(C).}: int
 var w: PackedWriter
 discard encode(w, X(n: 1))
 NIM
-reject falliblePlain '(risky)' <<'NIM'
+reject widerEffectViaRead 'cannot leave a routine that raises' <<'NIM'
 import sersir, packed
-proc risky(x: int): int {.raises: SerdeFailure.} = reject(invalidValue, "failed")
+proc fromWire(x: int; t: typedesc[int]): int {.raises.} =
+  raise ValueError
 type X {.deserialize.} = object
-  n {.fromWire(int, risky).}: int
+  n {.via(int).}: int
 var d = reader([])
 discard decode(d, X)
 NIM
-reject selfRead 'sersir: model conversion cannot use itself' <<'NIM'
+reject selfRead 'sersir: cyclic via conversion on X' <<'NIM'
 import sersir, packed
-type X {.deserialize(tryFrom(X, same)).} = object
+type X {.deserialize(via(X)).} = object
   n: int
-func same(x: X): X = x
+func fromWire(x: X; t: typedesc[X]): X = x
 var d = reader([])
 discard decode(d, X)
 NIM
-reject selfWrite 'sersir: model conversion cannot use itself' <<'NIM'
+reject selfWrite 'sersir: cyclic via conversion on X' <<'NIM'
 import sersir, packed
-type X {.serialize(into(same)).} = object
+type X {.serialize(via(X)).} = object
   n: int
-func same(x: X): X = x
+func toWire(x: X; w: typedesc[X]): X = x
 var w: PackedWriter
 discard encode(w, X(n: 1))
 NIM
@@ -1003,41 +982,38 @@ discard decode(d, X)
 NIM
 reject conflictingValidator 'sersir: model conversions exclude field annotations' <<'NIM'
 import sersir, packed
-type X {.deserialize(tryFrom(int, make)).} = object
+type X {.deserialize(via(int)).} = object
   n {.validate(positive).}: int
 var d = reader([])
 discard decode(d, X)
 NIM
-reject selfTransparentRead 'sersir: model conversion cannot use itself' <<'NIM'
+reject selfTransparentRead 'sersir: conflicting node strategies on Id.n: transparent participant cannot also use with or via' <<'NIM'
 import sersir, packed
 type Id {.deserialize(transparent).} = object
-  n {.fromWire(Id, unwrap).}: int
-func unwrap(x: Id): int = x.n
+  n {.via(Id).}: int
 var d = reader([1'u8])
 discard decode(d, Id)
 NIM
-reject selfTransparentWrite 'sersir: model conversion cannot use itself' <<'NIM'
+reject selfTransparentWrite 'sersir: conflicting node strategies on Id.n: transparent participant cannot also use with or via' <<'NIM'
 import sersir, packed
 type Id {.serialize(transparent).} = object
-  n {.tryInto(wrap).}: int
-func wrap(n: int): Id = Id(n: n)
+  n {.via(Id).}: int
 var w = PackedWriter()
 discard encode(w, Id(n: 1))
 NIM
-reject recursiveOptionRead 'sersir: model conversion cannot use itself' <<'NIM'
+reject recursiveOptionRead 'sersir: cyclic via conversion on Id' <<'NIM'
 import sersir, packed, std/opt
-type Id {.deserialize(transparent).} = object
-  n {.fromWire(Opt[Opt[Id]], unwrap).}: int
-template selfConversion(wire: typedesc[Opt[Id]]; model: typedesc[Id]; recurse: untyped): bool = false
-func unwrap(x: Opt[Opt[Id]]): int = 1
+type Id {.deserialize(via(Opt[Opt[Id]])).} = object
+  n: int
+func fromWire(x: Opt[Opt[Id]]; t: typedesc[Id]): Id = Id(n: 1)
 var d = reader([1'u8])
 discard decode(d, Id)
 NIM
-reject recursiveOptionWrite 'sersir: model conversion cannot use itself' <<'NIM'
+reject recursiveOptionWrite 'sersir: cyclic via conversion on Id' <<'NIM'
 import sersir, packed, std/opt
-type Id {.serialize(into(project)).} = object
+type Id {.serialize(via(Opt[Id])).} = object
   n: int
-func project(x: Id): Opt[Id] = some(x)
+func toWire(x: Id; w: typedesc[Opt[Id]]): Opt[Id] = some(x)
 var w: PackedWriter
 discard encode(w, Id(n: 1))
 NIM
@@ -1919,14 +1895,6 @@ type Row {.serde(skipPrivateDeserializing).} = object
 var r = script(@["a"], @[1])
 discard decode(r, Row)
 NIM
-reject pairOneSidedHook 'sersir: one-sided field hook is not allowed in paired schema Row.n' <<'NIM'
-import sersir, packed
-proc put[S: Serializer](v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v)
-type Row {.serde.} = object
-  n {.serializeWith(put).}: int
-var w: PackedWriter
-discard encode(w, Row(n: 1))
-NIM
 reject pairConflictingMarkers 'sersir: conflicting mode marker deserialize on Row' <<'NIM'
 import sersir, named
 type Row {.serialize(deserialize).} = object
@@ -2006,58 +1974,34 @@ type Bad {.serde.} = object
 var r: ReadOnly
 discard decode(r, Bad)
 NIM
-reject pairTwoReadConversions 'sersir: conflicting read conversions on Row.n' <<'NIM'
+reject pairTwoVia 'sersir: duplicate pragma via on Row' <<'NIM'
 import sersir, packed
-func f1(x: int): int = x
-func f2(x: string): int = x.len
-func g(x: int): int = x
-type Row {.serde.} = object
-  n {.fromWire(int, f1), tryFrom(string, f2), into(g).}: int
+type Row {.serde(via(int), via(string)).} = object
+  n: int
 var w: PackedWriter
 discard encode(w, Row(n: 1))
 NIM
-reject pairTwoWriteConversions 'sersir: conflicting write conversions on Row.n' <<'NIM'
+reject pairConversionWireMismatchField 'sersir: toWire must return declared wire type on Row.n' <<'NIM'
 import sersir, packed
-func f(x: int): int = x
-func g1(x: int): int = x
-func g2(x: int): int = x
+func toWire(x: int; w: typedesc[int]): string = "x"
 type Row {.serde.} = object
-  n {.fromWire(int, f), into(g1), tryInto(g2).}: int
+  n {.via(int).}: int
 var w: PackedWriter
 discard encode(w, Row(n: 1))
 NIM
-reject pairOneSidedConversion 'sersir: paired schema requires both read and write conversions on Row.n' <<'NIM'
+reject pairConversionWireMismatchModel 'sersir: toWire must return declared wire type on Code' <<'NIM'
 import sersir, packed
-func f(x: int): int = x
-type Row {.serde.} = object
-  n {.fromWire(int, f).}: int
-var r = reader([1'u8])
-discard decode(r, Row)
-NIM
-reject pairConversionWireMismatchField 'sersir: paired write conversion must return declared wire type on Row.n' <<'NIM'
-import sersir, packed
-func f(x: int): int = x
-func toStr(x: int): string = "x"
-type Row {.serde.} = object
-  n {.fromWire(int, f), into(toStr).}: int
-var w: PackedWriter
-discard encode(w, Row(n: 1))
-NIM
-reject pairConversionWireMismatchModel 'sersir: paired write conversion must return declared wire type on Code' <<'NIM'
-import sersir, packed
-type Code {.serde(fromWire(int, f), into(toStr)).} = object
+type Code {.serde(via(int)).} = object
   id: int
-func f(x: int): Code = Code(id: x)
-func toStr(x: Code): string = "x"
+func toWire(x: Code; w: typedesc[int]): string = "x"
 var w: PackedWriter
 discard encode(w, Code(id: 1))
 NIM
-reject pairConversionBadReadReturn 'expected: int64 but got: string' <<'NIM'
+reject pairConversionBadReadReturn 'sersir: fromWire must return declared target type on Row.n' <<'NIM'
 import sersir, packed
-func badFrom(x: int): string = "x"
-func goodInto(x: int): int = x
+func fromWire(x: int; t: typedesc[int]): string = "x"
 type Row {.serde.} = object
-  n {.fromWire(int, badFrom), into(goodInto).}: int
+  n {.via(int).}: int
 var r = reader([1'u8])
 discard decode(r, Row)
 NIM
@@ -2122,25 +2066,26 @@ type
 var r = reader([1'u8, 2])
 discard decode(r, Child)
 NIM
-reject pairCodecWrongWriteSig 'serialize(BadCodec' <<'NIM'
+reject pairCodecWrongWriteSig 'Type mismatch' <<'NIM'
 import sersir, packed
 type
   BadCodec = object
   Row {.serde.} = object
-    n {.deserWith(BadCodec).}: int
-proc serialize*(c: typedesc[BadCodec]; v: string; s: var PackedWriter) = discard
-proc deserialize*[D: Deserializer](c: typedesc[BadCodec]; d: var D): int {.raises: SerdeFailure.} = deserialize(d, int)
+    n {.with(BadCodec).}: int
+proc serialize*(s: var PackedWriter; v: string; c: typedesc[BadCodec]) = discard
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[int]; c: typedesc[BadCodec]): int {.raises: SerdeFailure.} =
+  deserialize(d, int)
 var w: PackedWriter
 discard encode(w, Row(n: 1))
 NIM
-reject pairCodecWrongReadSig 'deserialize(BadCodec' <<'NIM'
+reject pairCodecWrongReadSig 'sersir: with codec deserialize must return declared target type on Row.n' <<'NIM'
 import sersir, packed
 type
   BadCodec = object
   Row {.serde.} = object
-    n {.deserWith(BadCodec).}: int
-proc serialize*[S: Serializer](c: typedesc[BadCodec]; v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v)
-proc deserialize*(c: typedesc[BadCodec]; d: var PackedReader): string = "x"
+    n {.with(BadCodec).}: int
+proc serialize*[S: Serializer](s: var S; v: int; c: typedesc[BadCodec]) {.raises: SerdeFailure.} = serialize(s, v)
+proc deserialize*(d: var PackedReader; t: typedesc[int]; c: typedesc[BadCodec]): string = "x"
 var r = reader([1'u8])
 discard decode(r, Row)
 NIM
@@ -2696,7 +2641,6 @@ type Item {.serde.} = object
 var r = script(@[], @[])
 discard decode(r, Item)
 NIM
-
 # S28 variant and untagged key-selection rejects (A63, A78, A81, §13).
 reject s28A63OmitNoneNativeUntagged 'sersir: untagged branch needs a stable visible key' <<'NIM'
 import sersir, named, std/opt
@@ -3017,7 +2961,7 @@ reject s21A69FlattenWithCodec 'sersir: flatten excludes other field annotations 
 import sersir, named, flattenowner
 type DummyCodec = object
 type Host {.serde.} = object
-  address {.flatten, deserWith(DummyCodec).}: Address
+  address {.flatten, with(DummyCodec).}: Address
 var r = script(@[], @[])
 discard decode(r, Host)
 NIM
@@ -3031,11 +2975,11 @@ type
 var r = script(@[], @[])
 discard decode(r, Host)
 NIM
-reject s21A69ChildModelConversion 'sersir: model conversions exclude record options' <<'NIM'
+reject s21A69ChildModelConversion 'sersir: whole-model with or via excludes record options' <<'NIM'
 import sersir, named
-func toInt(x: ConvChild): int = x.a
+func toWire(x: ConvChild; w: typedesc[int]): int = x.a
 type
-  ConvChild {.serialize(flattenable, into(toInt)).} = object
+  ConvChild {.serialize(flattenable, via(int)).} = object
     a: int
   Host {.serialize.} = object
     child {.flatten.}: ConvChild
@@ -3189,4 +3133,335 @@ type
     text: string
 var d = reader([])
 discard decode(d, Host)
+NIM
+# S07 (A36): onUnknownKeys takes strictly report(key: string) and cannot combine with denyUnknownFields or transparent.
+reject s07TwoArgCallbackOnRef 'too few arguments' <<'NIM'
+import sersir, named
+proc cb(model, key: string) = discard
+type Node {.serde(onUnknownKeys(cb)).} = ref object
+  id: int
+var r = script(@[], @[])
+discard decode(r, Node)
+NIM
+reject s07DenyAndCallbackRef 'denyUnknownFields cannot be combined with onUnknownKeys' <<'NIM'
+import sersir, named
+proc cb(key: string) = discard
+type Node {.serde(denyUnknownFields, onUnknownKeys(cb)).} = ref object
+  id: int
+var r = script(@[], @[])
+discard decode(r, Node)
+NIM
+reject s07CallbackOnTransparent 'transparent has no keys; remove record naming and unknown-key options on Wrap' <<'NIM'
+import sersir, named
+proc cb(key: string) = discard
+type Wrap {.serde(transparent, onUnknownKeys(cb)).} = object
+  id: int
+var r = script(@[], @[])
+discard decode(r, Wrap)
+NIM
+# S23 (§24, A73-A77): removed legacy pragmas, with(C)/via(W) signatures/effects/ownership,
+# strategy mutual exclusion, and multi-hop static via cycle rejection.
+reject s23RemovedSerializeWith 'expected pragma' <<'NIM'
+import sersir, packed
+proc put[S: Serializer](v: int; s: var S) = discard
+type Row {.serialize.} = object
+  n {.serializeWith(put).}: int
+var w: PackedWriter
+discard encode(w, Row(n: 1))
+NIM
+reject s23RemovedDeserializeWith 'expected pragma' <<'NIM'
+import sersir, packed
+proc get[D: Deserializer](d: var D): int = 0
+type Row {.deserialize.} = object
+  n {.deserializeWith(get).}: int
+var r = reader([])
+discard decode(r, Row)
+NIM
+reject s23RemovedDeserWith 'expected pragma' <<'NIM'
+import sersir, packed
+type C = object
+type Row {.serde.} = object
+  n {.deserWith(C).}: int
+var w: PackedWriter
+discard encode(w, Row(n: 1))
+NIM
+reject s23RemovedFromWire 'expected pragma' <<'NIM'
+import sersir, packed
+func f(x: int): int = x
+type Row {.deserialize.} = object
+  n {.fromWire(int, f).}: int
+var r = reader([])
+discard decode(r, Row)
+NIM
+reject s23RemovedTryFrom 'expected pragma' <<'NIM'
+import sersir, packed
+proc f(x: int): int {.raises: SerdeFailure.} = x
+type Row {.deserialize.} = object
+  n {.tryFrom(int, f).}: int
+var r = reader([])
+discard decode(r, Row)
+NIM
+reject s23RemovedInto 'expected pragma' <<'NIM'
+import sersir, packed
+func f(x: int): int = x
+type Row {.serialize.} = object
+  n {.into(f).}: int
+var w: PackedWriter
+discard encode(w, Row(n: 1))
+NIM
+reject s23RemovedTryInto 'expected pragma' <<'NIM'
+import sersir, packed
+proc f(x: int): int {.raises: SerdeFailure.} = x
+type Row {.serialize.} = object
+  n {.tryInto(f).}: int
+var w: PackedWriter
+discard encode(w, Row(n: 1))
+NIM
+reject s23RemovedModelFromWire 'sersir: unknown option fromWire on Row' <<'NIM'
+import sersir, packed
+func f(x: int): int = x
+type Row {.deserialize(fromWire(int, f)).} = object
+  n: int
+var r = reader([])
+discard decode(r, Row)
+NIM
+reject s23RemovedModelInto 'sersir: unknown option into on Row' <<'NIM'
+import sersir, packed
+func f(x: int): int = x
+type Row {.serialize(into(f)).} = object
+  n: int
+var w: PackedWriter
+discard encode(w, Row(n: 1))
+NIM
+reject s23ViaWiderEffectWrite 'cannot leave a routine that raises' <<'NIM'
+import sersir, packed
+type Box {.serialize(via(int)).} = object
+  n: int
+proc toWire(x: Box; w: typedesc[int]): int {.raises.} =
+  raise ValueError
+var w: PackedWriter
+discard encode(w, Box(n: 1))
+NIM
+rejectCompile() {
+  file="$tmp/$1.nim"
+  cat > "$file"
+  if run c "$file" > "$tmp/log" 2>&1 || ! grep -Fq "$2" "$tmp/log"; then
+    echo "Expected diagnostic for $1: $2" >&2
+    cat "$tmp/log" >&2
+    exit 1
+  fi
+  echo "rejected $1"
+}
+rejectCompile s23ViaNonCopyableSinkWrite "is not available" <<'NIM'
+import sersir, packed
+type
+  NoCopy = object
+    n: int
+  Row {.serialize.} = object
+    item {.via(int).}: NoCopy
+proc `=copy`(dest: var NoCopy; src: NoCopy) {.error.}
+proc `=dup`(src: NoCopy): NoCopy {.error.}
+func toWire(x: sink NoCopy; w: typedesc[int]): int = x.n
+var w: PackedWriter
+let row = Row(item: NoCopy(n: 1))
+try: serialize(w, row)
+except SerdeFailure: discard
+discard row.item.n
+NIM
+reject s23ViaAmbiguousWrite 'ambiguous call' <<'NIM'
+import sersir, packed
+type Box {.serialize(via(int)).} = object
+  n: int
+func toWire(x: Box; w: typedesc[int]): int = x.n
+func toWire(x: Box; w: typedesc[int]): int = x.n + 1
+var w: PackedWriter
+discard encode(w, Box(n: 1))
+NIM
+reject s23ViaNonType 'sersir: unsupported via expression on Row.n' <<'NIM'
+import sersir, packed
+type Row {.serialize.} = object
+  n {.via(42).}: int
+var w: PackedWriter
+discard encode(w, Row(n: 1))
+NIM
+reject s23WithNonType 'sersir: unsupported with expression on Row.n' <<'NIM'
+import sersir, packed
+type Row {.serialize.} = object
+  n {.with(42).}: int
+var w: PackedWriter
+discard encode(w, Row(n: 1))
+NIM
+reject s23ModelTransparentAndWith 'sersir: conflicting node strategies: transparent cannot be combined with with or via on Row' <<'NIM'
+import sersir, packed
+type C = object
+type Row {.serde(transparent, with(C)).} = object
+  n: int
+var w: PackedWriter
+discard encode(w, Row(n: 1))
+NIM
+reject s23ModelTransparentAndVia 'sersir: conflicting node strategies: transparent cannot be combined with with or via on Row' <<'NIM'
+import sersir, packed
+type Row {.serde(transparent, via(int)).} = object
+  n: int
+var w: PackedWriter
+discard encode(w, Row(n: 1))
+NIM
+reject s23ModelWithAndVia 'sersir: conflicting node strategies: with cannot be combined with via on Row' <<'NIM'
+import sersir, packed
+type C = object
+type Row {.serde(with(C), via(int)).} = object
+  n: int
+var w: PackedWriter
+discard encode(w, Row(n: 1))
+NIM
+reject s23FieldFlattenAndWith 'sersir: flatten excludes other field annotations on Row.part' <<'NIM'
+import sersir, packed
+type
+  C = object
+  Part = object
+    a: int
+  Row {.serde.} = object
+    part {.flatten, with(C).}: Part
+var w: PackedWriter
+discard encode(w, Row(part: Part(a: 1)))
+NIM
+reject s23FieldFlattenAndVia 'sersir: flatten excludes other field annotations on Row.part' <<'NIM'
+import sersir, packed
+type
+  Part = object
+    a: int
+  Row {.serde.} = object
+    part {.flatten, via(int).}: Part
+var w: PackedWriter
+discard encode(w, Row(part: Part(a: 1)))
+NIM
+reject s23TransparentFieldWith 'sersir: conflicting node strategies on Wrap.n: transparent participant cannot also use with or via' <<'NIM'
+import sersir, packed
+type
+  C = object
+  Wrap {.serde(transparent).} = object
+    n {.with(C).}: int
+var w: PackedWriter
+discard encode(w, Wrap(n: 1))
+NIM
+reject s23FlattenWholeWith 'sersir: cannot flatten a converted or custom-codec model on Row.part' <<'NIM'
+import sersir, packed
+type
+  C = object
+  Part {.serde(with(C)).} = object
+    a: int
+  Row {.serde.} = object
+    part {.flatten.}: Part
+var w: PackedWriter
+discard encode(w, Row(part: Part(a: 1)))
+NIM
+reject s23FlattenWholeVia 'sersir: cannot flatten a converted or custom-codec model on Row.part' <<'NIM'
+import sersir, packed
+type
+  Part {.serde(via(int)).} = object
+    a: int
+  Row {.serde.} = object
+    part {.flatten.}: Part
+var w: PackedWriter
+discard encode(w, Row(part: Part(a: 1)))
+NIM
+reject s23ModelWithRecordOption 'sersir: whole-model with or via excludes record options on Row' <<'NIM'
+import sersir, packed
+type
+  C = object
+  Row {.serde(with(C), renameAll(SnakeCase)).} = object
+    a: int
+var w: PackedWriter
+discard encode(w, Row(a: 1))
+NIM
+reject s23ModelWithFieldAnnotation 'sersir: model conversions exclude field annotations on Row' <<'NIM'
+import sersir, packed
+type
+  C = object
+  Row {.serde(with(C)).} = object
+    a {.renamed("x").}: int
+var w: PackedWriter
+discard encode(w, Row(a: 1))
+NIM
+reject s23WithSkipped 'sersir: with conflicts with skip annotations on Row.a' <<'NIM'
+import sersir, packed
+type
+  C = object
+  Row {.serde.} = object
+    a {.with(C), skipped.}: int
+var w: PackedWriter
+discard encode(w, Row(a: 1))
+NIM
+reject s23ViaCycleTwoHopWrite 'sersir: cyclic via conversion on A' <<'NIM'
+import sersir, packed
+type
+  A {.serde(via(B)).} = object
+    n: int
+  B {.serde(via(A)).} = object
+    n: int
+func toWire(x: A; w: typedesc[B]): B = B(n: x.n)
+func toWire(x: B; w: typedesc[A]): A = A(n: x.n)
+var w: PackedWriter
+discard encode(w, A(n: 1))
+NIM
+reject s23ViaCycleTwoHopRead 'sersir: cyclic via conversion on A' <<'NIM'
+import sersir, packed
+type
+  A {.serde(via(B)).} = object
+    n: int
+  B {.serde(via(A)).} = object
+    n: int
+func fromWire(x: B; t: typedesc[A]): A = A(n: x.n)
+func fromWire(x: A; t: typedesc[B]): B = B(n: x.n)
+var r = reader([1'u8])
+discard decode(r, A)
+NIM
+reject s23ViaCycleThreeHop 'sersir: cyclic via conversion on A' <<'NIM'
+import sersir, packed
+type
+  A {.serialize(via(B)).} = object
+    n: int
+  B {.serialize(via(C)).} = object
+    n: int
+  C {.serialize(via(A)).} = object
+    n: int
+func toWire(x: A; w: typedesc[B]): B = B(n: x.n)
+func toWire(x: B; w: typedesc[C]): C = C(n: x.n)
+func toWire(x: C; w: typedesc[A]): A = A(n: x.n)
+var w: PackedWriter
+discard encode(w, A(n: 1))
+NIM
+reject s23ViaCycleThroughTransparent 'sersir: cyclic via conversion on A' <<'NIM'
+import sersir, packed
+type
+  A {.serialize(via(B)).} = object
+    n: int
+  B {.serialize(transparent).} = object
+    inner: A
+func toWire(x: A; w: typedesc[B]): B = B(inner: x)
+var w: PackedWriter
+discard encode(w, A(n: 1))
+NIM
+reject s23TransparentCycleThroughVia 'sersir: cyclic via conversion on Wrap' <<'NIM'
+import sersir, packed
+type
+  Wrap {.serialize(transparent).} = object
+    inner: A
+  A {.serialize(via(Wrap)).} = object
+    n: int
+func toWire(x: A; w: typedesc[Wrap]): Wrap = Wrap(inner: x)
+var w: PackedWriter
+discard encode(w, Wrap(inner: A(n: 1)))
+NIM
+reject s23ViaCycleThroughOpt 'sersir: cyclic via conversion on A' <<'NIM'
+import sersir, packed, std/opt
+type
+  A {.deserialize(via(Opt[B])).} = object
+    n: int
+  B {.deserialize(via(A)).} = object
+    n: int
+func fromWire(x: Opt[B]; t: typedesc[A]): A = A(n: 1)
+func fromWire(x: A; t: typedesc[B]): B = B(n: x.n)
+var r = reader([1'u8])
+discard decode(r, A)
 NIM

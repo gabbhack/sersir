@@ -1,6 +1,6 @@
 import checkcalls, std/assertions
 import sersir, named, packed
-from conditionalowner import Header, Row, Wrapper
+from conditionalowner import Header, Row, Wrapper, Shifted
 
 # Different annotations on each specialization. Only the active arm owns keys.
 var plain = script(@["reserved"], @[71])
@@ -21,10 +21,14 @@ assert must(decode(missing, Row[string])).details.number == 9
 var duplicate = script(@["count", "number", "old"], @[1, 2, 3])
 assert rejected(decode(duplicate, Row[string])).kind == duplicateField
 
-proc put*(v: int; s: var PackedWriter) = panic "client writer"
-proc get*(d: var PackedReader): int = panic "client reader"
-var input = reader([41'u8])
+var input = reader([42'u8])
 let wrap = must(decode(input, Wrapper[int]))
 assert wrap.value == 42 and wrap.cache == 7
 var output: PackedWriter
-assert must(encode(output, wrap)) == @[41'u8]
+assert must(encode(output, wrap)) == @[42'u8]
+
+var sInput = reader([41'u8])
+let shifted = must(decode(sInput, Shifted[int]))
+assert shifted.value == 42 and shifted.cache == 7
+var sOutput: PackedWriter
+assert must(encode(sOutput, shifted)) == @[41'u8]

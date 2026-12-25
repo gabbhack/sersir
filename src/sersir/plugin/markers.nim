@@ -57,9 +57,10 @@ template denyUnknownFields*() {.pragma.}
   ## Explicitly skipped fields are known. Do not combine with `onUnknownKeys`.
 
 template onUnknownKeys*(hook: typed) {.pragma.}
-  ## Call `hook(modelName, key)` before skipping each unknown value.
-  ## The model name is static, the key is a string. Return to skip or call
-  ## `reject` to fail. Skipping requires adapter support for `skipValue`.
+  ## Call `hook(key)` once before skipping each unknown value.
+  ## `key` is a runtime string; no model or compiler type name is passed.
+  ## Return to skip or call `reject` to fail without consuming the value.
+  ## Skipping requires adapter support for `skipValue`.
 
 # Field and model operations.
 template validate*(hook: typed) {.pragma.}
@@ -68,20 +69,15 @@ template validate*(hook: typed) {.pragma.}
   ## (including defaults) before the model. Writers check the model before
   ## emitted fields.
 
-template fromWire*(wire, hook: typed) {.pragma.}
-  ## Read a `wire` value and convert it with non-raising `hook(value)`.
-  ## Missing fields use model-typed defaults without conversion. Keep
-  ## conversions acyclic.
+template with*(codec: typed) {.pragma.}
+  ## Use explicit codec tag `C` for a field or whole model.
+  ## Calls `serialize(s, x, C)` on write and `deserialize(d, T, C): T` on read,
+  ## where the third argument is `typedesc[C]`.
 
-template tryFrom*(wire, hook: typed) {.pragma.}
-  ## Like `fromWire`, but the conversion can raise `SerdeFailure`.
-
-template into*(hook: typed) {.pragma.}
-  ## Write the result of non-raising `hook(value)` instead of the model or field.
-  ## Do not combine with another write codec for the same value.
-
-template tryInto*(hook: typed) {.pragma.}
-  ## Like `into`, but the projection can raise `SerdeFailure`.
+template via*(wire: typed) {.pragma.}
+  ## Convert a field or whole model through wire representation `W`.
+  ## Calls `toWire(x, W): W` before writing and `fromWire(w, T): T` after reading,
+  ## where the second argument is `typedesc`. Only the active direction is required.
 
 # Field annotations. defaultValue and untagged also apply to types.
 template flatten*() {.pragma.}
@@ -149,19 +145,6 @@ template skipSerializeIf*(predicate: typed) {.pragma.}
   ## Evaluated once per active field. Provide a read default when omission
   ## should be accepted.
 
-template serializeWith*(writer: typed) {.pragma.}
-  ## Call `writer(value, adapter)` to write one field value.
-
-template deserializeWith*(reader: typed) {.pragma.}
-  ## Call `reader(adapter)`; pass an explicit specialization if needed.
-  ## An explicit specialization receives no additional type arguments.
-
-template deserWith*(codec: typed) {.pragma.}
-  ## Use one codec for both directions.
-  ## Select `serialize(codec, value, adapter)` and `deserialize(codec, adapter)`
-  ## in the model module. Export both operations and the codec type for use
-  ## across modules. Do not combine with directional hooks.
-
 template untagged*() {.pragma.}
   ## Infer a branch from disjoint keys instead of writing a tag.
   ## Use on a native sum type or an explicit boolean or ordinal enum
@@ -184,6 +167,8 @@ template ssReadBodyWith*[T, A](model: typedesc[(T, )]; site: static[string]; hin
     {.plugin: "derivecodec".}
 template ssPlanDump*[T](model: typedesc[(T, )]; hints: static[string] = ""): string {.plugin: "derivecodec".}
 template ssHasMarker*(candidate: typed; marker: untyped): bool {.plugin: "derivecodec".}
+template ssCheckViaCycle*[W](wire: typedesc[(W, )]; label, client, direction, visited: static[string];
+    sawVia: static[bool]) {.plugin: "derivecodec".}
 template ssCheckBinding*(owner, label: static[string]; candidate: typed; head: varargs[typed])
     {.plugin: "derivecodec".}
 template ssCheckConst*[T](value: static[T]) = discard

@@ -237,7 +237,7 @@ proc nextMatchedField*(d: var AccelEventReader; index: RecordPosition; names: op
   MatchUnknown(name: k)
 
 var unknownSeen {.threadvar.}: seq[string]
-proc logUnknown(model, key: string) = unknownSeen.add key
+proc logUnknown(key: string) = unknownSeen.add key
 
 type
   Pair {.serde.} = object

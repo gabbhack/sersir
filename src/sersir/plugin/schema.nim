@@ -26,18 +26,6 @@ type
     case kind*: UnknownKind
     of ReportExtras: callback*: NifCursor
     else: discard
-  ReadConversion* = object
-    case enabled*: bool
-    of true:
-      wire*, hook*: NifCursor
-      fallible*: bool
-    else: discard
-  WriteConversion* = object
-    case enabled*: bool
-    of true:
-      hook*: NifCursor
-      fallible*: bool
-    else: discard
   TagKind* = enum
     ExternalTag, InferTag, InternalTag, AdjacentTag
   TagLayout* = object
@@ -61,9 +49,8 @@ type
     noWrite*, noRead*, included*: bool
     missing*: MissingPolicy
     extras*: UnknownPolicy
-    input*: ReadConversion
-    output*: WriteConversion
-    validator*, predicate*, writer*, reader*, codec*: NifCursor
+    withCodec*, viaWire*, ownerNode*: NifCursor
+    validator*, predicate*: NifCursor
   FieldRole* = enum
     Ordinary, Discriminator, Payload
   Field* = object
@@ -108,6 +95,7 @@ type
     PairedMode, WriteOnlyMode, ReadOnlyMode
   Schema* = object
     model*: NifCursor
+    rootSym*: SymId
     location*: LineInfo
     name*: string
     mode*: SchemaMode
@@ -343,9 +331,8 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
                            "tag", "content"]
     let fieldOnly = key in ["flatten", "renamed", "renameSerialize", "renameDeserialize", "aliases",
                             "skipped", "included", "omitNone", "skipSerializing", "skipDeserializing",
-                            "skipSerializeIf",
-                            "serializeWith", "deserializeWith", "deserWith"]
-    let shared = key in ["defaultValue", "defaultWith", "untagged", "validate", "fromWire", "tryFrom", "into", "tryInto"]
+                            "skipSerializeIf"]
+    let shared = key in ["defaultValue", "defaultWith", "untagged", "validate", "with", "via"]
     if not (typeOnly or fieldOnly or shared):
       invalid(p, "unknown option " & key)
     if checkMode:
@@ -364,12 +351,11 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
           bad(p, key & " is not allowed in paired schema " & label &
               "; use skipPrivate, or separate {.serialize.} / {.deserialize.} models")
       of WriteOnlyMode:
-        if key in ["renameDeserialize", "skipDeserializing", "skipPrivateDeserializing",
-            "deserializeWith", "fromWire", "tryFrom"]:
+        if key in ["renameDeserialize", "skipDeserializing", "skipPrivateDeserializing"]:
           bad(p, key & " is read-only and not allowed in write-only schema " & label)
       of ReadOnlyMode:
         if key in ["renameSerialize", "skipSerializing", "skipPrivateSerializing",
-            "skipSerializeIf", "serializeWith", "into", "tryInto"]:
+            "skipSerializeIf"]:
           bad(p, key & " is write-only and not allowed in read-only schema " & label)
     if not shared and typeOnly != onType: invalid(p, "misplaced pragma " & key)
     case key
@@ -377,8 +363,6 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
        "skipDeserializing", "untagged", "skipPrivate", "skipPrivateSerializing", "skipPrivateDeserializing",
        "denyUnknownFields":
       if args.len != 0: invalid(p, key & " takes no arguments")
-    of "fromWire", "tryFrom":
-      if args.len != 2: invalid(p, key & " requires a wire type and a conversion")
     of "defaultValue":
       if args.len > 1: invalid(p, "defaultValue takes at most one argument")
     of "aliases":
@@ -388,12 +372,8 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
     template arg(i: int): NifCursor = argument(args, i, p)
     case key
     of "validate": result.validator = arg(0)
-    of "fromWire", "tryFrom":
-      if result.input.enabled: invalid(p, "conflicting read conversions")
-      result.input = ReadConversion(enabled: true, wire: arg(0), hook: arg(1), fallible: key == "tryFrom")
-    of "into", "tryInto":
-      if result.output.enabled: invalid(p, "conflicting write conversions")
-      result.output = WriteConversion(enabled: true, hook: arg(0), fallible: key == "tryInto")
+    of "with": result.withCodec = arg(0)
+    of "via": result.viaWire = arg(0)
     of "transparent": result.transparent = true
     of "flattenable": result.flattenable = true
     of "tag", "content":
@@ -427,9 +407,6 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
     of "skipSerializing": result.noWrite = true
     of "skipDeserializing": result.noRead = true
     of "skipSerializeIf": result.predicate = arg(0)
-    of "serializeWith": result.writer = arg(0)
-    of "deserializeWith": result.reader = arg(0)
-    of "deserWith": result.codec = arg(0)
     of "denyUnknownFields": deny = true
     of "onUnknownKeys": report = arg(0)
     of "defaultValue":
@@ -454,14 +431,18 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
     if tagName == "": invalid(pragmas, "content requires tag")
     if tagName == contentName: invalid(pragmas, "tag and content require distinct keys")
   if infer and tagName != "": invalid(pragmas, "untagged conflicts with tag")
-  if result.input.enabled and (result.noRead or result.reader.hasMore or result.codec.hasMore):
-    invalid(pragmas, "read conversion conflicts with read hook or skip")
-  if result.output.enabled and (result.noWrite or result.writer.hasMore or result.codec.hasMore):
-    invalid(pragmas, "write conversion conflicts with write hook or skip")
-  if onType and (result.input.enabled or result.output.enabled) and
-      (result.transparent or result.flattenable or deny or report.hasMore or result.style != Unchanged or
-       result.privateRead or result.privateWrite or result.hasDefault or infer or tagName != ""):
-    invalid(pragmas, "model conversions exclude record options")
+  if result.withCodec.hasMore and result.viaWire.hasMore:
+    invalid(pragmas, "conflicting node strategies: with cannot be combined with via")
+  if result.withCodec.hasMore and (result.noRead or result.noWrite):
+    invalid(pragmas, "with conflicts with skip annotations")
+  if result.viaWire.hasMore and (result.noRead or result.noWrite):
+    invalid(pragmas, "via conflicts with skip annotations")
+  if onType and (result.withCodec.hasMore or result.viaWire.hasMore):
+    if result.transparent:
+      invalid(pragmas, "conflicting node strategies: transparent cannot be combined with with or via")
+    if result.flattenable or deny or report.hasMore or result.style != Unchanged or
+        result.privateRead or result.privateWrite or result.hasDefault or infer or tagName != "":
+      invalid(pragmas, "whole-model with or via excludes record options")
   if result.transparent and (deny or report.hasMore or result.style != Unchanged):
     invalid(pragmas, "transparent has no keys; remove record naming and unknown-key options")
   if result.flattenable and result.transparent:
@@ -483,15 +464,6 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
     invalid(pragmas, "flatten excludes other field annotations")
   if result.missing.kind == RestoreNone and (result.noWrite or result.noRead or result.predicate.hasMore):
     invalid(pragmas, "omitNone conflicts with skip annotations")
-  if result.codec.hasMore and (result.writer.hasMore or result.reader.hasMore):
-    invalid(pragmas, "deserWith conflicts with directional hooks")
-  if checkMode and mode == PairedMode:
-    if result.input.enabled != result.output.enabled:
-      bad(pragmas, "paired schema requires both read and write conversions on " & label &
-          "; use {.serialize.} or {.deserialize.} for a one-way conversion")
-    if result.writer.hasMore != result.reader.hasMore:
-      bad(pragmas, "one-sided field hook is not allowed in paired schema " & label &
-          "; use deserWith(C) or separate {.serialize.} / {.deserialize.} models")
 
 proc checkAlias*(alias: TypeDecl; origin: string; isRef: bool) {.raises: SchemaError.} =
   let name = spelling(alias.name)
@@ -561,7 +533,7 @@ proc specialize(dest: var NifBuilder; n, parameters, arguments: NifCursor) =
       first = false
     dest.closeTree()
 
-proc specialize(opts: var Options; generic, instance: NifCursor) =
+proc specialize*(opts: var Options; generic, instance: NifCursor) =
   if not generic.hasMore: return
   let parameters = generic.asTypeDecl.typevars
   template substitute(expr: var NifCursor) =
@@ -572,15 +544,10 @@ proc specialize(opts: var Options; generic, instance: NifCursor) =
   if opts.missing.kind == ExplicitDefault: substitute(opts.missing.expression)
   elif opts.missing.kind == DefaultFactory: substitute(opts.missing.factory)
   if opts.extras.kind == ReportExtras: substitute(opts.extras.callback)
-  substitute(opts.writer)
-  substitute(opts.reader)
   substitute(opts.predicate)
-  substitute(opts.codec)
+  substitute(opts.withCodec)
+  substitute(opts.viaWire)
   substitute(opts.validator)
-  if opts.input.enabled:
-    substitute(opts.input.wire)
-    substitute(opts.input.hook)
-  if opts.output.enabled: substitute(opts.output.hook)
 
 type
   Part = object
@@ -611,11 +578,13 @@ proc parts(ctx: Context; hierarchy: seq[TypeDecl]; enforce = true): seq[Part] {.
     let owner = decl.sourceModule
     var opts = options(decl.pragmas, typeDisplayName(decl), ctx.origin, true, mode = ctx.mode, checkMode = enforce)
     opts.source = owner
+    opts.ownerNode = decl.name
     opts.reading = ctx.direction == "deserialize"
     if decl.genericHead.hasMore:
       let head = findTypeDecl(ctx.declarations, decl.genericHead.symId)
       if head.hasMore:
         opts.generic = head
+        opts.ownerNode = head.asTypeDecl.name
         var instance = decl.genericHead
         skip instance
         opts.instance = instance
@@ -762,11 +731,9 @@ proc expandRecord(m: var Layout; ctx: Context; field: sink Field) {.raises: Sche
     if part.owner.validator.hasMore: bad(loc, "cannot flatten a validated model on " & label)
     if part.owner.extras.kind != IgnoreExtras:
       bad(loc, "cannot flatten a model with its own unknown-key policy on " & label)
-    if part.owner.input.enabled or part.owner.output.enabled:
-      bad(loc, "cannot flatten a converted model on " & label)
+    if part.owner.withCodec.hasMore or part.owner.viaWire.hasMore:
+      bad(loc, "cannot flatten a converted or custom-codec model on " & label)
     if part.owner.transparent: bad(loc, "cannot flatten a transparent wrapper on " & label)
-    if part.owner.codec.hasMore or part.owner.writer.hasMore or part.owner.reader.hasMore:
-      bad(loc, "cannot flatten a model with a whole-value codec on " & label)
   var hasNativeSum = false
   var seenExplicitCase = false
   for part in parts:
@@ -810,10 +777,10 @@ proc expandRecord(m: var Layout; ctx: Context; field: sink Field) {.raises: Sche
             "; mark " & childName & " with {.serde.} or use a directional parent")
       if (ctx.mode == ReadOnlyMode and hasWrite) or (ctx.mode == WriteOnlyMode and hasRead):
         bad(loc, "cannot flatten " & kind & " model " & childName & " at " & label)
-    if not child.flattenable:
-      let childName = childDecl.sourceName
-      bad(loc, "cannot flatten " & childName & " at " & label &
-          "; mark " & childName & " with flattenable")
+  if hierarchy.len > 0 and not child.flattenable:
+    let childName = hierarchy[0].sourceName
+    bad(loc, "cannot flatten " & childName & " at " & label &
+        "; mark " & childName & " with flattenable")
   for part in parts:
     var item = part.body.firstChild
     skip item
@@ -834,6 +801,7 @@ proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: G
   var o = options(decl.annotations(owner.generic), name, owner.origin, false, prefix, mode = ctx.mode, checkMode = true)
   o.specialize(owner.generic, owner.instance)
   o.source = owner.source
+  o.ownerNode = if owner.ownerNode.hasMore: owner.ownerNode else: decl.name
   if o.included and decl.exported.kind != DotToken:
     bad(n, "included applies only to private fields on " & o.label)
   if o.included and (o.noWrite or o.noRead or owner.privateWrite or owner.privateRead):
@@ -859,8 +827,8 @@ proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: G
             "; use an accessible value record, not opaque storage")
       bad(n, "private field " & o.label & "; declare serialization on the owner type or export the field")
   o.depth = owner.depth
-  if (o.input.enabled and o.noRead) or (o.output.enabled and o.noWrite):
-    bad(n, "conversion on excluded field " & o.label)
+  if (o.viaWire.hasMore or o.withCodec.hasMore) and (o.noRead or o.noWrite):
+    bad(n, "with or via on excluded field " & o.label)
   if o.validator.hasMore and o.noRead and o.noWrite:
     bad(n, "validate on excluded field " & o.label)
   if o.flatten and (discriminator or o.noRead or o.noWrite):
@@ -1146,9 +1114,9 @@ proc checkPublicBoundary(schema: Schema; ctx: Context; visited: var seq[Boundary
   for shape in schema.layouts:
     for f in shape.fields:
       if ctx.direction == "deserialize":
-        if f.opts.noRead or f.opts.input.enabled or f.opts.reader.hasMore or f.opts.codec.hasMore: continue
+        if f.opts.noRead or f.opts.viaWire.hasMore or f.opts.withCodec.hasMore: continue
       else:
-        if f.opts.noWrite or f.opts.output.enabled or f.opts.writer.hasMore or f.opts.codec.hasMore: continue
+        if f.opts.noWrite or f.opts.viaWire.hasMore or f.opts.withCodec.hasMore: continue
       let nextPath = if ctx.boundaryPath == "": f.opts.label else: ctx.boundaryPath & " -> " & f.opts.label
       walkBoundaryType(f.decl.typ, ctx, nextPath, visited)
 
@@ -1256,8 +1224,8 @@ proc analyzeImpl(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
   # static parameters. Visit the base first to preserve positional order.
   if hierarchy.len == 0: bad(model, "empty model hierarchy")
   let registration = if site == "": hierarchy[0].sourceModule else: site
-  result = Schema(model: model, location: hierarchy[0].name.info, name: typeDisplayName(hierarchy[0]), mode: mode,
-      refs: rootRefs)
+  result = Schema(model: model, rootSym: hierarchy[0].name.symId, location: hierarchy[0].name.info,
+      name: typeDisplayName(hierarchy[0]), mode: mode, refs: rootRefs)
   let ctx = Context(declarations: declarations, origin: origin, direction: direction, registration: registration,
     mode: mode, publicBoundary: publicBoundary, boundaryPath: boundaryPath)
   let parts = ctx.parts(hierarchy)
@@ -1266,8 +1234,7 @@ proc analyzeImpl(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
   let customSum = result.opts.tagging.kind != ExternalTag
   for part in parts:
     if part.owner.validator.hasMore: result.validators.add part.owner
-  if (result.opts.reading and result.opts.input.enabled) or
-      (not result.opts.reading and result.opts.output.enabled):
+  if result.opts.withCodec.hasMore or result.opts.viaWire.hasMore:
     for part in parts: checkConverted(part.body, part.owner)
     return
   let rootName = hierarchy[0].sourceName
@@ -1318,6 +1285,10 @@ proc analyzeImpl(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
         if count != 1:
           bad(hierarchy[0].name, "transparent requires exactly one field for " & direction & " on " &
               result.name & "; found " & $count)
+      template pf: Field = result.layouts[RootLayout].fields[result.participant]
+      if pf.opts.withCodec.hasMore or pf.opts.viaWire.hasMore:
+        bad(pf.decl.name, "conflicting node strategies on " & pf.opts.label &
+            ": transparent participant cannot also use with or via; move with/via to the model")
   else:
     var arm = sum.firstChild
     skip arm
@@ -1347,8 +1318,7 @@ proc analyzeImpl(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
     for shape in result.layouts:
       for f in shape.fields:
         if f.opts.noWrite and f.opts.noRead: continue
-        if f.opts.codec.hasMore or f.opts.writer.hasMore or f.opts.reader.hasMore or
-            f.opts.input.enabled or f.opts.output.enabled:
+        if f.opts.withCodec.hasMore or f.opts.viaWire.hasMore:
           continue
         var seen: seq[SymId] = @[]
         checkNestedPair(f.decl.typ, f.decl.name, declarations, origin, rootName, f.opts.label, seen)
@@ -1376,10 +1346,7 @@ type ForwardStep* = object
   depth*: int
 
 func step*(f: Field; reading: bool): ForwardStep =
-  if f.opts.codec.hasMore: return ForwardStep()
-  if reading:
-    if f.opts.reader.hasMore or f.opts.input.enabled: return ForwardStep()
-  elif f.opts.writer.hasMore or f.opts.output.enabled: return ForwardStep()
+  if f.opts.withCodec.hasMore or f.opts.viaWire.hasMore: return ForwardStep()
   result = ForwardStep(decl: f.decl, name: f.name, label: f.opts.label, owner: f.opts.owner, depth: f.opts.depth)
 
 proc forwardedField*(model, defs: NifCursor; hierarchy: seq[TypeDecl]; origin, direction: string): ForwardStep =

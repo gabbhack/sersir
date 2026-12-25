@@ -18,15 +18,16 @@ type skipPrivate = object
 type
   OpaqueCodec = object
   WrapOpaque {.serde.} = object
-    inner {.deserWith(OpaqueCodec).}: OpaquePrivate
+    inner {.with(OpaqueCodec).}: OpaquePrivate
   NominalOpaque {.serde.} = object
     number: int
     secret: int
 
-proc serialize*[S: Serializer](c: typedesc[OpaqueCodec]; v: OpaquePrivate; s: var S) {.raises: SerdeFailure.} =
+proc serialize*[S: Serializer](s: var S; v: OpaquePrivate; c: typedesc[OpaqueCodec]) {.raises: SerdeFailure.} =
   serialize(s, v.number)
 
-proc deserialize*[D: Deserializer](c: typedesc[OpaqueCodec]; d: var D): OpaquePrivate {.raises: SerdeFailure.} =
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[OpaquePrivate]; c: typedesc[
+    OpaqueCodec]): OpaquePrivate {.raises: SerdeFailure.} =
   makeOpaque(deserialize(d, int), 0)
 
 proc testA11() =

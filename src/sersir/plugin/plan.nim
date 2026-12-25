@@ -6,7 +6,7 @@ import std/strutils
 
 type
   NodeStrategy* = enum
-    RecordNode, SumNode, TransparentNode, ConvertedNode
+    RecordNode, SumNode, TransparentNode, ConvertedNode, CodecNode
   SlotDispatch* = enum
     LinearDispatch, SwitchDispatch
   ConstructMode* = enum
@@ -206,8 +206,8 @@ proc buildLayoutPlan(id: LayoutId; m: Layout; hints: PlanHints): LayoutPlan {.ra
     let threshold = if hints.grouping == ForceGrouped: 1 else: 8
     var groups: seq[tuple[key: string; fields: Pool[GroupOffset, FieldId]]] = @[]
     for i, f in m.fields:
-      if f.opts.noRead or f.opts.reader.hasMore or f.opts.codec.hasMore or
-          f.opts.input.enabled or f.opts.validator.hasMore:
+      if f.opts.noRead or f.opts.withCodec.hasMore or f.opts.viaWire.hasMore or
+          f.opts.validator.hasMore:
         continue
       let key = scalarKey(f.decl.typ)
       if key == "": continue
@@ -228,8 +228,9 @@ proc buildLayoutPlan(id: LayoutId; m: Layout; hints: PlanHints): LayoutPlan {.ra
 
 proc buildPlan*(schema: Schema; hints = default(PlanHints)): SchemaPlan {.raises: SchemaError.} =
   let strategy =
-    if (schema.opts.reading and schema.opts.input.enabled) or
-        (not schema.opts.reading and schema.opts.output.enabled):
+    if schema.opts.withCodec.hasMore:
+      CodecNode
+    elif schema.opts.viaWire.hasMore:
       ConvertedNode
     elif schema.opts.transparent:
       TransparentNode
@@ -259,6 +260,7 @@ func strategyText(s: NodeStrategy): string =
   of SumNode: "sum"
   of TransparentNode: "transparent"
   of ConvertedNode: "converted"
+  of CodecNode: "codec"
 
 func dispatchText(d: SlotDispatch): string =
   case d

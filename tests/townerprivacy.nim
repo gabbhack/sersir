@@ -76,12 +76,13 @@ type
     inner: OwnedBox[int]
   UnmarkedCodec = object
   LocalWithCodec {.serde.} = object
-    box {.deserWith(UnmarkedCodec).}: UnmarkedBox[int]
+    box {.with(UnmarkedCodec).}: UnmarkedBox[int]
 
-proc serialize*[S: Serializer](c: typedesc[UnmarkedCodec]; v: UnmarkedBox[int]; s: var S) {.raises: SerdeFailure.} =
+proc serialize*[S: Serializer](s: var S; v: UnmarkedBox[int]; c: typedesc[UnmarkedCodec]) {.raises: SerdeFailure.} =
   serialize(s, v.item)
 
-proc deserialize*[D: Deserializer](c: typedesc[UnmarkedCodec]; d: var D): UnmarkedBox[int] {.raises: SerdeFailure.} =
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[UnmarkedBox[int]]; c: typedesc[UnmarkedCodec]): UnmarkedBox[
+    int] {.raises: SerdeFailure.} =
   UnmarkedBox[int](item: deserialize(d, int))
 
 var wWrap = default(PackedWriter)

@@ -11,11 +11,11 @@ proc get*[D: Deserializer](d: var D): int {.raises: SerdeFailure.} = deserialize
 
 type
   Shift* = object
-  Number* {.serde(transparent).} = object
-    n* {.serializeWith(put), deserializeWith(get).}: int
-    cache* {.skipped, defaultWith(preset[9]).}: int
+  Number* {.serde(with(Shift)).} = object
+    n*: int
+    cache*: int
   Head*[N: static[int]] {.deserialize(renameAll(SnakeCase)).} = object of RootObj
-    userId* {.aliases("old"), deserWith(Shift).}: int
+    userId* {.aliases("old"), with(Shift).}: int
     count* {.defaultWith(preset[N]).}: int
   Detail*[N: static[int]] {.deserialize(flattenable, defaultValue(N)).} = object of Head[N]
     local {.included.}: int
@@ -27,7 +27,7 @@ type
     rowId*: int
     nested {.flatten, included.}: Nested[T]
   HeadOut*[N: static[int]] {.serialize(renameAll(SnakeCase)).} = object of RootObj
-    userId* {.deserWith(Shift).}: int
+    userId* {.with(Shift).}: int
     count* {.skipSerializeIf(omit).}: int
   DetailOut*[N: static[int]] {.flattenable.} = object of HeadOut[N]
     local {.included.}: int
@@ -39,8 +39,13 @@ type
     rowId*: int
     nested {.flatten, included.}: NestedOut[T]
 
-proc serialize*[S: Serializer](t: typedesc[Shift]; v: int; s: var S) {.raises: SerdeFailure.} = put(v, s)
-proc deserialize*[D: Deserializer](t: typedesc[Shift]; d: var D): int {.raises: SerdeFailure.} = get(d)
+proc serialize*[S: Serializer](s: var S; v: int; t: typedesc[Shift]) {.raises: SerdeFailure.} = put(v, s)
+proc deserialize*[D: Deserializer](d: var D; target: typedesc[int]; t: typedesc[Shift]): int {.raises: SerdeFailure.} =
+  get(d)
+proc serialize*[S: Serializer](s: var S; v: Number; t: typedesc[Shift]) {.raises: SerdeFailure.} = put(v.n, s)
+proc deserialize*[D: Deserializer](d: var D; target: typedesc[Number]; t: typedesc[
+    Shift]): Number {.raises: SerdeFailure.} =
+  Number(n: get(d), cache: preset[9]())
 func toOut*[T](e: Envelope[T]): EnvelopeOut[T] =
   let d = e.nested.detail
   EnvelopeOut[T](rowId: e.rowId,

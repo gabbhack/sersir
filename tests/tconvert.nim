@@ -1,30 +1,32 @@
 import sersir, packed, named, checkcalls, std/assertions
 
-func incOne(x: int): int = x + 1
-func decOne(x: int): int = x - 1
+type CountVal = distinct int
+func fromWire(x: int; t: typedesc[CountVal]): CountVal = CountVal(x + 1)
+func toWire(x: CountVal; w: typedesc[int]): int = int(x) - 1
 proc positive(x: int) {.raises: SerdeFailure.} =
   if x < 1: reject(invalidValue, "expected positive")
+proc positiveCount(x: CountVal) {.raises: SerdeFailure.} = positive(int(x))
 type
   Record {.serde(validate(checkRow)).} = object
-    count {.fromWire(int, incOne), into(decOne), validate(positive).}: int
+    count {.via(int), validate(positiveCount).}: CountVal
     endId: int
-  Key {.serde(tryFrom(int, asKey), tryInto(asInt)).} = object
+  Key {.serde(via(int)).} = object
     id: int
   Nested {.serde.} = object
     key: Key
 
 proc checkRow(x: Record) {.raises: SerdeFailure.} =
-  if x.count > x.endId: reject(invalidValue, "wrong order")
-proc asKey(x: int): Key {.raises: SerdeFailure.} =
+  if int(x.count) > x.endId: reject(invalidValue, "wrong order")
+proc fromWire(x: int; t: typedesc[Key]): Key {.raises: SerdeFailure.} =
   positive(x)
   result = Key(id: x)
-proc asInt(x: Key): int {.raises: SerdeFailure.} =
+proc toWire(x: Key; w: typedesc[int]): int {.raises: SerdeFailure.} =
   positive(x.id)
   result = x.id
 
 var r = reader([6'u8, 8])
 let row = must(decode(r, Record))
-assert row.count == 7
+assert int(row.count) == 7
 var w: PackedWriter
 assert must(encode(w, row)) == @[6'u8, 8]
 var b = reader([8'u8, 8])
@@ -35,11 +37,8 @@ var badWriter: PackedWriter
 assert rejected(encode(badWriter, Nested(key: Key(id: 0)))).path == "/key"
 
 from conversionowner import FieldRow, Port, Code
-# Client names cannot replace the model's operations.
-func lift(x: int): Code = Code(99)
+# Client validators cannot replace the model's owner-bound validators.
 proc checkCode(x: Code) = assert false
-func lower(x: Code): int = 99
-proc keep[T](x: T): T = panic "wrong owner"
 proc inRange(x: Port) = assert false
 var f = reader([2'u8, 3])
 let fields = must(decode(f, FieldRow[int]))
@@ -63,19 +62,24 @@ assert rejected(encode(failPort, Port(number: 0))).message == "zero port"
 type
   WithDefault {.serde.} = object
     n {.defaultValue: 0, validate(positive).}: int
-  Numbers {.serde(transparent).} = object
-    n {.tryFrom(int, checked), tryInto(checked), validate(positive).}: int
+  Numbers {.serde(via(int), validate(positiveNumbers)).} = object
+    n: int
+  NonEmptyBytes = distinct seq[byte]
   Blob {.deserialize.} = object
-    bytes {.tryFrom(seq[byte], nonempty), validate(checkSize).}: seq[byte]
+    bytes {.via(seq[byte]), validate(checkSize).}: NonEmptyBytes
 
-proc checked(x: int): int {.raises: SerdeFailure.} =
+proc positiveNumbers(x: Numbers) {.raises: SerdeFailure.} = positive(x.n)
+proc fromWire(x: int; t: typedesc[Numbers]): Numbers {.raises: SerdeFailure.} =
   if x == 42: reject(invalidValue, "reserved number")
-  result = x
-proc nonempty(x: sink seq[byte]): seq[byte] {.raises: SerdeFailure.} =
+  result = Numbers(n: x)
+proc toWire(x: Numbers; w: typedesc[int]): int {.raises: SerdeFailure.} =
+  if x.n == 42: reject(invalidValue, "reserved number")
+  result = x.n
+proc fromWire(x: sink seq[byte]; t: typedesc[NonEmptyBytes]): NonEmptyBytes {.raises: SerdeFailure.} =
   if x.len == 0: reject(invalidValue, "empty")
-  result = x
-proc checkSize(x: seq[byte]) {.raises: SerdeFailure.} =
-  if x.len > 2: reject(outOfRange, "too long")
+  result = NonEmptyBytes(x)
+proc checkSize(x: NonEmptyBytes) {.raises: SerdeFailure.} =
+  if seq[byte](x).len > 2: reject(outOfRange, "too long")
 
 var missing = script(@[], @[])
 assert rejected(decode(missing, WithDefault)).path == "/n"
@@ -84,7 +88,7 @@ assert rejected(decode(t, Numbers)).path == ""
 var wt: PackedWriter
 assert rejected(encode(wt, Numbers(n: 42))).message == "reserved number"
 var bytes = reader([2'u8, 5, 6])
-assert must(decode(bytes, Blob)).bytes == @[5'u8, 6]
+assert seq[byte](must(decode(bytes, Blob)).bytes) == @[5'u8, 6]
 var empty = reader([0'u8])
 assert rejected(decode(empty, Blob)).path == "/bytes"
 var large = reader([3'u8, 5, 6, 7])
@@ -117,8 +121,9 @@ var absent = script(@[], @[])
 assert rejected(decode(absent, Optional)).path == "/n"
 var noneInput = reader([0'u8])
 assert rejected(decode(noneInput, Optional)).path == "/n"
+# A77: skipDeserializing field is NOT participating on read, so its validator does NOT run on read.
 var excluded = script(@[], @[])
-assert rejected(decode(excluded, WithSkip)).path == "/n"
+assert must(decode(excluded, WithSkip)).n == 0
 var inherited = reader([0'u8, 1])
 assert rejected(decode(inherited, Child)).message == "expected positive"
 var badVariant = reader([0'u8, 0])
@@ -127,8 +132,11 @@ var inactive = reader([1'u8])
 discard must(decode(inactive, Variant))
 
 type Updated {.serde.} = object
-  bytes {.fromWire(seq[byte], change), into(change).}: seq[byte]
-func change(x: sink seq[byte]): seq[byte] =
+  bytes {.via(seq[byte]).}: seq[byte]
+func fromWire(x: sink seq[byte]; t: typedesc[seq[byte]]): seq[byte] =
+  if x.len > 0: x[0] = 4
+  result = x
+func toWire(x: sink seq[byte]; w: typedesc[seq[byte]]): seq[byte] =
   if x.len > 0: x[0] = 4
   result = x
 var source = reader([2'u8, 1, 2])
@@ -140,23 +148,22 @@ assert v.bytes == @[0'u8, 2]
 
 # A subtype can supply a distinct wire schema for its base.
 type
-  Item {.serde(fromWire(WireItem, parseItem), into(writeItem)).} = object of RootObj
+  Item {.serde(via(WireItem)).} = object of RootObj
     a: int
   WireItem {.serde.} = object of Item
     b: int
 
-func parseItem(c: WireItem): Item = Item(a: c.a)
-func writeItem(c: Item): WireItem = WireItem(a: c.a, b: 2)
+func fromWire(c: WireItem; t: typedesc[Item]): Item = Item(a: c.a)
+func toWire(c: Item; w: typedesc[WireItem]): WireItem = WireItem(a: c.a, b: 2)
 var subtype = reader([1'u8, 2])
 let item = must(decode(subtype, Item))
 var output: PackedWriter
 assert item.a == 1 and must(encode(output, item)) == @[1'u8, 2]
 
-type Wrapped {.serde(transparent).} = object
-  n {.fromWire(Opt[Opt[int]], unwrap), into(wrap).}: int
-template selfConversion(wire: typedesc[Opt[int]]; model: typedesc[Wrapped]; recurse: untyped): bool = true
-func unwrap(x: Opt[Opt[int]]): int = get(get(x, none[int]()), 0)
-func wrap(x: int): Opt[Opt[int]] = some(some(x))
+type Wrapped {.serde(via(Opt[Opt[int]])).} = object
+  n: int
+func fromWire(x: Opt[Opt[int]]; t: typedesc[Wrapped]): Wrapped = Wrapped(n: get(get(x, none[int]()), 0))
+func toWire(x: Wrapped; w: typedesc[Opt[Opt[int]]]): Opt[Opt[int]] = some(some(x.n))
 var options = reader([1'u8, 1, 7])
 let wrapped = must(decode(options, Wrapped))
 var projected: PackedWriter

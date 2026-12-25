@@ -295,36 +295,36 @@ even for an excluded field. A missing required field gives `missingField`.
 
 ## Validation and conversions
 
-Use [validate, fromWire, tryFrom, into and tryInto](conversions.md) to check
-values or map them to a wire type without touching an adapter.
+Use [validate and via(W)](conversions.md) to check values or map them through a
+wire representation `W` without touching an adapter.
 
-## Hooks
+## Hooks and explicit codecs
 
-See the [hook signatures](../src/sersir/plugin/markers.nim) for `serializeWith`,
-`deserializeWith`, `deserWith` and `onUnknownKeys`.
+See the [hook signatures](../src/sersir/plugin/markers.nim) for `with(C)`,
+`via(W)`, `validate(check)`, `defaultWith(make)` and `onUnknownKeys(report)`.
 
-A field hook handles exactly one **value**, not the key, separator or entire
-message. Use `var S` / `var D` and declare `{.raises: SerdeFailure.}` if needed.
-`deserWith` excludes both directional hooks. The model name is a string literal;
-the key is a runtime string. The callback may return to skip or call
-`reject(unknownField, message)` to fail.
+An explicit `with(C)` codec handles exactly one **value**, not the key,
+separator or entire message, via `serialize(s, x, C)` and
+`deserialize(d, T, C): T` (where the third argument is `typedesc[C]`). Use
+`var S` / `var D` and declare `{.raises: SerdeFailure.}` if needed. Only the
+active direction's overload is required. For `onUnknownKeys(report)`,
+`report(key: string)` receives only the unknown key once before skipping the
+value (no model or compiler `.Obj` name is passed). The callback may return to
+skip or call `reject(unknownField, message)` to fail without consuming the
+value.
 
-Declare hooks and predicates beside the model. Functions, procedures and
-templates can serve as hooks. Use a plain or backtick-quoted
-name, optionally qualified by the declaring module. Explicit specializations
-such as `skipSerializeIf(omit[int])` and `deserWith(Offset[Tag])` bind both
-the head and its arguments. `deserializeWith(read)` calls `read(reader)`;
-`deserializeWith(read[int])` calls `read[int](reader)`. No alternative call
-is probed. Record and field options use the same
+Declare hooks, validators and predicates beside the model. Use a plain or
+backtick-quoted name, optionally qualified by the declaring module. Explicit
+specializations such as `skipSerializeIf(omit[int])` and `with(Offset[Tag])`
+bind both the head and its arguments. Record and field options use the same
 [concrete type and static arguments](../tests/tspecialize.nim).
 
-For `deserWith`, declare `Codec` and the selected `serialize` / `deserialize`
-overloads in the model module. Export them for cross-module use. With
-[`deserWith(C)`](../tests/tcodecparam.nim), the codec type must belong to
-the module declaring the field. For `C = Shift[int]`, the declaration of
-`Shift` determines ownership, not the instantiation site. Client overloads
-cannot replace or supply a missing operation. Ordinary field codecs and
-adapter operations still use open overload resolution. See
+For `with(C)`, `C` is a nominal codec tag type (declared in the model module or
+imported from a codec module and exported if used across modules). Field
+`with(C)` overrides automatic handling of the field value without changing the
+global schema of the field's type. Standard Nimony overload resolution selects
+`serialize(s, x, C)` and `deserialize(d, T, C)` without hiding ambiguity. See
+[codec parameters](../tests/tcodecparam.nim) and
 [specialized hooks](../tests/thookscope.nim).
 
 Export hooks, default providers and referenced types for cross-module use.
@@ -338,8 +338,8 @@ model module. See the [binding](../tests/tbinding.nim),
 ```nim
 import sersir
 
-proc strict(model: static[string]; key: string) {.raises: SerdeFailure.} =
-  reject(unknownField, model & ": unknown key " & key)
+proc strict(key: string) {.raises: SerdeFailure.} =
+  reject(unknownField, "unknown key " & key)
 
 type Answer {.serde(onUnknownKeys(strict)).} = object
   case success {.untagged.}: bool

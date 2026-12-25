@@ -10,12 +10,6 @@ template selfConversion*[A, B](wire: typedesc[A]; model: typedesc[B]; recurse: u
 template selfConversion*[A, B](wire: typedesc[Opt[A]]; model: typedesc[B]; recurse: untyped): bool =
   recurse(A, B, recurse)
 
-func convertValue*[A, B](op: proc (value: A): B): proc (value: A): B =
-  ## The callback type checks that a plain conversion cannot raise.
-  op
-
-func convertValue*[A, B](op: proc (value: sink A): B): proc (value: sink A): B = op
-
 proc requireNamedWriter*[S](adapter: var S) {.inline.} =
   ## Compile-time guard for schemas that require a named record writer.
   checkWriteMode(S)
