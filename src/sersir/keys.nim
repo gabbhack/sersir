@@ -47,12 +47,14 @@ func matchKey*(key: openArray[char]; names: openArray[string]; plan: openArray[K
   ## Match a decoded key slice against the byte-sorted `names` using the opaque
   ## compile-time `plan`. A hash hit is always verified against the full spelling.
   if names.len == 0: return SpellingHint(found: false)
-  if plan.len > 1:
-    let slot = 1 + bucket(key, int(plan[0]), plan.len - 2)
-    if slot <= 0 or slot >= plan.len: return SpellingHint(found: false)
-    let i = int(plan[slot])
-    if i >= 0 and i < names.len and matches(key, names[i]): return spellingHint(i)
-  elif names.len <= 8:
+  when not defined(sersirNoKeyHash):
+    if plan.len > 1:
+      let slot = 1 + bucket(key, int(plan[0]), plan.len - 2)
+      if slot <= 0 or slot >= plan.len: return SpellingHint(found: false)
+      let i = int(plan[slot])
+      if i >= 0 and i < names.len and matches(key, names[i]): return spellingHint(i)
+      return SpellingHint(found: false)
+  if names.len <= 8:
     for i in 0 ..< names.len:
       if matches(key, names[i]): return spellingHint(i)
   else: return binarySearch(key, names)
