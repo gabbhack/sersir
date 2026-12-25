@@ -53,5 +53,7 @@ case ${1:-} in
     echo "Open $SERSIR/nimcache/docs/sersir.html"
     ;;
   bench) (cd "${2:-$SERSIR}" && bench/run.sh) ;;
-  *) echo "usage: $0 {test [package]|docs|bench [package]|integration JSON MSGPACK [POSTCARD]}" >&2; exit 2 ;;
+  candidate) shift; exec "$SERSIR/tools/candidate.sh" "$@" ;;
+  pnak) shift; exec "$SERSIR/tests/pnak_matrix.sh" "$@" ;;
+  *) echo "usage: $0 {test [package]|docs|bench [package]|integration JSON MSGPACK [POSTCARD]|candidate ...|pnak ...}" >&2; exit 2 ;;
 esac
