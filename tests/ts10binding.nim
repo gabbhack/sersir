@@ -5,7 +5,7 @@
 import checkcalls
 import std/[assertions, opt, tables]
 import sersir, sersir/maps, packed, named
-from s10ownera import ModelA, Mode, OwnedToken, makeACalls, optCalls, ownedCalls
+from s10ownera import ModelA, Mode, HttpStatus, OwnedToken, makeACalls, optCalls, ownedCalls
 from s10ownerb import DerivedB, makeBCalls
 from otherpragma import ForeignMarker, ForeignField
 
@@ -89,6 +89,10 @@ assert m.enumVal == Mode.safe
 assert m.enumBare == Mode.strict
 assert m.enumAlias == Mode.safe
 assert m.enumQual == Mode.strict
+assert m.holeyVal == HttpStatus.ok
+assert m.holeyAlias == HttpStatus.notFound
+assert m.holeyQual == HttpStatus.notFound
+assert m.holeyBare == HttpStatus.ok
 assert system.`==`(m.fromFactory, 5)
 assert system.`==`(makeACalls, 1)
 assert system.`==`(m.fromQualGen, 11)

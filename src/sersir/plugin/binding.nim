@@ -127,7 +127,7 @@ proc verifyConst(checks: var seq[NifCursor]; anchor: var string; candidate: NifC
 
 proc containsEnumMember(body: NifCursor; member: SymId): bool =
   result = false
-  if body.typeKind != EnumT: return
+  if body.typeKind notin {EnumT, OnumT}: return
   for item in body.children:
     if item.kind == TagLit and item.tagText == "efld" and item.firstChild.symId == member: return true
 
