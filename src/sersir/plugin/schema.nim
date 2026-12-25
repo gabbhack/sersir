@@ -3,6 +3,8 @@
 ## constructor symbols intact, including those from other modules.
 import plugins
 import std/strutils
+from std/opt import Opt
+from std/tables import Table
 import cost, indices
 export indices
 
@@ -54,7 +56,7 @@ type
     renameWrite, renameRead, privateWrite, privateRead: bool
     reading*: bool
     aliases: seq[string]
-    noWrite*, noRead*: bool
+    noWrite*, noRead*, included*: bool
     missing*: MissingPolicy
     extras*: UnknownPolicy
     input*: ReadConversion
@@ -196,6 +198,11 @@ proc marked*(decl: TypeDecl; origin, direction: string): bool =
     if annotation(p, origin) in ["serde", direction]: return true
   result = false
 
+proc hasOwnerMarker*(decl: TypeDecl; origin: string): bool =
+  for p in decl.pragmas.children:
+    if annotation(p, origin) in ["serde", "serialize", "deserialize"]: return true
+  result = false
+
 proc declaredMode*(decl: TypeDecl; origin: string): SchemaMode {.raises: SchemaError.} =
   let hasSerde = decl.hasMarker(origin, "serde")
   let hasWrite = decl.hasMarker(origin, "serialize")
@@ -217,6 +224,34 @@ proc innerObject*(decl: TypeDecl): bool =
   # onto that inner declaration. `R = ref T` has no such inner object.
   let name = if decl.genericHead.hasMore: decl.genericHead else: decl.name
   result = name.symId.symBasename.endsWith(".Obj")
+
+func displayName*(name: string): string =
+  if name.endsWith(".Obj"): name[0 .. ^5] else: name
+
+proc typeDisplayName*(decl: TypeDecl): string {.raises: SchemaError.} =
+  let sym = if decl.genericHead.hasMore: decl.genericHead else: decl.name
+  result = displayName(spelling(sym))
+
+proc isExportedDecl*(decl: TypeDecl; defs: NifCursor): bool =
+  if decl.exported.kind != DotToken: return true
+  if decl.genericHead.hasMore:
+    let head = findTypeDecl(defs, decl.genericHead.symId)
+    if head.hasMore and head.asTypeDecl.exported.kind != DotToken:
+      return true
+  result = false
+
+proc isBoundaryContainer*(decl: TypeDecl): bool =
+  if not decl.genericHead.hasMore: return false
+  let sym = decl.genericHead.symId
+  var t = createTree()
+  t.bindSym "seq"
+  if sym == snapshot(t).symId: return true
+  t = createTree()
+  t.bindSym "Opt"
+  if sym == snapshot(t).symId: return true
+  t = createTree()
+  t.bindSym "Table"
+  result = sym == snapshot(t).symId
 
 proc recordBase*(decl: TypeDecl): NifCursor =
   # Nimony can represent `object of Base` as `(object (ref Base.Obj) ...)`.
@@ -249,11 +284,15 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
   template invalid(where: NifCursor; message: string) = bad(where, message & " on " & label)
   var used: seq[string] = @[]
   var nodes: seq[NifCursor] = @[]
+  var ownerMarker = ""
   for p in pragmas.children:
     let key = annotation(p, origin)
     if key == "": continue
     if key in ["serde", "serialize", "deserialize", "serdeOptions"]:
       if not onType: invalid(p, "expected a type annotation")
+      if ownerMarker != "":
+        invalid(p, "duplicate owner marker " & key & " (already marked with " & ownerMarker & ")")
+      ownerMarker = key
       var arg = p.firstChild
       skip arg
       while arg.hasMore:
@@ -275,6 +314,8 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
     if key in ["serde", "serialize", "deserialize"]:
       bad(p, "conflicting mode marker " & key & " on " & label &
           "; use one of {.serde.}, {.serialize.}, or {.deserialize.}")
+    if key == "serdeOptions":
+      invalid(p, "duplicate owner marker " & key)
     if key in used: invalid(p, "duplicate pragma " & key)
     used.add key
     if checkMode:
@@ -305,8 +346,8 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
     if key notin ["defaultValue", "untagged", "validate", "fromWire", "tryFrom", "into", "tryInto"] and needsType !=
         onType: invalid(p, "misplaced pragma " & key)
     case key
-    of "transparent", "flatten", "skipped", "skipSerializing", "skipDeserializing", "untagged", "skipPrivate",
-       "skipPrivateSerializing", "skipPrivateDeserializing", "denyUnknownFields":
+    of "transparent", "flatten", "skipped", "included", "skipSerializing", "skipDeserializing", "untagged",
+       "skipPrivate", "skipPrivateSerializing", "skipPrivateDeserializing", "denyUnknownFields":
       if args.len != 0: invalid(p, key & " takes no arguments")
     of "fromWire", "tryFrom":
       if args.len != 2: invalid(p, key & " requires a wire type and a conversion")
@@ -331,7 +372,6 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
       if key == "tag": tagName = arg(0).stringValue
       else: contentName = arg(0).stringValue
     of "flatten":
-      if nodes.len != 1: invalid(p, "flatten excludes other field annotations")
       result.flatten = true
     of "renameAll": result.style = styleName(arg(0))
     of "renamed", "renameSerialize", "renameDeserialize":
@@ -354,6 +394,7 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
     of "skipped":
       result.noWrite = true
       result.noRead = true
+    of "included": result.included = true
     of "skipSerializing": result.noWrite = true
     of "skipDeserializing": result.noRead = true
     of "skipSerializeIf": result.predicate = arg(0)
@@ -392,6 +433,8 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
   elif tagName != "": result.tagging = TagLayout(kind: InternalTag, internal: tagName)
   if result.renameRead and result.aliases.len != 0:
     invalid(pragmas, "aliases conflicts with renameDeserialize or renamed")
+  if result.flatten and (nodes.len > 2 or (nodes.len == 2 and not result.included)):
+    invalid(pragmas, "flatten excludes other field annotations")
   if result.codec.hasMore and (result.writer.hasMore or result.reader.hasMore):
     invalid(pragmas, "deserWith conflicts with directional hooks")
   if checkMode and mode == PairedMode:
@@ -404,14 +447,14 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
 
 proc checkAlias*(alias: TypeDecl; origin: string; isRef: bool) {.raises: SchemaError.} =
   let name = spelling(alias.name)
-  let opts = options(alias.pragmas, name, origin, true)
-  if opts.tag != "" or opts.untagged: bad(alias.pragmas, "sum layout on alias " & name & "; annotate the target object")
-  if opts.validator.hasMore or opts.input.enabled or opts.output.enabled:
-    bad(alias.pragmas, "annotate the target object of " & name)
-  if opts.transparent:
-    if isRef:
-      bad(alias.pragmas, "transparent on ref alias " & name & "; annotate the target object or use a ref object")
-    bad(alias.pragmas, "transparent on alias " & name & "; annotate the target object")
+  for p in alias.pragmas.children:
+    let key = annotation(p, origin)
+    if key != "":
+      let kind = if isRef: "ref alias " else: "alias "
+      let reason = if key == "serdeOptions" and options(alias.pragmas, name, origin, true).transparent: "transparent"
+                   else: key
+      let hint = if isRef: " or use a ref object" else: ""
+      bad(p, reason & " on " & kind & name & "; annotate the target object" & hint)
 
 proc fieldPragmas(body: NifCursor; name: NifCursor): NifCursor =
   result = default(NifCursor)
@@ -496,10 +539,12 @@ type
   Part = object
     owner: Options
     body: NifCursor
+  BoundaryKey* = tuple[sym: SymId; refs: int]
   Context = object
     declarations: NifCursor
-    origin, direction, registration: string
+    origin, direction, registration, boundaryPath: string
     mode: SchemaMode
+    publicBoundary: bool
 
 proc `=copy`(dest: var Context; src: Context) {.error.}
 proc `=dup`(src: Context): Context {.error.}
@@ -517,7 +562,7 @@ proc parts(ctx: Context; hierarchy: seq[TypeDecl]; enforce = true): seq[Part] {.
         bad(decl.pragmas, "paired schema cannot inherit from " & kind & " base " & decl.sourceName &
             "; mark " & decl.sourceName & " with {.serde.} or use a directional subtype")
     let owner = decl.sourceModule
-    var opts = options(decl.pragmas, spelling(decl.name), ctx.origin, true, mode = ctx.mode, checkMode = enforce)
+    var opts = options(decl.pragmas, typeDisplayName(decl), ctx.origin, true, mode = ctx.mode, checkMode = enforce)
     opts.source = owner
     opts.reading = ctx.direction == "deserialize"
     if decl.genericHead.hasMore:
@@ -621,6 +666,7 @@ proc expandRecord(m: var Layout; ctx: Context; field: sink Field) {.raises: Sche
     if not node.hasMore: bad(loc, "flatten requires a concrete record on " & label)
     let decl = node.asTypeDecl
     if decl.body.kind == Symbol:
+      decl.checkAlias(ctx.origin, false)
       arg = decl.body
       continue
     if decl.body.typeKind != ObjectT: bad(loc, "flatten requires a value record on " & label)
@@ -679,10 +725,23 @@ proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: G
   var o = options(decl.annotations(owner.generic), name, owner.origin, false, prefix, mode = ctx.mode, checkMode = true)
   o.specialize(owner.generic, owner.instance)
   o.source = owner.source
+  if o.included and decl.exported.kind != DotToken:
+    bad(n, "included applies only to private fields on " & o.label)
+  if o.included and (o.noWrite or o.noRead or owner.privateWrite or owner.privateRead):
+    bad(n, "included cannot be combined with skipPrivate or skip annotations on " & o.label)
   if decl.exported.kind == DotToken:
     o.owner = owner.owner
     o.noWrite = o.noWrite or owner.privateWrite
     o.noRead = o.noRead or owner.privateRead
+    # Policy (D2/D2+) is checked independently of access authorization.
+    if ctx.publicBoundary:
+      let excludedHere = if owner.reading: o.noRead else: o.noWrite
+      if not o.included and not excludedHere and not o.untagged:
+        let via = if ctx.boundaryPath != "": " (reached via " & ctx.boundaryPath & ")" else: ""
+        let ownerNote = if parent != RootRecord: " (owner " & owner.label & ")" else: ""
+        bad(n, "private field " & o.label & ownerNote & " on public boundary" & via &
+            " requires an explicit owner policy (mark field with included or skipped, or mark " &
+            owner.label & " with skipPrivate)")
     # Reading constructs even excluded fields. Writing only touches emitted
     # fields and selectors (including an untagged selector used for dispatch).
     if o.owner == "" and (owner.reading or discriminator or not o.noWrite):
@@ -911,15 +970,100 @@ proc checkNestedPair(typ, loc, declarations: NifCursor; origin, rootName, fieldL
   if decl.body.kind == Symbol or decl.body.typeKind == RefT:
     checkNestedPair(decl.body, loc, declarations, origin, rootName, fieldLabel, seen)
 
-proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
-              origin, direction, site: string; mode = PairedMode): Schema {.raises: SchemaError.} =
+proc analyzeImpl(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
+                 origin, direction, site: string; mode: SchemaMode; publicBoundary: bool; boundaryPath: string;
+                 visited: var seq[BoundaryKey]): Schema {.raises: SchemaError.}
+
+proc walkBoundaryType(typ: NifCursor; ctx: Context; path: string; visited: var seq[
+    BoundaryKey]) {.raises: SchemaError.} =
+  if typ.typeKind == ArrayT:
+    walkBoundaryType(typ.firstChild, ctx, path, visited)
+    return
+  if typ.typeKind == TupleT:
+    for child in typ.children:
+      if child.otherKind in {FldU, GfldU}:
+        walkBoundaryType(child.asLocal.typ, ctx, path, visited)
+      elif child.kind == TagLit and child.tagText == "kv":
+        var v = child.firstChild
+        skip v
+        if v.hasMore: walkBoundaryType(v, ctx, path, visited)
+      else:
+        walkBoundaryType(child, ctx, path, visited)
+    return
+  var arg = typ
+  var refs = 0
+  var seenAliases: seq[SymId] = @[]
+  while arg.kind != DotToken:
+    if arg.typeKind == RefT:
+      inc refs
+      arg = arg.firstChild
+      continue
+    if arg.kind != Symbol: return
+    if arg.symId in seenAliases: return
+    seenAliases.add arg.symId
+    let node = findTypeDecl(ctx.declarations, arg.symId)
+    if not node.hasMore: return
+    let decl = node.asTypeDecl
+    if decl.body.kind == Symbol or decl.body.typeKind == RefT:
+      let isRefObj = decl.body.typeKind == RefT and
+        decl.body.firstChild.kind == Symbol and
+        decl.body.firstChild.symId.symBasename == decl.name.symId.symBasename & ".Obj"
+      if not isRefObj:
+        decl.checkAlias(ctx.origin, decl.body.typeKind == RefT)
+      arg = decl.body
+      continue
+    if decl.isBoundaryContainer:
+      var elem = decl.genericHead
+      skip elem
+      while elem.hasMore:
+        walkBoundaryType(elem, ctx, path, visited)
+        skip elem
+      return
+    if decl.body.typeKind != ObjectT: return
+    if refs != ord(decl.innerObject) or not decl.marked(ctx.origin, ctx.direction): return
+    let key: BoundaryKey = (sym: decl.name.symId, refs: refs)
+    if key in visited: return
+    visited.add key
+    var childHierarchy: seq[TypeDecl] = @[decl]
+    var baseArg = decl.recordBase
+    var seenBases: seq[SymId] = @[decl.name.symId]
+    while baseArg.kind != DotToken:
+      if baseArg.typeKind == RefT: baseArg = baseArg.firstChild
+      if baseArg.kind != Symbol or baseArg.symId in seenBases: break
+      seenBases.add baseArg.symId
+      let baseNode = findTypeDecl(ctx.declarations, baseArg.symId)
+      if not baseNode.hasMore: break
+      let baseDecl = baseNode.asTypeDecl
+      if baseDecl.body.kind == Symbol or baseDecl.body.typeKind == RefT:
+        baseArg = baseDecl.body
+        continue
+      if baseDecl.body.typeKind != ObjectT: break
+      childHierarchy.add baseDecl
+      baseArg = baseDecl.recordBase
+    let childMode = decl.declaredMode(ctx.origin)
+    discard analyzeImpl(typ, ctx.declarations, childHierarchy, ctx.origin, ctx.direction, "", childMode, true, path, visited)
+    return
+
+proc checkPublicBoundary(schema: Schema; ctx: Context; visited: var seq[BoundaryKey]) {.raises: SchemaError.} =
+  for shape in schema.layouts:
+    for f in shape.fields:
+      if ctx.direction == "deserialize":
+        if f.opts.noRead or f.opts.input.enabled or f.opts.reader.hasMore or f.opts.codec.hasMore: continue
+      else:
+        if f.opts.noWrite or f.opts.output.enabled or f.opts.writer.hasMore or f.opts.codec.hasMore: continue
+      let nextPath = if ctx.boundaryPath == "": f.opts.label else: ctx.boundaryPath & " -> " & f.opts.label
+      walkBoundaryType(f.decl.typ, ctx, nextPath, visited)
+
+proc analyzeImpl(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
+                 origin, direction, site: string; mode: SchemaMode; publicBoundary: bool; boundaryPath: string;
+                 visited: var seq[BoundaryKey]): Schema {.raises: SchemaError.} =
   # The compiler already instantiated each base, including constrained and
   # static parameters. Visit the base first to preserve positional order.
   if hierarchy.len == 0: bad(model, "empty model hierarchy")
   let registration = if site == "": hierarchy[0].sourceModule else: site
-  result = Schema(model: model, location: hierarchy[0].name.info, name: spelling(hierarchy[0].name), mode: mode)
-  let ctx = Context(declarations: declarations, origin: origin, direction: direction,
-      registration: registration, mode: mode)
+  result = Schema(model: model, location: hierarchy[0].name.info, name: typeDisplayName(hierarchy[0]), mode: mode)
+  let ctx = Context(declarations: declarations, origin: origin, direction: direction, registration: registration,
+    mode: mode, publicBoundary: publicBoundary, boundaryPath: boundaryPath)
   let parts = ctx.parts(hierarchy)
   if parts.len == 0: bad(model, "empty model layout")
   result.opts = parts[parts.len-1].owner
@@ -1022,6 +1166,15 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
         bad(hierarchy[0].name,
           "variant constructor expansion exceeds limit (" & $est.limit & ") on " & result.name &
           "; split independent case blocks into separate child records")
+  if publicBoundary:
+    result.checkPublicBoundary(ctx, visited)
+
+proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
+              origin, direction, site: string; mode = PairedMode; publicBoundary = false;
+              rootRefs = 0): Schema {.raises: SchemaError.} =
+  var visited: seq[BoundaryKey] = @[]
+  if hierarchy.len != 0: visited.add (sym: hierarchy[0].name.symId, refs: rootRefs)
+  analyzeImpl(model, declarations, hierarchy, origin, direction, site, mode, publicBoundary, "", visited)
 
 type ForwardStep* = object
   ## Only the access path and the type participate in the recursion check.

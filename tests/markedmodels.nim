@@ -27,15 +27,15 @@ proc make*(): UserOut = UserOut(userId: 7, visits: 9, password: 42)
 # Registration and instantiation are in different modules.
 type
   Local* = object
-    private: int
+    private {.included.}: int
   Base*[T] {.serde.} = object of RootObj
-    inherited: T
+    inherited {.included.}: T
   Unmarked* = object
     value*: int
   Private* = object
     hidden: int
   BareBase = object of RootObj
-    hidden: int
+    hidden {.included.}: int
   PublicChild* {.serde.} = object of BareBase
     child*: int
 
@@ -52,13 +52,13 @@ type PrivateBox*[T] = object
   secret: T
 
 type
-  PublicOnly* {.skipPrivate.} = object
+  PublicOnly* {.serialize(skipPrivate).} = object
     id*: int
     internal: string
-  PublicWrite* {.skipPrivateSerializing.} = object
+  PublicWrite* {.serialize(skipPrivateSerializing).} = object
     id*: int
     internal: string
-  Excluded* = object
+  Excluded* {.serialize.} = object
     id*: int
     internal {.skipSerializing.}: string
   HiddenTag* {.skipPrivate.} = object

@@ -18,26 +18,26 @@ type
     userId* {.aliases("old", SnakeCase), deserWith(Shift).}: int
     count* {.defaultValue: preset[N]().}: int
   Detail*[N: static[int]] {.serdeOptions(defaultValue(N)).} = object of Head[N]
-    local: int
+    local {.included.}: int
     number* {.defaultValue.}: Number
   Nested*[T] = object
     detail* {.flatten.}: Detail[7]
     token*: T
   Envelope*[T] {.deserialize(denyUnknownFields, renameAll(KebabCase)).} = object
     rowId*: int
-    nested {.flatten.}: Nested[T]
+    nested {.flatten, included.}: Nested[T]
   HeadOut*[N: static[int]] {.serdeOptions(renameAll(SnakeCase)).} = object of RootObj
     userId* {.deserWith(Shift).}: int
     count* {.skipSerializeIf(omit).}: int
   DetailOut*[N: static[int]] = object of HeadOut[N]
-    local: int
+    local {.included.}: int
     number*: Number
   NestedOut*[T] = object
     detail* {.flatten.}: DetailOut[7]
     token*: T
   EnvelopeOut*[T] {.serialize(renameAll(KebabCase)).} = object
     rowId*: int
-    nested {.flatten.}: NestedOut[T]
+    nested {.flatten, included.}: NestedOut[T]
 
 proc serialize*[S: Serializer](t: typedesc[Shift]; v: int; s: var S) {.raises: SerdeFailure.} = put(v, s)
 proc deserialize*[D: Deserializer](t: typedesc[Shift]; d: var D): int {.raises: SerdeFailure.} = get(d)
