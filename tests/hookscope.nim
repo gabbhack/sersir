@@ -6,7 +6,7 @@ func preset*[T](): int = 5
 template emit*[T](v: T; w: untyped) = serialize(w, 6)
 template take*(r: untyped): int = deserialize(r, int) + 1
 template offset*[T](r: untyped): T = T(deserialize(r, int) + 2)
-template report*(model, key: untyped) = reject(unknownField, "owner:" & key)
+template report*(key: untyped) = reject(unknownField, "owner:" & key)
 
 type
   RowOut*[T] {.serialize.} = object

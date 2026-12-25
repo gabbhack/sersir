@@ -295,9 +295,11 @@ See the [hook signatures](../src/sersir/plugin/markers.nim) for `serializeWith`,
 
 A field hook handles exactly one **value**, not the key, separator or entire
 message. Use `var S` / `var D` and declare `{.raises: SerdeFailure.}` if needed.
-`deserWith` excludes both directional hooks. The model name is a string literal;
-the key is a runtime string. The callback may return to skip or call
-`reject(unknownField, message)` to fail.
+`deserWith` excludes both directional hooks. For `onUnknownKeys(report)`,
+`report(key: string)` receives only the unknown key once before skipping the
+value (no model or compiler `.Obj` name is passed). The callback may return to
+skip or call `reject(unknownField, message)` to fail without consuming the
+value.
 
 Declare hooks and predicates beside the model. Functions, procedures and
 templates can serve as hooks. Use a plain or backtick-quoted
@@ -328,8 +330,8 @@ model module. See the [binding](../tests/tbinding.nim),
 ```nim
 import sersir
 
-proc strict(model: static[string]; key: string) {.raises: SerdeFailure.} =
-  reject(unknownField, model & ": unknown key " & key)
+proc strict(key: string) {.raises: SerdeFailure.} =
+  reject(unknownField, "unknown key " & key)
 
 type Answer {.serde(onUnknownKeys(strict)).} = object
   case success {.untagged.}: bool

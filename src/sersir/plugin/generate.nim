@@ -656,7 +656,7 @@ proc emitRead(c: var Code; schema: Schema; m: Layout; lp: LayoutPlan) =
     c.line(indent, "of " & c.literal(schema.opts.tag) & ": reject(duplicateField, \"duplicate tag\")")
     c.line(indent, "else: discard")
   if schema.opts.extras.kind == ReportExtras:
-    let callback = c.hook(schema.opts.extras.callback, schema.opts, "onUnknownKeys") & "(" & c.literal(schema.name) & ", ssPath)"
+    let callback = c.hook(schema.opts.extras.callback, schema.opts, "onUnknownKeys") & "(ssPath)"
     c.line(indent, callback)
   if schema.opts.extras.kind == RejectExtras: c.line(indent, "reject(unknownField, \"unknown field\")")
   else: c.line(indent, "ignoreValue(ssReader)")

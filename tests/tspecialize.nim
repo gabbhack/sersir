@@ -3,7 +3,7 @@ import checkcalls
 import sersir, named, std/assertions
 
 const N = 99
-proc report[K: static[int]](model, key: string) {.raises: SerdeFailure.} =
+proc report[K: static[int]](key: string) {.raises: SerdeFailure.} =
   if K == 4: reject(unknownField, "four")
 
 type

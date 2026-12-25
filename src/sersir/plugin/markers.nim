@@ -57,9 +57,10 @@ template denyUnknownFields*() {.pragma.}
   ## Explicitly skipped fields are known. Do not combine with `onUnknownKeys`.
 
 template onUnknownKeys*(hook: typed) {.pragma.}
-  ## Call `hook(modelName, key)` before skipping each unknown value.
-  ## The model name is static, the key is a string. Return to skip or call
-  ## `reject` to fail. Skipping requires adapter support for `skipValue`.
+  ## Call `hook(key)` once before skipping each unknown value.
+  ## `key` is a runtime string; no model or compiler type name is passed.
+  ## Return to skip or call `reject` to fail without consuming the value.
+  ## Skipping requires adapter support for `skipValue`.
 
 # Field and model operations.
 template validate*(hook: typed) {.pragma.}
