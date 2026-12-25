@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.0.0 · Protocol 4 (release candidate)
+
+- **Protocol 4 (`SersirProtocolVersion = 4`):** Static `NamedLayout` /
+  `PositionalLayout` record modes, non-parametric base `Deserializer`,
+  `NamedDeserializer` (`NamedField`) / `PositionalDeserializer` (`PositionalField`),
+  single optional `nextMatchedField` accelerator, optional `KindReader` (`peekKind`
+  returning `ValueKind`), and compile-time rejection of named-only layouts on
+  positional adapters. See [migration guide](docs/release.md#moving-from-protocol-3-to-4).
+- **Unified owner-marker API:** Single grouped `{.serde(...).}`, `{.serialize(...).}`,
+  or `{.deserialize(...).}` on declaring `object` / `ref object` types; removed
+  competing `deriveSerde`/`deriveSerialize`/`deriveDeserialize`/`serdeOptions`/`configured`.
+  Explicit owner privacy (`included`, `skipped`, `skipPrivate`) with D2/D2+ checks
+  and controlled `invalidValue` rejection of bare `nil` `ref object`.
+- **Validated schema plan & local PAIR:** Compile-time `SchemaPlan` / `LayoutPlan`
+  validating paired `{.serde.}` consistency on declarations without instantiating
+  unused directional bodies; unambiguous default enum string mapping; additive
+  `aliases`, D1 `Opt[T]` (`omitNone` for named absence), and RFC 6901 error paths
+  from actual received spellings.
+- **Extensions & composition:** Replaced legacy hook pragmas with `with(C)`,
+  `via(W)` (`toWire`/`fromWire` with sink/effect checks and static multi-hop cycle
+  guards), `onUnknownKeys(report(key))`, `validate(check)` ordering, `{.framedPresence.}`
+  cycle guards, `flattenable` structural export, non-Cartesian constructor graph for
+  independent `case` children, and direct `flatten` of `flattenable, untagged` native sums.
+- **Verification & tooling:** Shared `sersir/binary.takeBytes`, file-based
+  `tests/reject/{schema,nimony}/` runner with A40 meta-checks, coordinated 4-SHA
+  `tools/candidate.sh` (`tools/ci.sh candidate`), and 4-consumer Pnak install matrix
+  `tests/pnak_matrix.sh` (`tools/ci.sh pnak`).
+
 ## Unreleased · Protocol 3 (breaking)
 
 - [Migrate](docs/release.md#moving-from-protocol-2-to-3) all adapters together:

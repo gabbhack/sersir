@@ -12,7 +12,7 @@ Define a model once and read or write it in three formats without building an in
 | [Sersir Postcard](https://github.com/gabbhack/sersir_postcard) | Compact messages between peers with the same schema | Positional |
 
 **Protocol 4** is a source change for adapter authors. Upgrade the core and
-adapters together; see the [migration guide](docs/release.md#moving-from-protocol-2-to-3).
+adapters together; see the [migration guide](docs/release.md#moving-from-protocol-3-to-4).
 
 ## Install
 

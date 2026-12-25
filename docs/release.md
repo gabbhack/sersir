@@ -7,6 +7,29 @@ x86-64 on C and native, in debug and release, with `atomicArc`, `arc`,
 `orc` or `yrc`. The [LLVM suspension](compiler.md#backend-support) remains
 in effect.
 
+## Three reader guides
+
+- **Model author (`import sersir`):** Start with [README](../README.md#model-defaults),
+  [annotations](annotations.md), [layouts & variants](models.md), and
+  [validation & conversions](conversions.md). Declare one grouped owner marker
+  (`{.serde(...).}`, `{.serialize(...).}`, or `{.deserialize(...).}`) on your
+  `object` / `ref object`, set an explicit owner privacy policy (`included`,
+  `skipped`, `skipPrivate`) for private fields on exported boundaries, and mark
+  structural children `flattenable` before using `flatten`.
+- **Codec author (`import sersir/core`):** Write single-value `serialize` and
+  `deserialize` overloads beside the nominal type, attach per-field or whole-model
+  custom codecs with `with(C)` (`serialize(s, x, C)` / `deserialize(d, T, C): T`),
+  use `via(W)` (`toWire(x, W): W` / `fromWire(w, T): T`) when a wire type already
+  has a codec, and constrain self-describing lookahead codecs on `D: KindReader`
+  (`peekKind(d): ValueKind`). Local PAIR checks validate generated schemas; manual
+  `serialize`/`deserialize` overloads remain the codec author's responsibility.
+- **Fourth adapter author (`import sersir/protocol`):** Implement `Serializer` /
+  `Deserializer` with one static `recordMode` (`NamedLayout` + `NamedField`, or
+  `PositionalLayout` + `PositionalField`), optional `nextMatchedField` via
+  `sersir/keys.matchKey`, optional `KindReader.peekKind`, and `{.framedPresence.}`
+  only when `readPresence` always consumes wire bytes. Never rely on private
+  generator internals or slot indices. Verify against [sersir/conformance](conformance.md).
+
 ## Choose a boundary
 
 | Client | Import | Contract |
@@ -51,23 +74,26 @@ new wire format. Model entry points stay the same. In hand-written adapters:
 6. Check `SersirProtocolVersion == 4` and run the [adapter suite](conformance.md).
    Keep wire fixtures for signedness, optional values and native bytes.
 
-### Migrating model declarations to 1.0 (S04)
+### Migrating to Sersir 1.0
 
 Sersir 1.0 unifies automatic model derivation on a single grouped owner marker
-on the type declaration and removes competing registration APIs:
+on the type declaration and removes pre-1.0 competing mechanisms:
 
 | Pre-1.0 API | Sersir 1.0 replacement |
 |---|---|
-| `deriveSerde(Model)` / `deriveSerde(A, B)` | Put `{.serde(...).}` directly on the declaring type |
-| `deriveSerialize(Model)` | Put `{.serialize(...).}` directly on the declaring type |
-| `deriveDeserialize(Model)` | Put `{.deserialize(...).}` directly on the declaring type |
-| `{.serdeOptions(...).}` + `derive*` | Group the options inside `{.serde(...).}`, `{.serialize(...).}`, or `{.deserialize(...).}` |
-| External type derivation (`deriveSerde(ForeignType)`) | Use a field codec (`with(C)`), a local nominal wrapper type (`via(W)`), or manual `serialize`/`deserialize` overloads |
-| `serializeWith`, `deserializeWith`, `deserWith` | Use `with(C)` (`serialize(s, x, C)` / `deserialize(d, T, C): T`) |
-| `fromWire`, `tryFrom`, `into`, `tryInto` pragmas | Use `via(W)` with `toWire(x, W): W` / `fromWire(w, T): T` |
-| `onUnknownKeys(report(model, key))` | Use `onUnknownKeys(report(key: string))` |
+| `deriveSerde(Model)` / `deriveSerde(A, B)` / `deriveSerialize` / `deriveDeserialize` | Put `{.serde(...).}`, `{.serialize(...).}`, or `{.deserialize(...).}` directly on the declaring type |
+| `{.serdeOptions(...).}` + `derive*`, `configured` | Group all options inside the single owner marker; for external types use `with(C)`, a nominal wrapper (`via(W)`), or manual overloads |
+| `serializeWith`, `deserializeWith`, `deserWith` | Use `with(C)` (`serialize(s, x, C)` / `deserialize(d, T, C): T`), requiring only active directions |
+| `fromWire`, `tryFrom`, `into`, `tryInto` pragmas | Use `via(W)` with `toWire(x, W): W` / `fromWire(w, T): T`; effects follow signatures |
+| Complex `defaultValue: expr` | Keep `defaultValue` to bare default, literals, named constants, or simple enum members; use `defaultWith(make)` for zero-argument factories |
+| `aliases(...)` replacing `renameAll` style | `aliases(...)` is additive exact input spellings alongside the canonical name (`renamed` > `renameAll` > field name); list legacy spellings explicitly |
+| Bare `Opt[T]` accepting missing keys | Bare `Opt[T]` requires the key (`null`/`nil` reads `none`); use `omitNone` (named formats) or explicit `defaultValue`/`defaultWith` to omit/restore absence |
+| Directional skips/names/predicates inside `{.serde.}` | Split into directional `{.serialize.}` / `{.deserialize.}` models, or use symmetric `skipped`, `omitNone`, canonical names and `aliases` |
+| Implicit export of private fields / implicit `flatten` | Declare explicit owner privacy (`included`, `skipped`, `skipPrivate`) and explicit owner `flattenable` on flattened child records / untagged native sums |
+| `onUnknownKeys(report(model, key))` | Use `onUnknownKeys(report(key: string))` (called once per unknown key before skipping) |
 | `nil` `ref object` | Wrap nullable references in `Opt[T]`; bare `nil` `ref object` fails with `invalidValue` |
-| Private fields on exported types | Choose an explicit owner policy: `included`, `skipped`, or `skipPrivate` |
+| Protocol 3 `FieldKey`, `nextKnownField`/`nextPlannedField`, bool mode | Protocol 4 (`SersirProtocolVersion = 4`), `NamedLayout`/`PositionalLayout`, single optional `nextMatchedField` |
+| MessagePack `peekKind(d): MsgKind` | Exact adapter probe renamed to `peekMsgKind(d): MsgKind`; protocol `KindReader` uses `peekKind(d: var MsgReader): ValueKind` |
 
 ### What stays compatible
 
@@ -96,23 +122,28 @@ The typed NIF plugin, generated symbols, internal modules such as
 on this compiler. Use owned data across asynchronous boundaries. A scoped
 callback must consume its slice before returning.
 
-## Wire compatibility
+## Wire and data versioning
 
-Test changes to field names, defaults, layouts and conversions against
-independent messages. Named readers can accept alternative spellings with
-`aliases`. For positional records, version the schema outside the message:
-changing field order or types can silently reinterpret bytes. Sersir Postcard
-has its own dialect and requires matching peers.
+Protocol 4 versions the **source contract** between Sersir and format adapters;
+it is never written on the wire and does not version application data.
+Application schemas evolve independently:
+
+- Test changes to field names, defaults, layouts and conversions against
+  independent wire fixtures (not only round-trips).
+- Named readers accept legacy spellings with additive `aliases` and can evolve
+  optional fields with `omitNone` or explicit defaults.
+- Positional records (such as Sersir Postcard) carry no field names on the wire:
+  changing field order, width or types can silently reinterpret bytes. Version
+  persistent positional schemas explicitly outside the payload. Sersir Postcard
+  has its own dialect and requires matching peers.
 
 ## Release verification
 
-Run the [package and integration checks](../CONTRIBUTING.md#verification)
-on the exact sources to be tagged. Check the [public import](../tests/tpublic.nim)
-and [minimal adapter](../tests/tcontract.nim) separately. The
-[three-format test](../tests/integration/positional/reading.nim) verifies
-that one model can move between named and positional formats without a
-format-specific dependency in the core. Review [compiler exceptions](compiler.md)
-before changing the pin.
+Run `tools/ci.sh test`, `tools/ci.sh docs`, `tools/ci.sh integration`,
+`tools/ci.sh candidate`, and `tools/ci.sh pnak` on the exact candidate SHAs
+before tagging. Check [tpublic](../tests/tpublic.nim), [tcontract](../tests/tcontract.nim),
+[tprotocol4](../tests/tprotocol4.nim), and the [three-format tests](../tests/integration/positional/reading.nim).
+Review [compiler exceptions](compiler.md) before changing the Nimony pin.
 
 Keep the tested commits reachable when merging coordinated changes.
 If merging rewrites a commit, refresh the corresponding workflow pins and
