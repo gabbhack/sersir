@@ -9,7 +9,7 @@ usage() {
 usage:
   candidate.sh record <manifest> <sersir> <json> <msgpack> <postcard>
   candidate.sh observe-main <manifest> <sersir> <json> <msgpack> <postcard>
-  candidate.sh check <manifest> <sersir> <json> <msgpack> <postcard> [--check-manifests]
+  candidate.sh check <manifest> <sersir> <json> <msgpack> <postcard> [--check-manifests] [--check-core-ci]
   candidate.sh selftest <sersir> <json> <msgpack> <postcard>
 EOF
   exit 2
@@ -58,10 +58,10 @@ write_manifest() {
   proto=$(protocol_version_of "$core")
 
   if [[ $mode == candidate ]]; then
-    require_clean_repo sersir "$core"
-    require_clean_repo sersir_json "$json"
-    require_clean_repo sersir_msgpack "$mp"
-    require_clean_repo sersir_postcard "$pc"
+    require_clean_repo sersir "$core" || return 1
+    require_clean_repo sersir_json "$json" || return 1
+    require_clean_repo sersir_msgpack "$mp" || return 1
+    require_clean_repo sersir_postcard "$pc" || return 1
   fi
 
   mkdir -p "$(dirname "$out")"
@@ -109,14 +109,25 @@ extract_nimble_core_sha() {
 }
 
 cmd_check() {
-  local manifest=$1 core=$2 json=$3 mp=$4 pc=$5 check_manifests=${6:-}
+  local manifest=$1 core=$2 json=$3 mp=$4 pc=$5
+  shift 5
+  local check_manifests=0 check_core_ci=0
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --check-manifests) check_manifests=1 ;;
+      --check-core-ci) check_core_ci=1 ;;
+      *) echo "candidate: unknown option: $1" >&2; return 2 ;;
+    esac
+    shift
+  done
+
   if [[ ! -f $manifest ]]; then
     echo "candidate: manifest not found: $manifest" >&2
     return 1
   fi
 
   local MODE='' PROTOCOL_VERSION='' NIMONY_TRACK='' NIMONY_SHA=''
-  local SERSIR_SHA='' SERSIR_JSON_SHA='' SERSIR_MSGPACK_SHA='' SERSIR_POSTCARD_SHA=''
+  local SERSIR_SHA='' SERSIR_CORE_SHA='' SERSIR_JSON_SHA='' SERSIR_MSGPACK_SHA='' SERSIR_POSTCARD_SHA=''
   # shellcheck disable=SC1090
   source "$manifest"
 
@@ -158,17 +169,38 @@ cmd_check() {
   check_sha_match sersir_msgpack "$SERSIR_MSGPACK_SHA" "$(git -C "$mp" rev-parse HEAD)" || return 1
   check_sha_match sersir_postcard "$SERSIR_POSTCARD_SHA" "$(git -C "$pc" rev-parse HEAD)" || return 1
 
-  if [[ $check_manifests == --check-manifests ]]; then
+  # Acyclic release pin verification:
+  # - Stage A (--check-manifests): all 3 adapters (*.nimble & ci.yml) pin expected core SHA
+  #   (${SERSIR_CORE_SHA:-$SERSIR_SHA}).
+  # - Stage B (--check-core-ci): sersir/.github/workflows/ci.yml pins the 3 adapter SHAs.
+  # - Combined (--check-manifests --check-core-ci): SERSIR_CORE_SHA is the frozen core commit
+  #   pinned by adapters and SERSIR_SHA is its CI-only pin-refresh descendant (only ci.yml changed).
+  if [[ $check_manifests -eq 1 ]]; then
+    local expected_core_pin=${SERSIR_CORE_SHA:-$SERSIR_SHA}
+    if [[ $expected_core_pin != "$SERSIR_SHA" ]]; then
+      if ! git -C "$core" merge-base --is-ancestor "$expected_core_pin" "$SERSIR_SHA"; then
+        echo "candidate: SERSIR_CORE_SHA is not an ancestor of SERSIR_SHA: expected=$expected_core_pin actual=$SERSIR_SHA" >&2
+        return 1
+      fi
+      local changed_files
+      changed_files=$(git -C "$core" diff --name-only "$expected_core_pin" "$SERSIR_SHA")
+      if [[ $changed_files != ".github/workflows/ci.yml" ]]; then
+        echo "candidate: core CI bump changed non-CI files ($changed_files) between $expected_core_pin and $SERSIR_SHA" >&2
+        return 1
+      fi
+    fi
+    for pair in "sersir_json:$json" "sersir_msgpack:$mp" "sersir_postcard:$pc"; do
+      local name=${pair%%:*} repo=${pair#*:}
+      check_sha_match "$name/ci.yml->sersir" "$expected_core_pin" "$(extract_workflow_ref "$repo/.github/workflows/ci.yml" "gabbhack/sersir")" || return 1
+      check_sha_match "$name/$name.nimble->sersir" "$expected_core_pin" "$(extract_nimble_core_sha "$repo/$name.nimble")" || return 1
+    done
+  fi
+
+  if [[ $check_core_ci -eq 1 ]]; then
     local core_ci="$core/.github/workflows/ci.yml"
     check_sha_match "sersir/ci.yml->sersir_json" "$SERSIR_JSON_SHA" "$(extract_workflow_ref "$core_ci" "gabbhack/sersir_json")" || return 1
     check_sha_match "sersir/ci.yml->sersir_msgpack" "$SERSIR_MSGPACK_SHA" "$(extract_workflow_ref "$core_ci" "gabbhack/sersir_msgpack")" || return 1
     check_sha_match "sersir/ci.yml->sersir_postcard" "$SERSIR_POSTCARD_SHA" "$(extract_workflow_ref "$core_ci" "gabbhack/sersir_postcard")" || return 1
-
-    for pair in "sersir_json:$json" "sersir_msgpack:$mp" "sersir_postcard:$pc"; do
-      local name=${pair%%:*} repo=${pair#*:}
-      check_sha_match "$name/ci.yml->sersir" "$SERSIR_SHA" "$(extract_workflow_ref "$repo/.github/workflows/ci.yml" "gabbhack/sersir")" || return 1
-      check_sha_match "$name/$name.nimble->sersir" "$SERSIR_SHA" "$(extract_nimble_core_sha "$repo/$name.nimble")" || return 1
-    done
   fi
 
   echo "candidate OK: protocol=$PROTOCOL_VERSION nimony=$NIMONY_SHA sersir=$SERSIR_SHA json=$SERSIR_JSON_SHA msgpack=$SERSIR_MSGPACK_SHA postcard=$SERSIR_POSTCARD_SHA"
@@ -215,7 +247,8 @@ cmd_selftest() {
   grep -Fq "expected=$orig_json actual=$alt_json" "$tmp/a107.log"
   echo "selftest A107 (same-src different-commit repo) blocked: $(cat "$tmp/a107.log")"
 
-  # A107 manifest pins: verify --check-manifests accepts aligned pins and rejects same-src mismatch.
+  # A107 acyclic release pins:
+  # Stage A (positive): all 3 adapters pin frozen core SHA -> --check-manifests MUST PASS.
   for pair in "core:$core" "json:$json" "mp:$mp" "pc:$pc"; do
     git clone -q "${pair#*:}" "$tmp/m_${pair%%:*}"
   done
@@ -228,6 +261,26 @@ cmd_selftest() {
     git -C "$dir" add "$pkg.nimble" .github/workflows/ci.yml
     git -C "$dir" commit -q -m "Обновить пины ядра для проверки S16"
   done
+  write_manifest candidate "$tmp/stageA.env" "$tmp/m_core" "$tmp/m_json" "$tmp/m_mp" "$tmp/m_pc"
+  cmd_check "$tmp/stageA.env" "$tmp/m_core" "$tmp/m_json" "$tmp/m_mp" "$tmp/m_pc" --check-manifests
+  echo "selftest A107 (Stage A aligned adapter manifests) PASSED"
+
+  # Stage A (negative): drift one adapter's .nimble to a same-src different core commit -> MUST FAIL.
+  git clone -q "$tmp/m_json" "$tmp/m_json_drift"
+  local fake_core_sha="1111111111111111111111111111111111111111"
+  sed -i "s|sersir#[a-f0-9]\{40\}|sersir#$fake_core_sha|g" "$tmp/m_json_drift/sersir_json.nimble"
+  git -C "$tmp/m_json_drift" add sersir_json.nimble
+  git -C "$tmp/m_json_drift" commit -q -m "Исказить пин ядра в nimble для проверки S16"
+  write_manifest candidate "$tmp/stageA_drift.env" "$tmp/m_core" "$tmp/m_json_drift" "$tmp/m_mp" "$tmp/m_pc"
+  if cmd_check "$tmp/stageA_drift.env" "$tmp/m_core" "$tmp/m_json_drift" "$tmp/m_mp" "$tmp/m_pc" --check-manifests > "$tmp/m_nimble_bad.log" 2>&1; then
+    echo "selftest FAIL: drifted nimble pin was accepted" >&2
+    return 1
+  fi
+  grep -Fq "expected=$mc_sha actual=$fake_core_sha" "$tmp/m_nimble_bad.log"
+  echo "selftest A107 (drifted nimble pin) blocked: $(cat "$tmp/m_nimble_bad.log")"
+
+  # Stage B (positive): CI-only bump commit on sersir pinning the 3 adapter SHAs ->
+  # --check-manifests --check-core-ci with SERSIR_CORE_SHA=$mc_sha MUST PASS!
   mj_sha=$(git -C "$tmp/m_json" rev-parse HEAD)
   mm_sha=$(git -C "$tmp/m_mp" rev-parse HEAD)
   mp_sha=$(git -C "$tmp/m_pc" rev-parse HEAD)
@@ -235,34 +288,30 @@ cmd_selftest() {
   sed -i "/repository: gabbhack\/sersir_msgpack$/{n;s/ref: [a-f0-9]\{40\}/ref: $mm_sha/;}" "$tmp/m_core/.github/workflows/ci.yml"
   sed -i "/repository: gabbhack\/sersir_postcard$/{n;s/ref: [a-f0-9]\{40\}/ref: $mp_sha/;}" "$tmp/m_core/.github/workflows/ci.yml"
   git -C "$tmp/m_core" add .github/workflows/ci.yml
-  git -C "$tmp/m_core" commit -q -m "Обновить пины адаптеров для проверки S16"
-  # Re-pin adapters to final m_core HEAD after m_core ci.yml update (simulating final release)
-  # Here we test exact manifest check by aligning m_core SHA in a clean second pass:
-  local final_core
-  final_core=$(git -C "$tmp/m_core" rev-parse HEAD)
-  for pair in "json:sersir_json" "mp:sersir_msgpack" "pc:sersir_postcard"; do
-    local dir="$tmp/m_${pair%%:*}" pkg="${pair#*:}"
-    sed -i "s|sersir#[a-f0-9]\{40\}|sersir#$final_core|g" "$dir/$pkg.nimble"
-    sed -i "/repository: gabbhack\/sersir$/{n;s/ref: [a-f0-9]\{40\}/ref: $final_core/;}" "$dir/.github/workflows/ci.yml"
-    git -C "$dir" add "$pkg.nimble" .github/workflows/ci.yml
-    git -C "$dir" commit -q -m "Синхронизировать пины ядра"
-  done
-  # Now m_core ci.yml still points to previous mj_sha -> --check-manifests MUST reject with expected/actual!
-  write_manifest candidate "$tmp/m_cand.env" "$tmp/m_core" "$tmp/m_json" "$tmp/m_mp" "$tmp/m_pc"
+  git -C "$tmp/m_core" commit -q -m "Обновить пины адаптеров в ci.yml для проверки S16"
+  write_manifest candidate "$tmp/stageB.env" "$tmp/m_core" "$tmp/m_json" "$tmp/m_mp" "$tmp/m_pc"
+  echo "SERSIR_CORE_SHA=$mc_sha" >> "$tmp/stageB.env"
+  cmd_check "$tmp/stageB.env" "$tmp/m_core" "$tmp/m_json" "$tmp/m_mp" "$tmp/m_pc" --check-manifests --check-core-ci
+  echo "selftest A107 (Stage B CI-only bump + adapter manifests) PASSED"
+
+  # Stage B (negative): add an empty same-src commit to m_json so sersir/ci.yml drifts -> MUST FAIL.
+  git -C "$tmp/m_json" commit --allow-empty -q -m "Фиктивный коммит адаптера с тем же src"
   local new_mj
   new_mj=$(git -C "$tmp/m_json" rev-parse HEAD)
-  if cmd_check "$tmp/m_cand.env" "$tmp/m_core" "$tmp/m_json" "$tmp/m_mp" "$tmp/m_pc" --check-manifests > "$tmp/m_bad.log" 2>&1; then
-    echo "selftest FAIL: drifted ci.yml pin was accepted" >&2
+  write_manifest candidate "$tmp/stageB_drift.env" "$tmp/m_core" "$tmp/m_json" "$tmp/m_mp" "$tmp/m_pc"
+  echo "SERSIR_CORE_SHA=$mc_sha" >> "$tmp/stageB_drift.env"
+  if cmd_check "$tmp/stageB_drift.env" "$tmp/m_core" "$tmp/m_json" "$tmp/m_mp" "$tmp/m_pc" --check-core-ci > "$tmp/m_ci_bad.log" 2>&1; then
+    echo "selftest FAIL: drifted sersir/ci.yml pin was accepted" >&2
     return 1
   fi
-  grep -Fq "expected=$new_mj actual=$mj_sha" "$tmp/m_bad.log"
-  echo "selftest A107 (drifted ci.yml pin) blocked: $(cat "$tmp/m_bad.log")"
+  grep -Fq "expected=$new_mj actual=$mj_sha" "$tmp/m_ci_bad.log"
+  echo "selftest A107 (drifted sersir/ci.yml pin) blocked: $(cat "$tmp/m_ci_bad.log")"
 
   # Verify original 4 repos had zero mutations throughout selftest (A41).
-  require_clean_repo sersir "$core"
-  require_clean_repo sersir_json "$json"
-  require_clean_repo sersir_msgpack "$mp"
-  require_clean_repo sersir_postcard "$pc"
+  require_clean_repo sersir "$core" || return 1
+  require_clean_repo sersir_json "$json" || return 1
+  require_clean_repo sersir_msgpack "$mp" || return 1
+  require_clean_repo sersir_postcard "$pc" || return 1
   echo "S16 candidate selftest PASSED (A41, A107)"
 }
 
@@ -276,8 +325,9 @@ case ${1:-} in
     write_manifest observe-main "$2" "$3" "$4" "$5" "$6"
     ;;
   check)
-    [[ $# -eq 6 || $# -eq 7 ]] || usage
-    cmd_check "$2" "$3" "$4" "$5" "$6" "${7:-}"
+    [[ $# -ge 6 && $# -le 8 ]] || usage
+    shift
+    cmd_check "$@"
     ;;
   selftest)
     [[ $# -eq 5 ]] || usage
