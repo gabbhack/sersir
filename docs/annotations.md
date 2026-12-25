@@ -230,49 +230,42 @@ fail. A default never recovers from malformed input or replaces an explicit
 `null`. Pair conditional omission with a read default when needed. A private
 field is not a secret unless you exclude it.
 
-A value is an expression, not a factory declaration. Use `limit` for a
-constant and `make()` or `make[int]()` for a function. No implicit type
-argument or call is inserted. Only a missing or excluded field evaluates
-its default. For a heterogeneous record, put specialized defaults on fields.
+`defaultValue` accepts either no argument (implicit `system.default(T)`), a
+literal, a named constant, or a simple enum member of a compatible type
+(including an enum type alias such as `Choice.hard` or a module-qualified
+constant/enum member such as `m.Limit` / `m.Mode.hard`). Expressions such as
+`a + b`, calls with arguments, constructors, and lambdas are rejected with the
+pragma location and a hint to extract a zero-argument function.
 
-`defaultValue` accepts literals, names, parentheses, calls (including named
-arguments), prefix and infix operators, constructors, tuples, array literals
-and selectors such as `settings.n`, `Mode.hard` and `State.Start(n: 4)`.
-An enum or sum type alias can select a member of its underlying type.
-A selector cannot stand for a call to a client function.
+Use `defaultWith(make)` or `defaultWith(m.make[T])` to call a named
+zero-argument factory in the declaring module once when restoring a missing or
+excluded field. `defaultWith` is mutually exclusive with `defaultValue` on the
+same declaration, and rejects type constructors, calls, operators, and lambdas.
+Only a missing or excluded field evaluates its default. For a heterogeneous
+record, put defaults on fields.
 
-Names resolve in the declaring module, then `system`, then `std/opt`.
-Grouping a callee does not change lookup. A value named after the file
-cannot supply an extra argument. `Point()`, `Key(7)` and `Id[int](12)`
-construct or convert; `pick[int](12)` calls a specialized routine. A
-proc-valued `let` or `var` in the model shadows imported routines. This
-also applies to prefix and infix operators. Normal synchronization rules
-for globals still apply. See [lookup tests](../tests/tlookup.nim).
-
-A model-local name shadows the library overloads by that name, even if a
-library overload would be a closer type match. Use e.g. `system.default(T)`
-for the built-in version. Keep complex expressions in an exported factory
-beside the model. See [priority cases](../tests/tpriority.nim).
+Names in `defaultValue`, `defaultWith`, and hooks resolve in the declaring
+module (never the client), with `system` and `std/opt` available for type
+arguments. A value named after the file cannot supply an extra argument.
+A model-local proc variable shadows imported routines. Normal synchronization
+rules for globals still apply. See [lookup tests](../tests/tlookup.nim) and
+[default tests](../tests/tdefaults.nim).
 
 An implicit default (`defaultValue` without arguments, `skipped`, or
-`skipDeserializing`) always uses `system.default(T)`. Write `default(bool)`
-explicitly to request a model-local overload.
+`skipDeserializing`) always uses `system.default(T)` — closed against client
+`default` overloads. To call a model-local `default` or factory, extract a
+zero-argument function and use `defaultWith(make)`.
 
 **Nested defaults:** Nimony fills omitted object fields at the construction
 site. Even `system.default(Inner)` and `Inner()` can pick a client's
 `default(bool)` for `Inner.flag`. This also affects bare `defaultValue`
 on an `Inner` field. To fix construction in the model module, define
 `func makeInner*(): Inner = default(Inner)` there and use
-`defaultValue: makeInner()`. Use a non-generic function, not a template.
+`defaultWith(makeInner)`. Use a non-generic function, not a template.
 See the [model factory](../tests/callowner.nim) and [client test](../tests/tcallscope.nim).
 
-An inherited field keeps its declaring module. A parameter in `f(N = N)`
-replaces the value, not the label. See [local](../tests/tdefaultlocal.nim)
-and [type-only](../tests/tdefaultscope.nim) calls.
-
-For indexing, control flow, method syntax or other imports, put the expression
-in a function beside the model and use `defaultValue: makeDefault()`.
-See [default tests](../tests/tdefaults.nim).
+An inherited field keeps its declaring module. See [local](../tests/tdefaultlocal.nim),
+[type-only](../tests/tdefaultscope.nim), and [S10 binding](../tests/ts10binding.nim) tests.
 
 ## Unknown keys
 

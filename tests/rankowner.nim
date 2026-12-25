@@ -20,27 +20,40 @@ func `-`*[T](x: T; y: int8): uint8 = 84'u8
 func direct*(): int = 1 + 2
 func directNamed*(): int = min(x = 1, y = 2)
 
+func makeOne*(): int = len(x = [2, 3])
+func makeOption*(): Opt[int] = some(v = 1)
+func makeExpanded*(): int = 1 * 2
+func makeConstrained*(): int = 6 div 3
+func makeOptional*(): int = max(1, 2)
+func makeThree*(): int = clamp(b = 3, x = 2, a = 1)
+func makeFour*(): int = max(1, 2, 3, 4)
+func makeNamed*(): int = system.min(x = 1, y = 2)
+func makeSpecialized*(): int = system.min[int](1, 2)
+func makeAmbiguous*(): uint8 = 5'u8 - 2
+func makePositional*(): int = get(opt.some(1), 2)
+func makeSharedNamed*(): int = get(default = 2, o = opt.some(1))
+func makeWrapped*(): int = int(5'u8 - 2)
+func makeUnsupported*(): int = int(len(s = "abc"))
+
 type
   Ranked* {.serde.} = object
-    zero* {.defaultValue: none[int]().}: Opt[int]
-    one* {.defaultValue: len(x = [2, 3]).}: int
-    option* {.defaultValue: some(v = 1).}: Opt[int]
-    independent* {.defaultValue: 1 + 2.}: int
-    expanded* {.defaultValue: 1 * 2.}: int
-    constrained* {.defaultValue: 6 div 3.}: int
-    optional* {.defaultValue: max(1, 2).}: int
-    three* {.defaultValue: clamp(b = 3, x = 2, a = 1).}: int
-    four* {.defaultValue: max(1, 2, 3, 4).}: int
-    # Dropping labels lets the unrelated min(a, b) win the probe.
-    named* {.defaultValue: system.min(x = 1, y = 2).}: int
-    specialized* {.defaultValue: system.min[int](1, 2).}: int
+    zero* {.defaultWith(none[int]).}: Opt[int]
+    one* {.defaultWith(makeOne).}: int
+    option* {.defaultWith(makeOption).}: Opt[int]
+    independent* {.defaultWith(direct).}: int
+    expanded* {.defaultWith(makeExpanded).}: int
+    constrained* {.defaultWith(makeConstrained).}: int
+    optional* {.defaultWith(makeOptional).}: int
+    three* {.defaultWith(makeThree).}: int
+    four* {.defaultWith(makeFour).}: int
+    named* {.defaultWith(makeNamed).}: int
+    specialized* {.defaultWith(makeSpecialized).}: int
   Competing* {.serde.} = object
-    # The local operation wins over the builtin at both call sites.
-    ambiguous* {.defaultValue: 5'u8 - 2.}: uint8
+    ambiguous* {.defaultWith(makeAmbiguous).}: uint8
   Shared* {.serde.} = object
-    positional* {.defaultValue: get(opt.some(1), 2).}: int
-    named* {.defaultValue: get(default = 2, o = opt.some(1)).}: int
+    positional* {.defaultWith(makePositional).}: int
+    named* {.defaultWith(makeSharedNamed).}: int
   Wrapped* {.serde.} = object
-    value* {.defaultValue: int(5'u8 - 2).}: int
+    value* {.defaultWith(makeWrapped).}: int
   Unsupported* {.serde.} = object
-    value* {.defaultValue: int(len(s = "abc")).}: int
+    value* {.defaultWith(makeUnsupported).}: int

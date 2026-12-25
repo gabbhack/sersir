@@ -42,10 +42,11 @@ new wire format. Model entry points stay the same. In hand-written adapters:
    See [key matching](design.md#generated-key-dispatch) for all cases.
 3. Pass live readers and writers as `var`, never as snapshots. Use one fresh
    reader per attempt and a separate output buffer for `*Into`.
-4. Check [annotation binding](annotations.md#hooks). Write factory calls
-   explicitly, e.g. `defaultValue: initial[int]()`. Qualify `system.default`
-   when a model defines its own `default`. Supply `deserializeWith(read[int])`
-   for an explicit specialization: the generated call takes just the reader.
+4. Check [annotation binding](annotations.md#hooks). Keep `defaultValue` to
+   bare default, literals, named constants, or simple enum members; use
+   `defaultWith(initial[int])` for zero-argument factories. Supply
+   `deserializeWith(read[int])` for an explicit specialization: the generated
+   call takes just the reader.
 5. Check `SersirProtocolVersion == 3` and run the [adapter suite](conformance.md).
    Keep wire fixtures for signedness, optional values and native bytes.
 
