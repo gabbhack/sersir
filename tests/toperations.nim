@@ -77,7 +77,7 @@ try:
   same(must(encode(w, value)), @[0'u8, 41, 42])
 except SerdeFailure as failure: panic diagnostic(failure).message
 var ambiguous = script(@["b", "c"], @[1, 2])
-failure(rejected(decode(ambiguous, Shape)), invalidValue, "")
+failure(rejected(decode(ambiguous, Shape)), invalidValue, "/c")
 var wrong = script(@["unknown"], @[])
 failure(rejected(decode(wrong, Sum)), invalidValue, "/unknown")
 var tagged = script(@["Two"], @[])
