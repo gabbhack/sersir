@@ -161,6 +161,10 @@ template ssWriteBody*[T, A](model: typedesc[(T, )]; site: static[string]; contex
 template ssReadBody*[T, A](model: typedesc[(T, )]; site: static[string]; context: typedesc[CodecSite[T]];
     operands: (A, T); adapterType: typedesc[(A, )])
     {.plugin: "derivecodec".}
+template ssReadBodyWith*[T, A](model: typedesc[(T, )]; site: static[string]; hints: static[string];
+    context: typedesc[CodecSite[T]]; operands: (A, T); adapterType: typedesc[(A, )])
+    {.plugin: "derivecodec".}
+template ssPlanDump*[T](model: typedesc[(T, )]; hints: static[string] = ""): string {.plugin: "derivecodec".}
 template ssHasMarker*(candidate: typed; marker: untyped): bool {.plugin: "derivecodec".}
 template ssCheckBinding*(owner, label: static[string]; candidate: typed; head: varargs[typed])
     {.plugin: "derivecodec".}

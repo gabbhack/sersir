@@ -51,7 +51,8 @@ type
     flatten: bool
     generic, instance: NifCursor
     depth*: int
-    renameWrite, renameRead, privateWrite, privateRead, reading: bool
+    renameWrite, renameRead, privateWrite, privateRead: bool
+    reading*: bool
     aliases: seq[string]
     noWrite*, noRead*: bool
     missing*: MissingPolicy
@@ -97,10 +98,13 @@ type
   EnumMember* = object
     sym*: NifCursor
     name*, wire*: string
+  SchemaMode* = enum
+    PairedMode, WriteOnlyMode, ReadOnlyMode
   Schema* = object
     model*: NifCursor
     location*: LineInfo
     name*: string
+    mode*: SchemaMode
     opts*: Options
     layouts*: Pool[LayoutId, Layout]
     participant*: FieldId
@@ -772,12 +776,12 @@ proc checkConverted(body: NifCursor; opts: Options) {.raises: SchemaError.} =
     for child in body.children: checkConverted(child, opts)
 
 proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
-              origin, direction, site: string): Schema {.raises: SchemaError.} =
+              origin, direction, site: string; mode = PairedMode): Schema {.raises: SchemaError.} =
   # The compiler already instantiated each base, including constrained and
   # static parameters. Visit the base first to preserve positional order.
   if hierarchy.len == 0: bad(model, "empty model hierarchy")
   let registration = if site == "": hierarchy[0].sourceModule else: site
-  result = Schema(model: model, location: hierarchy[0].name.info, name: spelling(hierarchy[0].name))
+  result = Schema(model: model, location: hierarchy[0].name.info, name: spelling(hierarchy[0].name), mode: mode)
   let ctx = Context(declarations: declarations, origin: origin, direction: direction, registration: registration)
   let parts = ctx.parts(hierarchy)
   if parts.len == 0: bad(model, "empty model layout")
