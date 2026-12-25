@@ -73,10 +73,3 @@ fails(Adjacent, script(@["k", "other"], @[], @["Text"]), unknownField, "/other")
 fails(Adjacent, script(@["k", "a/b~"], @[], @["Text"]), missingField, "/a~1b~0/text")
 fails(Adjacent, script(@["k", "a/b~", "extra"], @[], @["Done"]), unknownField, "/a~1b~0/extra")
 fails(Bare, script(@["width", "h"], @[1, 2]), invalidValue, "")
-fails(Bare, reader([]), unsupportedValue, "")
-fails(Adjacent, reader([]), unsupportedValue, "")
-fails(Internal[int], reader([]), unsupportedValue, "")
-var positional: PackedWriter
-assert rejected(encode(positional, tall)).kind == unsupportedValue
-assert rejected(encode(positional, text)).kind == unsupportedValue
-assert rejected(encode(positional, circle)).kind == unsupportedValue

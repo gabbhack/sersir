@@ -31,16 +31,16 @@ proc same*(actual, expected: seq[string]) = assert actual == expected
 proc failure*(e: SerdeError; kind: ErrorKind; path: string) =
   assert e.kind == kind and e.path == path, e.message
 
-proc lookup*(d: var Named; index: RecordPosition; names: openArray[string]): KnownKey =
+proc lookup*(d: var Named; index: RecordPosition; names: openArray[string]; expected: SpellingHint;
+    plan: openArray[KeyPlanEntry]; canSkip: bool): MatchedField =
   case d.nextField(index, names.len)
-  of NoField(): result = KnownEnd()
+  of NameEnd(): result = MatchEnd()
   of ByName(key):
-    if key == "negative": return KnownHit(spelling: SpellingId(-1))
-    if key == "past": return KnownHit(spelling: SpellingId(names.len))
+    if key == "negative": return MatchHit(spelling: SpellingId(-1))
+    if key == "past": return MatchHit(spelling: SpellingId(names.len))
     if key == "second":
       assert int(index) == 1
-      return KnownHit(spelling: SpellingId(2)) # sorted spellings: old, x, y
+      return MatchHit(spelling: SpellingId(2)) # sorted spellings: old, x, y
     for i in 0 ..< names.len:
-      if names[i] == key: return KnownHit(spelling: SpellingId(i))
-    result = KnownUnknown(name: key)
-  of ByIndex(i): panic "unexpected positional key"
+      if names[i] == key: return MatchHit(spelling: SpellingId(i))
+    result = MatchUnknown(name: key)

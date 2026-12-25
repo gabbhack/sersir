@@ -138,7 +138,7 @@ assert rejected(decode(rhBad, HttpStatus)).kind == invalidValue
 var rhOrd = reader(encodeText("200"))
 assert rejected(decode(rhOrd, HttpStatus)).kind == invalidValue
 
-# Large enum (> 8 members) exercises binary-search path in plannedIndex.
+# Large enum (> 8 members) exercises binary-search path in matchKey.
 type
   Month = enum
     m01 = "jan", m02 = "feb", m03 = "mar", m04 = "apr",

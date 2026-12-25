@@ -44,7 +44,6 @@ proc generateEnumRead(dest: var NifBuilder; members: seq[EnumMember]; name, targ
   var anchor = ""
   ensureAnchor(anchor)
   let namesSym = genSym()
-  let planSym = genSym()
   let hitSym = genSym()
   dest.withTree StmtsS, info:
     dest.declareAnchor(anchor, info)
@@ -53,21 +52,16 @@ proc generateEnumRead(dest: var NifBuilder; members: seq[EnumMember]; name, targ
       dest.addEmptyNode3()
       dest.withTree BracketX, info:
         for e in entries: dest.addStrLit e.wire
-    dest.withTree ConstS, info:
-      dest.addSymDef planSym, info
-      dest.addEmptyNode3()
-      dest.withTree BracketX, info:
-        dest.addIntLit 0
     dest.withTree LetS, info:
       dest.addSymDef hitSym, info
       dest.addEmptyNode3()
       dest.withTree CallS, info:
         dest.withTree CchoiceX, info:
           dest.addAnchor(anchor, info)
-          dest.bindSym "plannedIndex"
+          dest.bindSym "matchKey"
         dest.addSymUse name, info
         dest.addSymUse namesSym, info
-        dest.addSymUse planSym, info
+        dest.bindSym "EmptyPlan"
     dest.withTree IfS, info:
       dest.withTree ElifU, info:
         dest.withTree NotX, info:

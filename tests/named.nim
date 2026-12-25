@@ -11,10 +11,10 @@ type
 
 func script*(keys: sink seq[string]; numbers: sink seq[int]; texts: sink seq[string] = @[]): Named =
   Named(keys: keys, numbers: numbers, texts: texts)
-proc namedFields*(d: Named) = discard
+func recordMode*(d: Named): NamedLayout = NamedLayout()
 proc openRecord*(d: var Named) = discard
-proc nextField*(d: var Named; index: RecordPosition; count: int): FieldKey =
-  if d.keyPos == d.keys.len: return NoField()
+proc nextField*(d: var Named; index: RecordPosition; count: int): NamedField =
+  if d.keyPos == d.keys.len: return NameEnd()
   result = ByName(name: d.keys[d.keyPos])
   inc d.keyPos
 proc closeRecord*(d: var Named) = discard
@@ -41,7 +41,7 @@ proc finishRead*(d: var Named) {.raises: SerdeFailure.} =
 type KeyWriter* = object
   frames: seq[tuple[width, index: int]]
   keys: seq[string]
-proc namedFields*(s: KeyWriter) = discard
+func recordMode*(s: KeyWriter): NamedLayout = NamedLayout()
 proc writeBool*(s: var KeyWriter; x: bool) = discard
 proc writeInt*(s: var KeyWriter; x: int64) = discard
 proc writeString*(s: var KeyWriter; x: string) = discard
