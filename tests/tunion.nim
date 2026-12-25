@@ -39,12 +39,12 @@ assert must(encode(nWriter, env)) == @["label", "word"]
 
 # Whole-model conversion on a union projects the whole value without field traversal.
 type
-  ProjectedWord {.union, serde(into(projectBits), fromWire(uint32, unprojectBits)).} = object
+  ProjectedWord {.union, serde(via(uint32)).} = object
     a: int32
     b: uint32
 
-func projectBits(x: ProjectedWord): uint32 = x.b
-func unprojectBits(bits: uint32): ProjectedWord = ProjectedWord(b: bits)
+func toWire(x: ProjectedWord; w: typedesc[uint32]): uint32 = x.b
+func fromWire(bits: uint32; t: typedesc[ProjectedWord]): ProjectedWord = ProjectedWord(b: bits)
 
 var convInput = reader([19'u8])
 let convVal = must(decode(convInput, ProjectedWord))

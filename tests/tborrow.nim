@@ -40,11 +40,13 @@ proc byteStart(bytes: openArray[byte]): uint {.raises: SerdeFailure.} =
   if bytes.len == 0: reject(invalidValue, "empty bytes")
   if bytes == [0'u8, 255]: return 1'u
   result = cast[uint](addr bytes[0])
-proc byteHook[D: Deserializer](d: var D): uint {.raises: SerdeFailure.} = d.readByteSlice(byteStart)
+type ByteHook = object
+proc deserialize[D: Deserializer](d: var D; t: typedesc[uint]; c: typedesc[ByteHook]): uint {.raises: SerdeFailure.} =
+  d.readByteSlice(byteStart)
 
 type
   ByteProbe {.deserialize.} = object
-    start {.deserializeWith(byteHook).}: uint
+    start {.with(ByteHook).}: uint
     id: int
 proc checkHooks() =
   let data = @[3'u8, 0, 128, 255, 7]

@@ -7,10 +7,12 @@ import std/strutils
 from std/opt import Opt
 
 type
+  OwnerOp = tuple[owner, file, op: string; info: LineInfo; query: QueryId]
   Bindings* = object
     client*: string
     anchor: string
     imports: seq[string]
+    opImports: seq[OwnerOp]
     prelude, addresses, checks: seq[NifCursor]
     queries: Pool[QueryId, NifCursor]
     receivers: Pool[ReceiverId, NifCursor]
@@ -138,17 +140,17 @@ proc checkBinding*(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   let label = arg.stringValue
   skip arg
   case owner
-  of "deserWith":
-    # The instance can belong to the caller. Check the module of the
-    # declaring type, not the module that emitted the specialization.
-    let codec = arg
-    let error = "unsupported deserWith expression on " & label & "; declare the codec type in the model module"
-    if codec.kind != Symbol: bad(codec, error)
-    skip arg
-    let modelModule = arg.stringValue
-    let decl = findDecl(defs, codec.symId)
-    if not decl.hasMore: return needTypes(codec.symId)
-    if decl.stmtKind != TypeS or decl.asTypeDecl.sourceModule != modelModule: bad(codec, error)
+  of "typeRef":
+    let error = "unsupported " & label & "; expected a type"
+    if arg.kind == Symbol:
+      if not defs.firstChild.hasMore:
+        var known = createTree()
+        known.bindSym "Opt"
+        return needTypes([arg.symId, snapshot(known).symId])
+      if not findTypeDecl(defs, arg.symId).hasMore:
+        bad(arg, error)
+    elif arg.typeKind == NoType:
+      bad(arg, error)
   of "defaultValue":
     let error = "unsupported defaultValue expression on " & label &
         "; use a literal, named constant, or enum member, or extract a zero-argument function and use defaultWith(...)"
@@ -252,15 +254,16 @@ proc reference(c: var Bindings; s: Scope; n: NifCursor; owner = ""; callable = f
   refNode.openTree("ssRef", n.info)
   let name = if n.kind == Ident: n.identText else: renderNode(n.firstChild)
   refNode.addSubtree n
-  let message = if s.role == "deserWith" and name in ["serialize", "deserialize"]: s.role & " " & name else: s.role &
-      "(" & name & ")"
+  let message = s.role & "(" & name & ")"
   refNode.addStrLit message & " on " & s.label
+  let looseType = s.role in ["with", "via"] and not callable
   # A reference carries the diagnostic and one or more lookup groups.
   # Within a group, try the next spelling only if the previous one failed.
   for id in [s.owner, systemModule(), optModule()]:
     if owner != "" and id != owner: continue
     let module = if id == s.owner: s.module elif id == systemModule(): "system" else: alias(id)
-    refNode.addStrLit id
+    let tag = if looseType and id == s.owner: "*" & id else: id
+    refNode.addStrLit tag
     refNode.addStrLit module
     refNode.addIntLit int(c.request(module, n, callable and module == alias(s.owner)))
     # The self-module may be shadowed (e.g. const settings in settings.nim).
@@ -318,6 +321,16 @@ proc typeArg(c: var Bindings; node: NifCursor; s: Scope): NifCursor =
       tree.closeTree()
       return snapshot(tree)
     if not dot.obj.isProvider: return unsupported(n, s)
+    if s.role in ["with", "via"] and s.owner == c.client:
+      var refNode = createTree()
+      refNode.openTree("ssRef", n.info)
+      refNode.addSubtree n
+      refNode.addStrLit s.role & "(" & renderNode(n) & ") on " & s.label
+      refNode.addStrLit "*" & s.owner
+      refNode.addStrLit ""
+      refNode.addIntLit int(c.request("", n))
+      refNode.closeTree()
+      return snapshot(refNode)
     tree.withTree DotX, n.info:
       tree.addSubtree c.reference(s, dot.obj, s.owner)
       tree.addSubtree dot.field
@@ -374,6 +387,12 @@ proc bindBody*(dest: var NifBuilder; c: Bindings; body: NifCursor) =
           dest.withTree ElifU, body.info:
             dest.withTree FalseX, body.info: discard
             dest.withTree StmtsS, body.info:
+              for op in c.opImports:
+                dest.openTree("ssOwnerOp", op.info)
+                dest.addStrLit op.file
+                dest.addStrLit op.op
+                dest.addIntLit int(op.query)
+                dest.closeTree()
               for check in c.checks: dest.addSubtree check
               dest.addSubtree body
         dest.withTree StmtsS, body.info:
@@ -429,23 +448,32 @@ proc candidates(a: Answers; n: NifCursor; call: bool): Candidates =
   # Filter by semantic module ID, even on the self-lookup fallback.
   # Local callables shadow imported overloads.
   while arg.hasMore:
-    let owner = arg.stringValue
+    let rawOwner = arg.stringValue
+    let allowImported = rawOwner.startsWith("*")
+    let owner = if allowImported: rawOwner[1 .. ^1] else: rawOwner
     skip arg
     var module = arg.stringValue
     skip arg
     # Each source reference has its own queries, even for identical names.
     if first: result.key = QueryId(arg.intValue)
     let start = result.syms.len
+    var fallback: seq[NifCursor] = @[]
     while arg.hasMore and arg.kind == IntLit:
       let head = a.names[QueryId(arg.intValue)]
       skip arg
       if result.syms.len != start: continue
       if head.exprKind in {OchoiceX, CchoiceX}:
         for sym in head.children:
-          if sym.kind == Symbol and moduleId(sym.symText) == owner: result.syms.add sym
-      elif head.kind == Symbol and moduleId(head.symText) == owner: result.syms.add head
+          if sym.kind == Symbol:
+            if moduleId(sym.symText) == owner: result.syms.add sym
+            elif allowImported: fallback.add sym
+      elif head.kind == Symbol:
+        if moduleId(head.symText) == owner: result.syms.add head
+        elif allowImported: fallback.add head
       if result.syms.len > start and start == 0: result.module = module
       module = ""
+    if result.syms.len == start and fallback.len > 0:
+      for sym in fallback: result.syms.add sym
     if result.syms.len > 0 and (not call or first): break
     first = false
 
@@ -575,6 +603,82 @@ proc replace(dest: var NifBuilder; a: var Answers; n: NifCursor; call = false) =
     if head.kind == TagLit and head.tagText in ["ssRef", "ssDot"]:
       dest.bindCall(a, n, head)
       return
+    if head.kind == TagLit and head.tagText == "ssWithOp":
+      # Prefer owner's serialize/deserialize when the codec tag belongs to the model owner,
+      # so client generic catch-alls cannot hijack an owner-declared codec.
+      var hArg = head.firstChild
+      let opName = hArg.stringValue
+      skip hArg
+      let owner = hArg.stringValue
+      skip hArg
+      let qid = QueryId(hArg.intValue)
+      let call = a.bindArgs(n)
+      var codecNode = default(NifCursor)
+      for p in call.params.children: codecNode = p
+      var codecSym = codecNode
+      while codecSym.exprKind == AtX: codecSym = codecSym.firstChild
+      var ownerOwned = false
+      if codecSym.kind == Symbol:
+        var cur = codecSym
+        var seenAlias: seq[SymId] = @[]
+        while cur.kind == Symbol and cur.symId notin seenAlias:
+          seenAlias.add cur.symId
+          if moduleId(cur.symText) == owner:
+            ownerOwned = true
+            break
+          if not a.declarations.firstChild.hasMore:
+            if cur.symId notin a.requested: a.requested.add cur.symId
+            return
+          let declNode = findTypeDecl(a.declarations, cur.symId)
+          if not declNode.hasMore:
+            if cur.symId notin a.requested: a.requested.add cur.symId
+            return
+          let td = declNode.asTypeDecl
+          if td.sourceModule == owner:
+            ownerOwned = true
+            break
+          if td.body.kind == Symbol:
+            cur = td.body
+          else:
+            break
+      var syms: seq[NifCursor] = @[]
+      if ownerOwned:
+        let found = a.names[qid]
+        if found.exprKind in {OchoiceX, CchoiceX}:
+          for s in found.children:
+            if s.kind == Symbol and moduleId(s.symText) == owner: syms.add s
+        elif found.kind == Symbol and moduleId(found.symText) == owner: syms.add found
+      if syms.len > 0:
+        var choice = createTree()
+        choice.withTree CchoiceX, head.info:
+          choice.addAnchor(a.anchor, head.info)
+          for s in syms: choice.addSubtree s
+        dest.emit(call, snapshot(choice))
+      else:
+        var ident = createTree()
+        ident.addIdent opName
+        dest.emit(call, snapshot(ident))
+      return
+  if n.tagText == "ssOwnerOp":
+    var arg = n.firstChild
+    let file = arg.stringValue
+    skip arg
+    let op = arg.stringValue
+    skip arg
+    let head = a.names[QueryId(arg.intValue)]
+    var found = head.kind == Symbol
+    if not found and head.exprKind in {OchoiceX, CchoiceX}:
+      for sym in head.children:
+        if sym.kind == Symbol:
+          found = true
+          break
+    if found:
+      dest.withTree FromimportS, n.info:
+        dest.addStrLit file
+        dest.addIdent op
+    else:
+      dest.withTree StmtsS, n.info: discard
+    return
   if n.tagText == "ssDot":
     let value = a.dot(n)
     dest.replace(a, value, call)
@@ -639,9 +743,6 @@ proc resolveExpr*(input, defs: NifCursor): NifBuilder =
 
 proc hook*(c: var Bindings; node: NifCursor; opts: Options; role: string): NifCursor =
   let n = node.ungroup
-  if role == "deserWith" and n.kind == Symbol:
-    c.checks.verify(c.anchor, n, "deserWith", opts.label, opts.source)
-    return n
   let s = c.scope(n, opts, role)
   let head = if n.exprKind == AtX: n.firstChild.ungroup else: n
   if head.isName: result = c.reference(s, head, s.owner, callable = true)
@@ -665,10 +766,46 @@ proc hook*(c: var Bindings; node: NifCursor; opts: Options; role: string): NifCu
     result = snapshot(app)
     c.checks.verify(c.anchor, result, "[]", role & " on " & s.label)
 
-proc wireType*(c: var Bindings; opts: Options): NifCursor =
-  let s = c.scope(opts.input.hook, opts, "wire type")
-  discard c.localModule(opts.input.wire, optModule(), "std/opt")
-  c.typeArg(opts.input.wire, s)
+proc typeRef*(c: var Bindings; node: NifCursor; opts: Options; role: string): NifCursor =
+  let n = node.ungroup
+  if n.kind == Symbol:
+    c.checks.verify(c.anchor, n, "typeRef", role & " on " & opts.label)
+    return n
+  let s = c.scope(n, opts, role)
+  if n.isLiteral: return unsupported(n, s)
+  discard c.localModule(n, optModule(), "std/opt")
+  result = c.typeArg(n, s)
+  c.checks.verify(c.anchor, result, "typeRef", role & " on " & opts.label)
+
+proc ownerImport*(c: var Bindings; node: NifCursor; opts: Options; opName: string) =
+  if opts.source == c.client: return
+  for existing in c.opImports:
+    if existing.owner == opts.source and existing.op == opName: return
+  let file = node.filename
+  let modAlias = c.localModule(node, opts.source, file)
+  var ident = createTree()
+  ident.addIdent opName
+  let q = c.request(modAlias, snapshot(ident))
+  c.opImports.add (owner: opts.source, file: file, op: opName, info: node.info, query: q)
+
+proc withOp*(c: var Bindings; node: NifCursor; opts: Options; opName: string): NifCursor =
+  if opts.source == c.client:
+    var ident = createTree()
+    ident.addIdent opName
+    return snapshot(ident)
+  c.ownerImport(node, opts, opName)
+  var q = QueryId(0)
+  for existing in c.opImports:
+    if existing.owner == opts.source and existing.op == opName:
+      q = existing.query
+      break
+  var tree = createTree()
+  tree.openTree("ssWithOp", node.info)
+  tree.addStrLit opName
+  tree.addStrLit opts.source
+  tree.addIntLit int(q)
+  tree.closeTree()
+  snapshot(tree)
 
 proc defaultExpr*(c: var Bindings; n: NifCursor; opts: Options): NifCursor =
   ## Narrowed S10/A72 defaultValue grammar: literals, named constants, or simple
@@ -741,11 +878,3 @@ proc implicitDefault*(c: var Bindings; f: Field): NifCursor =
     call.addSubtree c.reference(s, snapshot(ident), systemModule(), callable = true)
     call.addSubtree f.decl.typ
   snapshot(call)
-
-proc codecOperation*(c: var Bindings; f: Field; operation: string): NifCursor =
-  # The codec witness and both operations form one explicit selection.
-  # A substituted type can carry the caller's location, unlike the field.
-  let s = c.scope(f.decl.name, f.opts, "deserWith")
-  var name = createTree()
-  name.addIdent operation
-  result = c.reference(s, snapshot(name), s.owner, callable = true)

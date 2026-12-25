@@ -34,13 +34,17 @@ assert box.field == 5 and box.size == 4
 var boxKeys: KeyWriter
 assert must(encode(boxKeys, BoxOut[int, 4](field: box.field, size: box.size))) == @["size"]
 
-# Exercise local private specializations and all directional hooks.
-proc put[T](v: T; w: var PackedWriter) {.untyped, raises: SerdeFailure.} = serialize(w, v + 3)
-proc take[T](d: var PackedReader): T {.untyped, raises: SerdeFailure.} = deserialize(d, T) - 3
+# Exercise local private specializations and codec hooks.
+type Shift[T] = object
+proc serialize[T](w: var PackedWriter; v: T; c: typedesc[Shift[T]]) {.untyped, raises: SerdeFailure.} =
+  serialize(w, v + 3)
+proc deserialize[T](d: var PackedReader; target: typedesc[T]; c: typedesc[Shift[T]]): T {.untyped,
+    raises: SerdeFailure.} =
+  deserialize(d, T) - 3
 proc report[T](key: string) {.raises: SerdeFailure.} = reject(unknownField, "policy:" & key)
 type
   Directional {.serde.} = object
-    n {.serializeWith(put[int]), deserializeWith(take[int]).}: int
+    n {.with(Shift[int]).}: int
   Policy {.serde(onUnknownKeys(report[int])).} = object
     id: int
 var sink: PackedWriter

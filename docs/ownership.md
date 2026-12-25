@@ -30,11 +30,12 @@ proc size(text: openArray[char]): int {.raises: SerdeFailure.} =
   if text.len == 0: reject(invalidValue, "empty label")
   result = text.len
 
-proc readSize[D: Deserializer](d: var D): int {.raises: SerdeFailure.} =
+type SizeCodec = object
+proc deserialize[D: Deserializer](d: var D; t: typedesc[int]; c: typedesc[SizeCodec]): int {.raises: SerdeFailure.} =
   d.readChars(size)
 
-type Label {.serde.} = object
-  width {.deserializeWith(readSize).}: int
+type Label {.deserialize.} = object
+  width {.with(SizeCodec).}: int
 ```
 
 `applyChars` / `applyBytes` can lend storage for the call. Otherwise the core

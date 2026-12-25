@@ -145,8 +145,9 @@ See the [public imports](release.md#choose-a-boundary) for the supported API.
 `derive` exports two predicates for generic concept lookup, excluded from the
 facade. Generated skeletons bind implementation symbols at definition time;
 ordinary value codecs and adapter operations use open overload resolution.
-An explicit `deserWith` selects both the witness and its operations in the
-model module. See [hooks](annotations.md#hooks).
+An explicit `with(C)` resolves codec type `C` in the owner scope and dispatches
+`serialize(s, x, C)` / `deserialize(d, T, C)` via open overload resolution. See
+[hooks and explicit codecs](annotations.md#hooks-and-explicit-codecs).
 
 ## Implement a model
 
@@ -379,7 +380,7 @@ four explicit classes:
 |---|---|---|
 | **Open** (Nimony ADL/overloads) | `serialize(s, v)`, `deserialize(d, T)`, manual whole-collection codecs (`seq[T]`, `Opt[T]`, `Table[K, V]`, `array[N, T]`), adapter protocol hooks (`beginRecord`, `writeField`, `writeStaticField`, `nextField`, `nextKnownField`, `nextPlannedField`, `readPresence`, `skipValue` via `ignoreValue`, etc.) | Unbound identifiers in `generate.nim` skeleton and checked generic concepts in `codecs.nim` / `maps.nim`. No separate pair witness is required on a manual codec. |
 | **Closed** (Sersir bookkeeping) | `emptySlot`, `filled`, `present`, `supplied`, `takeField`, `takeReady`, `emptyOption`, `isSomeOption`, `peekTag`, `requireFields`, `requireWidth`, `requireNamed`, `ignoreValue`, `closeVariant`, `readVariant`, `finishVariant`, `readTag`, `readContent`, `finishContent`, `convertValue`, `selfConversion`, `absentOnly`, `ssHasMarker`, `reject`, `spellingHint`, `position`, `checkedSpelling`, `ssCheckConst`, `ssCheckBinding`, `ssBindExpr`, `ssRegister`, `optSome` (`std/opt.some`), `tableLookup` (`std/tables.contains`), `tableStore` (`std/tables.[]=`), `seqAppender` (`system.add`), `sequenceWriter`, `system.default(T)` for implicit defaults, and NIF primitives (`IncS`, `EqX`, `LtX`, `LeX`, `NotX`, `AndX`, `OrX`, `ArratX`) | Anchored closed choices (`CchoiceX` + non-callable compiler-namespace anchor via `anchors.nim`), `plugin/stdops.nim`, local proc pointers in `codecs.nim`, and direct NIF primitives in `generate.nim`. |
-| **Declaration-site** (owner-bound user refs) | `defaultValue` (named constants & simple enum members), `defaultWith(make)` / `defaultWith(m.make[T])`, `validate`, `skipSerializeIf`, `serializeWith`, `deserializeWith`, `deserWith` witness + operations, `onUnknownKeys`, `fromWire`/`tryFrom`/`into`/`tryInto` | `plugin/binding.nim`: `from "<owner-file>" as ssModule<owner> import nil`, dormant lookup template filtered by semantic `moduleId == owner`, anchored `CchoiceX` on calls, and compile-time checks (`ssCheckBinding`, `ssCheckConst`). |
+| **Declaration-site** (owner-bound user refs) | `defaultValue` (named constants & simple enum members), `defaultWith(make)` / `defaultWith(m.make[T])`, `validate`, `skipSerializeIf`, `with(C)` type ref, `via(W)` wire type ref, `onUnknownKeys` | `plugin/binding.nim`: `from "<owner-file>" as ssModule<owner> import nil`, dormant lookup template filtered by semantic `moduleId == owner`, anchored `CchoiceX` on calls, and compile-time checks (`ssCheckBinding`, `ssCheckConst`, `ssCheckViaCycle`). |
 | **Local** (hygienic NIF locals) | All generated variables/constants (`ssObj`, `ssWriter`, `ssReader`, `result`, `ssIndex`, `ssCount`, `ssSlot`, `ssPath`, `ssNames`, `ssSlots`, `ssOrder`, `ssExpected`, `ssLookup`, `ssKey`, `ssName`, `ssPosition`, `ssNumber`, `ssOrdinal`, `ssPositions`, `ssValue*`, `ssIgnored*`, `ssSpelling*`, `ssGroup*`, `ssOffset`, `ssGate*`, `ssActive*`, `ssBranch*`, `ssTag*`, `ssScalar*`, `ssWrite*`, `ssInner`, `ssRequired`, `ssNif*`) | Fresh `genSym()` per declaration in `generate.nim:splice`, scoped to the skeleton only; user nodes are spliced verbatim without entering `c.locals`. |
 
 ### Compiler workarounds (Nimony 0.6.5 / `e5cbbd77`)

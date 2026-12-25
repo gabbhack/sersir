@@ -49,16 +49,18 @@ for mask in 0 ..< 256:
     assert must(encode(w, row)) == wire
   except SerdeFailure as failure: panic diagnostic(failure).message
 
-proc flag[D: Deserializer](d: var D): bool {.untyped, raises: SerdeFailure.} = d.readInt() != 0
+type FlagCodec = object
+proc deserialize[D: Deserializer](d: var D; t: typedesc[bool]; c: typedesc[FlagCodec]): bool {.raises: SerdeFailure.} =
+  d.readInt() != 0
 proc unused(): int =
   panic "inactive fallback evaluated"
   0
 
 type Multiple[T] {.deserialize.} = object
-  case a {.deserializeWith: flag.}: bool
+  case a {.with(FlagCodec).}: bool
   of true: x {.renamed("a/b~").}: T
   else: y {.aliases("old/~"), defaultWith(unused).}: int
-  case b {.deserializeWith: flag.}: bool
+  case b {.with(FlagCodec).}: bool
   of true: opt {.omitNone.}: Opt[T]
   else: discard
   case c {.untagged.}: bool
@@ -104,7 +106,7 @@ try:
 except SerdeFailure as failure: panic diagnostic(failure).message
 
 type Job {.deserialize.} = object
-  case active {.deserializeWith: flag.}: bool
+  case active {.with(FlagCodec).}: bool
   of false: discard
   of true: payload {.aliases("old/~").}: int
 

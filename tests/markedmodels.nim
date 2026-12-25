@@ -41,11 +41,13 @@ type
 
 proc first*(x: Base[int]): int = x.inherited
 
-proc writeShift*[S: Serializer](v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v + 1)
-proc readShift*[D: Deserializer](d: var D): int {.raises: SerdeFailure.} = deserialize(d, int) - 1
+type ShiftCodec* = object
+proc serialize*[S: Serializer](s: var S; v: int; c: typedesc[ShiftCodec]) {.raises: SerdeFailure.} = serialize(s, v + 1)
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[int]; c: typedesc[ShiftCodec]): int {.raises: SerdeFailure.} =
+  deserialize(d, int) - 1
 
 type Custom* {.serde.} = object
-  id* {.serializeWith(writeShift), deserializeWith(readShift).}: int
+  id* {.with(ShiftCodec).}: int
 
 type PrivateBox*[T] = object
   secret: T

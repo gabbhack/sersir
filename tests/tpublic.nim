@@ -9,14 +9,16 @@ when declared(selfConversion) or declared(convertValue) or declared(tag) or decl
     declared(readVariant) or declared(finishVariant) or declared(writeTag) or declared(readTag) or
     declared(readContent) or declared(finishContent) or declared(ssWriteBody) or declared(ssReadBody) or
     declared(ssRegister) or declared(ssDefaultExpr) or declared(ssCheckHook) or declared(ssBindExpr) or
-        declared(ssCheckBinding) or
+        declared(ssCheckBinding) or declared(ssCheckViaCycle) or
     declared(ssPrefer) or declared(ssExact) or declared(ssExplicit) or declared(ssLabels) or
     declared(ssExplicitLabels) or declared(NoExact) or
     declared(ssWriteFlag) or declared(ssReadFlag) or
     declared(SersirOrigin) or declared(Registration):
   {.error: "generator symbol in the public import".}
 when declared(deriveSerde) or declared(deriveSerialize) or declared(deriveDeserialize) or
-    declared(serdeOptions) or declared(configured):
+    declared(serdeOptions) or declared(configured) or
+    declared(serializeWith) or declared(deserializeWith) or declared(deserWith) or
+    declared(fromWire) or declared(tryFrom) or declared(into) or declared(tryInto):
   {.error: "removed pre-1.0 auto-derivation symbol in the public import".}
 when declared(some) or declared(isSome) or declared(Table) or declared(encodePairs) or
     declared(checkWriter) or declared(matchField):
