@@ -22,7 +22,7 @@ type
     alias* {.defaultWith(makeAlias).}: int
     nested* {.defaultWith(factory).}: Inner
     scalar* {.defaultValue.}: bool
-  Calls*[T] = object
+  Calls*[T] {.deserialize.} = object
     plain* {.defaultWith(pick[T]).}: int
     grouped* {.defaultWith((pick[T])).}: int
     named* {.defaultWith((callowner.pick)[T]).}: int
@@ -32,5 +32,3 @@ type
     n* {.deserializeWith((take[int])).}: int
   WriteHooks*[T] {.serialize.} = object
     n* {.skipSerializeIf((hide[T])).}: int
-
-deriveDeserialize(Calls)

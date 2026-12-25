@@ -34,19 +34,16 @@ type
     empty* {.defaultWith(makeEmpty), skipDeserializing.}: Point
     key* {.defaultWith(makeKey), skipDeserializing.}: Key
     applied* {.defaultWith(makeApplied), skipDeserializing.}: Id[int]
-  Other* = object
+  Other* {.deserialize.} = object
     number* {.defaultWith(makeNumber), skipped.}: Natural
     size* {.defaultWith(makeSize), skipped.}: len
     option* {.defaultWith(makeOption), skipped.}: Opt
     visible* {.defaultValue.}: int
-  OtherOut* = object
+  OtherOut* {.serialize.} = object
     number* {.skipped.}: Natural
     size* {.skipped.}: len
     option* {.skipped.}: Opt
     visible* {.skipSerializeIf(omit).}: int
-
-deriveDeserialize(Other)
-deriveSerialize(OtherOut)
 
 proc check*(a: Entry; b: Other) =
   assert a.plain == 0 and a.expanded == 1 and a.empty.x == 0

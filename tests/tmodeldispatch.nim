@@ -8,12 +8,10 @@ type
   Amount = distinct int
   Invoice {.serde.} = object
     due: Amount
-  Entry = object
+  Entry {.serde.} = object
     id: int
   State = object
     sum: int
-
-deriveSerde(Entry)
 
 proc serialize*[S: Serializer](s: var S; x: Amount) {.raises: SerdeFailure.} = s.writeInt(int64(x) + 1)
 proc deserialize*[D: Deserializer](d: var D; t: typedesc[Amount]): Amount {.raises: SerdeFailure.} =

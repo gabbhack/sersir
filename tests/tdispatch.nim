@@ -28,7 +28,7 @@ type
     case
     of First: discard
     of Second: discard
-  Registered = object
+  Registered {.serde.} = object
     case
     of Start: discard
     of Stop: discard
@@ -49,7 +49,6 @@ type
 
 func isZero(x: int): bool = x == 0
 
-deriveSerde(Registered)
 var constructorKeys, tagKeys, contentKeys: KeyWriter
 assert must(encode(constructorKeys, Marked.First())) == @["First"]
 assert must(encode(tagKeys, Internal.Full(id: 1))) == @["type", "id"]

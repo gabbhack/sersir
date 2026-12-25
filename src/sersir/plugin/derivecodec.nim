@@ -15,153 +15,6 @@ proc markedRegistration(source: TypeDecl; refs: int; origin, direction: string):
   # fields. Only `ref object` has a reference in the declaration itself.
   refs == ord(source.innerObject) and source.marked(origin, direction)
 
-proc registrationAlias(decl, source: TypeDecl): bool =
-  if decl.body.typeKind != RefT:
-    # `Alias = Payload` or `Alias[T] = Payload[T]`.
-    return decl.body.kind == Symbol or decl.body.typeKind == AtT
-  # Only `ref object` owns the compiler-generated inner declaration.
-  source.name.symId.symBasename != decl.name.symId.symBasename & ".Obj" or
-    source.sourceModule != decl.sourceModule
-
-proc registration(input: NifCursor; op: string): NifBuilder =
-  # Nimony can erase a specialized alias, with or without a ref.
-  # Ask sem for both the actual overload type and the named declaration.
-  var bindings = default(Bindings)
-  var call = createTree()
-  call.withTree CallS, input.info:
-    call.withTree CchoiceX, input.info:
-      bindings.protect(call, input.info)
-      call.bindSym "ssRegister"
-    call.addStrLit op
-    var arg = callArgs(input)
-    while arg.hasMore:
-      call.addSubtree arg
-      let model = arg.ungroup
-      if model.exprKind == AtX: call.addSubtree model.firstChild
-      else: call.addStrLit ""
-      skip arg
-  result = createTree()
-  result.bindBody(bindings, snapshot(call))
-
-proc registerModels(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
-  var models: seq[tuple[typ, name, head: NifCursor]] = @[]
-  var missing: seq[SymId] = @[]
-  var arg = callArgs(input)
-  let op = arg.stringValue
-  let origin = markerModule()
-  skip arg
-  while arg.hasMore:
-    # A specialized ref object arrives as (ref Instance (notnil)), not
-    # as a symbol. Keep the original argument for the emitted signature.
-    let name = if arg.typeKind == RefT: arg.firstChild else: arg
-    if name.kind != Symbol: bad(arg, "expected a named object type")
-    for m in models:
-      if m.typ.kind == arg.kind and m.name.symId == name.symId: bad(arg, "duplicate model " & spelling(name))
-    let typ = arg
-    skip arg
-    # Prefer the written family for specializations. A bare `ref T` has
-    # no declaration of its own; its target is not an alias.
-    let head = if arg.kind == Symbol or typ.typeKind == RefT: arg else: name
-    models.add (typ: typ, name: name, head: head)
-    if not findDecl(defs, name.symId).hasMore and name.symId notin missing: missing.add name.symId
-    if head.kind == Symbol and head.symId != name.symId and head.symId notin missing and
-        not findDecl(defs, head.symId).hasMore:
-      missing.add head.symId
-    skip arg
-  if models.len == 0: bad(input, "expected at least one model")
-  if missing.len != 0: return needTypes(missing)
-  result = createTree()
-  result.withTree StmtsS, input.info:
-    for entry in models:
-      let model = entry.name
-      let node = findTypeDecl(defs, model.symId)
-      if not node.hasMore: bad(model, "expected an object type")
-      # Aliases share a registration, but ref changes the overload type.
-      # Follow it to find the fields without discarding it from the key.
-      let decl = node.asTypeDecl
-      var target = decl
-      var refs = if entry.typ.typeKind == RefT: 1 else: 0
-      var seen: seq[SymId] = @[]
-      while target.body.kind == Symbol or target.body.typeKind == RefT:
-        var name = target.body
-        if name.typeKind == RefT:
-          inc refs
-          name = name.firstChild
-          if name.typeKind == AtT: name = name.firstChild
-        if name.kind != Symbol: break
-        if name.symId in seen: bad(model, "cyclic model: " & spelling(model))
-        seen.add name.symId
-        let next = findTypeDecl(defs, name.symId)
-        if not next.hasMore: return needTypes(name.symId)
-        target = next.asTypeDecl
-      var source = target
-      if target.genericHead.hasMore:
-        let head = target.genericHead.symId
-        let definition = findTypeDecl(defs, head)
-        if not definition.hasMore: return needTypes(head)
-        source = definition.asTypeDecl
-      if entry.head.kind == Symbol:
-        var owner = decl
-        if entry.head.symId != model.symId:
-          let named = findTypeDecl(defs, entry.head.symId)
-          if not named.hasMore: bad(entry.head, "expected a named object type")
-          owner = named.asTypeDecl
-        if owner.registrationAlias(source):
-          owner.checkAlias(origin, refs > 0)
-          if owner.body.kind == Symbol or owner.body.typeKind == AtT or source.innerObject:
-            bad(model, "cannot register alias " & spelling(owner.name) & "; declare serialization on " &
-                typeDisplayName(source))
-          # Registering a narrowed alias as a family would cover unrelated arguments.
-          if refs > 0 and decl.isGeneric:
-            bad(model, "generic ref alias " & spelling(model) & "; register a concrete specialization")
-      if target.body.typeKind != ObjectT:
-        bad(model, "expected an object or ref object: " & spelling(model))
-      if input.info.filePath == "" or input.info.filePath != source.name.info.filePath:
-        bad(model, "cannot register foreign type " & typeDisplayName(source) &
-            " outside its declaring module; declare serialization on the owner type, or use a local wrapper or custom codec")
-      var hierarchy = @[target]
-      var base = target.recordBase
-      var baseSeen = seen
-      while base.kind != DotToken:
-        if base.kind != Symbol: bad(base, "expected a nominal base type")
-        if base.symId in baseSeen: bad(base, "cyclic base type")
-        baseSeen.add base.symId
-        let next = findTypeDecl(defs, base.symId)
-        if not next.hasMore: return needTypes(base.symId)
-        let baseDecl = next.asTypeDecl
-        if baseDecl.body.kind == Symbol or baseDecl.body.typeKind == RefT:
-          base = baseDecl.body
-          if base.typeKind == RefT: base = base.firstChild
-          continue
-        if baseDecl.body.typeKind != ObjectT: break
-        if baseDecl.genericHead.hasMore and not findTypeDecl(defs, baseDecl.genericHead.symId).hasMore:
-          return needTypes(baseDecl.genericHead.symId)
-        hierarchy.add baseDecl
-        base = baseDecl.recordBase
-      let writing = op != "deriveDeserialize"
-      let reading = op != "deriveSerialize"
-      let targetName = target.sourceName
-      let opts = options(source.pragmas, targetName, origin, true)
-      let aliasName = if entry.head.kind == Symbol: spelling(entry.head) else: spelling(model)
-      if writing and not opts.output.enabled:
-        if decl.name.symId != target.name.symId: decl.requireRecord(defs, "serialize", aliasName)
-        for h in hierarchy:
-          let via = if h.name.symId == target.name.symId: aliasName else: targetName
-          h.requireRecord(defs, "serialize", via)
-      if reading and not opts.input.enabled:
-        if decl.name.symId != target.name.symId: decl.requireRecord(defs, "deserialize", aliasName)
-        for h in hierarchy:
-          let via = if h.name.symId == target.name.symId: aliasName else: targetName
-          h.requireRecord(defs, "deserialize", via)
-      if writing and source.markedRegistration(refs, origin, "serialize"):
-        bad(model, "duplicate serialize registration for " & typeDisplayName(source))
-      if reading and source.markedRegistration(refs, origin, "deserialize"):
-        bad(model, "duplicate deserialize registration for " & typeDisplayName(source))
-      if refs == ord(source.innerObject) and source.hasOwnerMarker(origin):
-        bad(model, "duplicate owner registration for " & typeDisplayName(source) &
-            "; use a single marker on the declaration")
-      result.register(entry.typ, input.info, decl, target, source, refs, writing, reading)
-
 proc requestGeneric(decl: TypeDecl; defs: NifCursor; missing: var seq[SymId]): NifCursor =
   result = default(NifCursor)
   if decl.genericHead.hasMore:
@@ -358,9 +211,6 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   if op == "ssHasMarker": return hasMarker(input)
   if op == "ssCheckBinding": return checkBinding(input, defs)
   if op == "ssBindExpr": return resolveExpr(input, defs)
-  if op in ["deriveSerde", "deriveSerialize", "deriveDeserialize"]:
-    return registration(input, op)
-  if op == "ssRegister": return registerModels(input, defs)
   # A structural tuple has no nominal owner to contribute attached
   # overloads. Keep both the model and the body operands structural.
   let request = callArgs(input)
@@ -443,19 +293,8 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
     result.addStrLit dumpPlan(compiled, not hints.semanticOnly)
     return
   if anchor.kind != StrLit: bad(input, "expected registration site")
-  var site = anchor.stringValue
-  var mode = PairedMode
-  if site == "":
-    mode = hierarchy[0].declaredMode(origin)
-  elif site.startsWith("paired:"):
-    mode = PairedMode
-    site = site[7 .. ^1]
-  elif site.startsWith("write:"):
-    mode = WriteOnlyMode
-    site = site[6 .. ^1]
-  elif site.startsWith("read:"):
-    mode = ReadOnlyMode
-    site = site[5 .. ^1]
+  let site = anchor.stringValue
+  let mode = hierarchy[0].declaredMode(origin)
   var hints = default(PlanHints)
   if op == "ssReadBodyWith":
     skip anchor

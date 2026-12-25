@@ -251,40 +251,12 @@ type Private {.serde(skipPrivate).} = object
 var input = reader(@[])
 discard decode(input, Private)
 NIM
-reject duplicateModel 'sersir: duplicate model Example' <<'NIM'
-import sersir
-type Example = object
-deriveSerde(Example, Example)
-NIM
-reject unsupportedType 'sersir: expected an object' <<'NIM'
-import sersir
-type Kind = enum left, right
-deriveSerde(Kind)
-NIM
-reject privateImport 'sersir: cannot register foreign type Private' <<'NIM'
-import sersir, packed
-from markedmodels import Private
-deriveSerde(Private)
-var input = reader(@[7'u8])
-discard decode(input, Private)
-NIM
 reject unknownStyle 'sersir: unknown name style' <<'NIM'
 import sersir, packed
 type Item {.serde(renameAll(NotAStyle)).} = object
   id: int
 var writer: PackedWriter
 discard encode(writer, Item(id: 1))
-NIM
-reject privateWrite 'sersir: cannot register foreign type Private' <<'NIM'
-import sersir, packed
-from markedmodels import Private
-deriveSerialize(Private)
-var writer: PackedWriter
-discard encode(writer, default(Private))
-NIM
-reject noModels 'sersir: expected at least one model' <<'NIM'
-import sersir
-deriveSerde()
 NIM
 reject conflictingPolicy 'denyUnknownFields cannot be combined with onUnknownKeys' <<'NIM'
 import sersir, packed
@@ -300,46 +272,6 @@ from handlers import Hidden
 proc secret[S: Serializer](v: int; s: var S) = discard
 var w: PackedWriter
 discard encode(w, Hidden(id: 1))
-NIM
-reject duplicateDirection 'sersir: duplicate serialize registration for User' <<'NIM'
-import sersir
-type User = object
-deriveSerde(User)
-deriveSerialize(User)
-NIM
-reject markedTwice 'sersir: duplicate deserialize registration for User' <<'NIM'
-import sersir
-type User {.deserialize.} = object
-deriveSerde(User)
-NIM
-reject duplicateAlias 'sersir: cannot register alias Alias; declare serialization on Item' <<'NIM'
-import sersir
-type
-  Item = object
-  Alias = Item
-deriveDeserialize(Alias)
-deriveSerde(Item)
-NIM
-reject duplicateFamily 'sersir: duplicate serialize registration for Box' <<'NIM'
-import sersir
-type Box[T] = object
-  value: T
-deriveSerialize(Box)
-deriveSerde(Box[int])
-NIM
-reject duplicateInstance 'sersir: duplicate deserialize registration for Box' <<'NIM'
-import sersir
-type Box[T] = object
-  value: T
-deriveSerde(Box[bool])
-deriveDeserialize(Box)
-NIM
-reject privateInstance 'sersir: cannot register foreign type PrivateBox' <<'NIM'
-import sersir, packed
-from markedmodels import PrivateBox
-deriveSerde(PrivateBox[int])
-var r = reader(@[])
-discard decode(r, PrivateBox[int])
 NIM
 reject badArity 'denyUnknownFields takes no arguments on User' <<'NIM'
 import sersir, packed
@@ -441,99 +373,41 @@ func internal(): int = 99
 var r = script(@[], @[])
 discard decode(r, PrivateDefault)
 NIM
-reject duplicateRefAlias 'sersir: duplicate deserialize registration for Alias' <<'NIM'
-import sersir
-type
-  Payload = object
-  Link = ref Payload
-  Alias = Link
-deriveDeserialize(Link)
-deriveSerde(Alias)
-NIM
-reject duplicateRefFamily 'sersir: duplicate serialize registration' <<'NIM'
-import sersir
-type Node[T] = ref object
-  item: T
-deriveSerialize(Node)
-deriveSerde(Node[int])
-NIM
-reject privateConstructor 'sersir: cannot register foreign type PublicOnly' <<'NIM'
-import sersir, named
-from markedmodels import PublicOnly
-deriveDeserialize(PublicOnly)
-var r = script(@[], @[])
-discard decode(r, PublicOnly)
-NIM
-reject privateDispatch 'sersir: cannot register foreign type HiddenTag' <<'NIM'
-import sersir, named
-from markedmodels import HiddenTag
-deriveSerialize(HiddenTag)
-var w: KeyWriter
-discard encode(w, default(HiddenTag))
-NIM
-reject refMarkerAlias 'sersir: cannot register alias Alias; declare serialization on Link' <<'NIM'
-import sersir
-type
-  Link {.serde.} = ref object
-    n: int
-  Alias = Link
-deriveSerialize(Alias)
-NIM
-reject transparentAlias 'sersir: transparent on alias Link; annotate the target object' <<'NIM'
-import sersir
+reject transparentAlias 'Type mismatch' <<'NIM'
+import sersir, packed
 type
   Payload = object
     x: int
-  Link {.transparent.} = Payload
-deriveSerde(Link)
+  Link {.serde(transparent).} = Payload
+var w: PackedWriter
+discard encode(w, Link(x: 1))
 NIM
-reject specializedAlias 'sersir: transparent on alias Link; annotate the target object' <<'NIM'
-import sersir
+reject specializedAlias 'Type mismatch' <<'NIM'
+import sersir, packed
 type
   Payload[T] = object
     x: T
-  Link[T] {.serdeOptions(transparent).} = Payload[T]
-deriveSerialize(Link[int])
+  Link[T] {.serde(transparent).} = Payload[T]
+var w: PackedWriter
+discard encode(w, Link[int](x: 1))
 NIM
-reject transparentRefAlias 'transparent on ref alias Link; annotate the target object or use a ref object' <<'NIM'
-import sersir
+reject transparentRefAlias 'Type mismatch' <<'NIM'
+import sersir, packed
 type
-  Payload = object
+  Payload {.serde.} = object
     x: int
-  Link {.transparent.} = ref Payload
-deriveSerde(Link)
+  Link {.serde(transparent).} = ref Payload
+var w: PackedWriter
+discard encode(w, Link(x: 1))
 NIM
-reject specializedRefAlias 'transparent on ref alias Link' <<'NIM'
-import sersir
+reject specializedRefAlias 'Type mismatch' <<'NIM'
+import sersir, packed
 type
-  Payload[T] = object
+  Payload[T] {.serde.} = object
     x: T
-  Link[T] {.serdeOptions(transparent).} = ref Payload[T]
-deriveDeserialize(Payload[int], Link[int])
-NIM
-reject narrowAlias 'generic ref alias Narrow; register a concrete specialization' <<'NIM'
-import sersir
-type
-  Both[K, V] = object
-    v: V
-  Narrow[V] = ref Both[int, V]
-deriveSerialize(Narrow)
-NIM
-reject duplicateMarkedGenericRef 'sersir: duplicate deserialize registration' <<'NIM'
-import sersir
-type Node[T] {.serde.} = ref object
-  item: T
-deriveDeserialize(Node[int])
-NIM
-reject duplicateGenericRefAlias 'sersir: duplicate serialize registration' <<'NIM'
-import sersir
-type
-  Val[T] {.serde.} = object
-    id: T
-  Link[T] = ref Val[T]
-  Alias = ref Val[int]
-deriveSerialize(Link[int])
-deriveSerde(Alias)
+  Link[T] {.serde(transparent).} = ref Payload[T]
+var w: PackedWriter
+discard encode(w, Link[int](x: 1))
 NIM
 reject missingExplicitWriter 'cannot resolve deserWith serialize on Unimplemented.n' <<'NIM'
 import sersir, packed
@@ -680,9 +554,8 @@ import sersir, packed
 type
   Base = object of RootObj
     x: int
-  Child {.serdeOptions(transparent).} = object of Base
+  Child {.serialize(transparent).} = object of Base
     y: int
-deriveSerialize(Child)
 var w: PackedWriter
 discard encode(w, Child())
 NIM
@@ -725,9 +598,8 @@ type
     code {.aliases("old").}: T
   Group[T] = object
     part {.flatten.}: Part[T]
-  Row = object of Root
+  Row {.deserialize.} = object of Root
     body {.flatten.}: Group[int]
-deriveDeserialize(Row)
 var d = reader([])
 discard decode(d, Row)
 NIM
@@ -904,36 +776,6 @@ type
 var d = script(@[], @[])
 discard decode(d, Overlay)
 NIM
-reject unionDeriveWrite 'serialize cannot structurally traverse union Overlay; write a manual whole-value projection' <<'NIM'
-import sersir
-type
-  Overlay {.union.} = object
-    a, b: int
-deriveSerialize(Overlay)
-NIM
-reject unionDeriveRead 'deserialize cannot structurally traverse union Overlay; write a manual whole-value projection' <<'NIM'
-import sersir
-type
-  Overlay {.union.} = object
-    a, b: int
-deriveDeserialize(Overlay)
-NIM
-reject unionDeriveAliasWrite 'sersir: cannot register alias Alias; declare serialization on Overlay' <<'NIM'
-import sersir
-type
-  Overlay {.union.} = object
-    a, b: int
-  Alias = Overlay
-deriveSerialize(Alias)
-NIM
-reject unionDeriveAliasRead 'sersir: cannot register alias Alias; declare serialization on Overlay' <<'NIM'
-import sersir
-type
-  Overlay {.union.} = object
-    a, b: int
-  Alias = Overlay
-deriveDeserialize(Alias)
-NIM
 reject unionAliasWrite 'serialize cannot structurally traverse union Overlay; write a manual whole-value projection' <<'NIM'
 import sersir, named
 type
@@ -968,22 +810,6 @@ type
     a, b: int
 var d = script(@[], @[])
 discard decode(d, RefOverlay)
-NIM
-reject unionRefAliasWrite 'serialize cannot structurally traverse union Overlay via RefLink; write a manual whole-value projection' <<'NIM'
-import sersir
-type
-  Overlay {.union.} = object
-    a, b: int
-  RefLink = ref Overlay
-deriveSerialize(RefLink)
-NIM
-reject unionRefAliasRead 'deserialize cannot structurally traverse union Overlay via RefLink; write a manual whole-value projection' <<'NIM'
-import sersir
-type
-  Overlay {.union.} = object
-    a, b: int
-  RefLink = ref Overlay
-deriveDeserialize(RefLink)
 NIM
 reject unionInheritedWrite 'serialize cannot structurally traverse union BaseUnion via Child; write a manual whole-value projection' <<'NIM'
 import sersir, named
@@ -1041,9 +867,8 @@ reject inheritedWriter 'serialize cycle' <<'NIM'
 import sersir, packed
 type
   Base = ref object of RootObj
-  Chain[T] {.transparent.} = ref object of Base
+  Chain[T] {.serialize(transparent).} = ref object of Base
     child: Chain[T]
-deriveSerialize(Chain)
 proc write(x: Chain[int]) {.raises: SerdeFailure.} =
   var w = default(PackedWriter)
   discard encode(w, x)
@@ -1076,21 +901,19 @@ type
   Part[T] = object
     when T is bool: flag: T
     else: token {.defaultValue: 17, aliases("pin").}: T
-  Row[T] = object
+  Row[T] {.deserialize.} = object
     pin: T
     part {.flatten.}: Part[T]
-deriveDeserialize(Row)
 var d = reader([])
 discard decode(d, Row[int])
 NIM
 reject mutualReaders 'deserialize cycle' <<'NIM'
 import sersir, packed
 type
-  A[T] {.transparent.} = ref object
+  A[T] {.deserialize(transparent).} = ref object
     b: B[T]
-  B[T] {.transparent.} = ref object
+  B[T] {.deserialize(transparent).} = ref object
     a: A[T]
-deriveDeserialize(A, B)
 var d = reader([])
 discard decode(d, A[int])
 NIM
@@ -1387,71 +1210,63 @@ var r = reader([])
 discard decode(r, BadAlias)
 NIM
 
-# S03b: A08 (alias policy restrictions + foreign pragma permutations + exact source location)
-reject aliasPolicyRename 'aliasPolicyRename.nim(5, 12) Error: sersir: renameAll on alias Alias; annotate the target object' <<'NIM'
-import sersir
+# S03b/S04: A08 (alias policy restrictions + foreign pragma permutations; Nimony resolves
+# aliases to their target before plugins run, so alias pragmas never opt a type in)
+reject aliasPolicyRename 'Type mismatch' <<'NIM'
+import sersir, packed
 type
   Data* = object
     userId*: int
-  Alias* {.renameAll(SnakeCase).} = Data
-deriveSerde(Alias)
+  Alias* {.serde(renameAll(SnakeCase)).} = Data
+var w: PackedWriter
+discard encode(w, Alias(userId: 1))
 NIM
-reject aliasPolicySerdeFirst 'aliasPolicySerdeFirst.nim(6, 12) Error: sersir: serde on alias Alias; annotate the target object' <<'NIM'
-import sersir
+reject aliasPolicySerdeFirst 'Type mismatch' <<'NIM'
+import sersir, packed
 template foreignTag() {.pragma.}
 type
   Data* = object
     id*: int
   Alias* {.serde, foreignTag.} = Data
-deriveSerde(Alias)
+var w: PackedWriter
+discard encode(w, Alias(id: 1))
 NIM
-reject aliasPolicyForeignFirst 'sersir: cannot register alias Alias; declare serialization on Data' <<'NIM'
-import sersir
+reject aliasPolicyForeignFirst 'Type mismatch' <<'NIM'
+import sersir, packed
 template foreignTag() {.pragma.}
 type
   Data* = object
     id*: int
   Alias* {.foreignTag, serde.} = Data
-deriveSerde(Alias)
+var w: PackedWriter
+discard encode(w, Alias(id: 1))
 NIM
-reject aliasGenericPolicy 'sersir: serde on alias BoxAlias; annotate the target object' <<'NIM'
-import sersir
+reject aliasGenericPolicy 'Type mismatch' <<'NIM'
+import sersir, packed
 type
   Box*[T] = object
     item*: T
   BoxAlias*[T] {.serde.} = Box[T]
-deriveSerde(BoxAlias[int])
+var w: PackedWriter
+discard encode(w, BoxAlias[int](item: 1))
 NIM
-reject aliasRefPolicy 'sersir: renameAll on ref alias RefAlias; annotate the target object or use a ref object' <<'NIM'
-import sersir
+reject aliasRefPolicy 'Type mismatch' <<'NIM'
+import sersir, packed
 type
-  Data* = object
+  Data* {.serde.} = object
     id*: int
-  RefAlias* {.renameAll(SnakeCase).} = ref Data
-deriveSerde(RefAlias)
+  RefAlias* {.serde(renameAll(SnakeCase)).} = ref Data
+var w: PackedWriter
+discard encode(w, RefAlias(id: 1))
 NIM
 
-# S03b: A09 (duplicate owner markers and alias registration)
+# S03b: A09 (duplicate owner markers)
 reject dupGroupedOwner 'sersir: conflicting mode marker serialize on User' <<'NIM'
 import sersir, packed
 type User {.serde(serialize).} = object
   id: int
 var w: PackedWriter
 discard encode(w, User(id: 1))
-NIM
-reject oppositeDeriveOnMarked 'sersir: duplicate owner registration for Half; use a single marker on the declaration' <<'NIM'
-import sersir
-type Half {.serialize.} = object
-  id: int
-deriveDeserialize(Half)
-NIM
-reject deriveMarkedAlias 'sersir: cannot register alias DataAlias; declare serialization on Data' <<'NIM'
-import sersir
-type
-  Data* {.serde.} = object
-    id*: int
-  DataAlias* = Data
-deriveSerde(DataAlias)
 NIM
 
 # S03b: A10 & A47 (D2 exported model private field without policy, directional skips, included misuse)
@@ -1529,28 +1344,12 @@ import privacybridge
 discard WithIncluded(number: 7, secret: 5)
 NIM
 
-# S03b: A54 (foreign specialization registration direct & via alias)
-reject foreignBoxSpecDirect 'sersir: cannot register foreign type OwnedBox outside its declaring module' <<'NIM'
-import sersir
-from privacyowner import OwnedBox
-deriveSerde(OwnedBox[int])
-NIM
-reject foreignBoxSpecAlias 'sersir: cannot register alias IntBox; declare serialization on OwnedBox' <<'NIM'
-import sersir
-from privacyowner import OwnedBox
-type IntBox = OwnedBox[int]
-deriveSerde(IntBox)
-NIM
-reject foreignUnmarkedBoxSpec 'sersir: cannot register foreign type UnmarkedBox outside its declaring module' <<'NIM'
-import sersir
+# S03b: A54 (foreign unmarked specialization cannot be serialized by client)
+reject foreignUnmarkedBox 'Type mismatch' <<'NIM'
+import sersir, packed
 from privacyowner import UnmarkedBox
-deriveSerde(UnmarkedBox[int])
-NIM
-reject foreignRefBoxAlias 'sersir: cannot register foreign type OwnedBox outside its declaring module' <<'NIM'
-import sersir
-from privacyowner import OwnedBox
-type RefBox = ref OwnedBox[int]
-deriveSerde(RefBox)
+var w: PackedWriter
+discard encode(w, UnmarkedBox[int](item: 1))
 NIM
 
 # S03b: A56 (exported ref object, generic ref object, active generic when, case branches)
@@ -2490,4 +2289,227 @@ type Row {.serde.} = object
   n {.defaultWith(proc(): int = 1).}: int
 var r = script(@[], @[])
 discard decode(r, Row)
+NIM
+
+# S04: A11 (removed competing public auto-derivation APIs)
+reject s04DeriveSerdeTwo "undeclared identifier: 'deriveSerde'" <<'NIM'
+import sersir
+type
+  A = object
+    x: int
+  B = object
+    y: int
+deriveSerde(A, B)
+NIM
+reject s04DeriveSerdeOne "undeclared identifier: 'deriveSerde'" <<'NIM'
+import sersir
+type A = object
+  x: int
+deriveSerde(A)
+NIM
+reject s04DeriveSerialize "undeclared identifier: 'deriveSerialize'" <<'NIM'
+import sersir
+type A = object
+  x: int
+deriveSerialize(A)
+NIM
+reject s04DeriveDeserialize "undeclared identifier: 'deriveDeserialize'" <<'NIM'
+import sersir
+type A = object
+  x: int
+deriveDeserialize(A)
+NIM
+reject s04Configured "undeclared identifier: 'configured'" <<'NIM'
+import sersir
+type A = object
+  x: int
+discard configured(A)
+NIM
+reject s04SerdeOptions 'expected pragma' <<'NIM'
+import sersir
+type A {.serdeOptions(skipPrivate).} = object
+  x: int
+NIM
+
+# S04: A48 / A49 / A58 (3-module access restrictions, foreign private modification, included misuse)
+reject s04ClientDirectRead "undeclared field: 'secret' for type ModelIncluded" <<'NIM'
+import s04bridge
+let m = makeModelIncluded(7, 5)
+discard m.secret
+NIM
+reject s04ClientDirectCtor "undeclared field: 'secret' for type ModelIncluded" <<'NIM'
+import s04bridge
+discard ModelIncluded(number: 7, secret: 5)
+NIM
+reject s04ClientSkippedCtor "undeclared field: 'secret' for type ModelSkipped" <<'NIM'
+import s04bridge
+discard ModelSkipped(number: 7, secret: 5)
+NIM
+reject s04ClientAliasOverride 'Type mismatch' <<'NIM'
+import sersir, packed
+import s04bridge
+type
+  FakeAlias {.serde(skipPrivate).} = ref ModelIncluded
+var w: PackedWriter
+discard encode(w, FakeAlias())
+NIM
+reject s04ClientFlattenOpaque 'sersir: cannot flatten private field Wrap.inner.secret; use an accessible value record, not opaque storage' <<'NIM'
+import sersir, packed
+import s04bridge
+type Wrap {.serde.} = object
+  inner {.flatten.}: OpaquePrivate
+var w: PackedWriter
+discard encode(w, Wrap(inner: makeOpaque(1, 2)))
+NIM
+reject s04ClientOpaqueDirectCtor "undeclared field: 'secret' for type OpaquePrivate" <<'NIM'
+import s04bridge
+discard OpaquePrivate(number: 1, secret: 2)
+NIM
+reject s04IncludedWithSkipSerializing 'sersir: included cannot be combined with skipPrivate or skip annotations on Model.secret' <<'NIM'
+import sersir, named
+type Model* {.serialize.} = object
+  number*: int
+  secret {.included, skipSerializing.}: int
+var w: KeyWriter
+discard encode(w, Model(number: 1, secret: 2))
+NIM
+reject s04IncludedWithSkipDeserializing 'sersir: included cannot be combined with skipPrivate or skip annotations on Model.secret' <<'NIM'
+import sersir, named
+type Model* {.deserialize.} = object
+  number*: int
+  secret {.included, skipDeserializing.}: int
+var r = script(@["number"], @[1])
+discard decode(r, Model)
+NIM
+reject s04IncludedWithSkipPrivateSer 'sersir: included cannot be combined with skipPrivate or skip annotations on Model.secret' <<'NIM'
+import sersir, named
+type Model* {.serialize(skipPrivateSerializing).} = object
+  number*: int
+  secret {.included.}: int
+var w: KeyWriter
+discard encode(w, Model(number: 1, secret: 2))
+NIM
+reject s04IncludedWithSkipPrivateDeser 'sersir: included cannot be combined with skipPrivate or skip annotations on Model.secret' <<'NIM'
+import sersir, named
+type Model* {.deserialize(skipPrivateDeserializing).} = object
+  number*: int
+  secret {.included.}: int
+var r = script(@["number"], @[1])
+discard decode(r, Model)
+NIM
+
+# S04: A55 (unknown option or passing a second type inside grouped owner marker)
+reject s04UnknownOptionSerde 'sersir: unknown option noSuchOption on Model' <<'NIM'
+import sersir, packed
+type Model {.serde(noSuchOption).} = object
+  id: int
+var w: PackedWriter
+discard encode(w, Model(id: 1))
+NIM
+reject s04SecondTypeOption 'sersir: unknown option Other on Model' <<'NIM'
+import sersir, packed
+type
+  Other = object
+    x: int
+  Model {.serde(Other).} = object
+    id: int
+var w: PackedWriter
+discard encode(w, Model(id: 1))
+NIM
+reject s04SecondTypeAfterSkipPrivate 'sersir: unknown option Other on Model' <<'NIM'
+import sersir, packed
+type
+  Other = object
+    x: int
+  Model {.serde(skipPrivate, Other).} = object
+    id: int
+var w: PackedWriter
+discard encode(w, Model(id: 1))
+NIM
+reject s04UnknownOptionSerialize 'sersir: unknown option noSuchOption on Model' <<'NIM'
+import sersir, packed
+type Model {.serialize(noSuchOption).} = object
+  id: int
+var w: PackedWriter
+discard encode(w, Model(id: 1))
+NIM
+reject s04UnknownOptionDeserialize 'sersir: unknown option noSuchOption on Model' <<'NIM'
+import sersir, packed
+type Model {.deserialize(noSuchOption).} = object
+  id: int
+var r = reader(@[1'u8])
+discard decode(r, Model)
+NIM
+
+# S04: A71 (mixed/duplicate markers and direction-only enforcement)
+reject s04DupSerde 'sersir: duplicate owner marker serde on Model' <<'NIM'
+import sersir, packed
+type Model {.serde(serde).} = object
+  id: int
+var w: PackedWriter
+discard encode(w, Model(id: 1))
+NIM
+reject s04DupSerialize 'sersir: duplicate owner marker serialize on Model' <<'NIM'
+import sersir, packed
+type Model {.serialize(serialize).} = object
+  id: int
+var w: PackedWriter
+discard encode(w, Model(id: 1))
+NIM
+reject s04DupDeserialize 'sersir: duplicate owner marker deserialize on Model' <<'NIM'
+import sersir, packed
+type Model {.deserialize(deserialize).} = object
+  id: int
+var r = reader(@[1'u8])
+discard decode(r, Model)
+NIM
+reject s04MixedSerdeDeserialize 'sersir: conflicting mode marker deserialize on Model' <<'NIM'
+import sersir, packed
+type Model {.serde(deserialize).} = object
+  id: int
+var w: PackedWriter
+discard encode(w, Model(id: 1))
+NIM
+reject s04MixedSerializeSerde 'sersir: conflicting mode marker serde on Model' <<'NIM'
+import sersir, packed
+type Model {.serialize(serde).} = object
+  id: int
+var w: PackedWriter
+discard encode(w, Model(id: 1))
+NIM
+reject s04MixedDeserializeSerialize 'sersir: conflicting mode marker serialize on Model' <<'NIM'
+import sersir, packed
+type Model {.deserialize(serialize).} = object
+  id: int
+var r = reader(@[1'u8])
+discard decode(r, Model)
+NIM
+reject s04WriteOnlyDecode 'Type mismatch' <<'NIM'
+import sersir, packed
+type Model {.serialize(renameAll(SnakeCase), skipPrivate).} = object
+  userId*: int
+  secret: int
+var r = reader(@[1'u8])
+discard decode(r, Model)
+NIM
+reject s04ReadOnlyEncode 'Type mismatch' <<'NIM'
+import sersir, packed
+type Model {.deserialize(renameAll(SnakeCase), denyUnknownFields).} = object
+  userId*: int
+var w: PackedWriter
+discard encode(w, Model(userId: 1))
+NIM
+reject s04DroppedSecondNotRead 'Type mismatch' <<'NIM'
+import sersir, packed
+type Model {.serialize, deserialize.} = object
+  id*: int
+var r = reader(@[1'u8])
+discard decode(r, Model)
+NIM
+reject s04DroppedSecondNotWrite 'Type mismatch' <<'NIM'
+import sersir, packed
+type Model {.deserialize, serialize.} = object
+  id*: int
+var w: PackedWriter
+discard encode(w, Model(id: 1))
 NIM

@@ -17,15 +17,14 @@ type
     ssWriter: T
     ssIndex: int
     result: string
-  Explicit[ssModel, ssWriter] = object
+  Explicit[ssModel, ssWriter] {.serde.} = object
     ssNif0: ssModel
     ssValue0: ssWriter
-  Branch = object
+  Branch {.serde.} = object
     case
     of Hit: ssObj: int
     of Miss: discard
 
-deriveSerde(Explicit, Branch)
 const ssIndex = 42
 var ssReader = reader([1'u8, 2, 3, 1, 120])
 let row = must(decode(ssReader, Example[int]))
