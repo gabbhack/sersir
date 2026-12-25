@@ -14,7 +14,7 @@ type
 
   Box[T] {.serde(transparent).} = object
     inner: T
-  Group = object
+  Group {.flattenable.} = object
     items {.renamed("a/b~c").}: Box[seq[Lease]]
   Projected {.serde.} = object
     group {.flatten.}: Group

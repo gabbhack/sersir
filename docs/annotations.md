@@ -101,13 +101,12 @@ type
   Id[T] {.serde(transparent).} = object
     value: T
     cache {.skipped, defaultValue: 9.}: int
-  Header = object
+  Header {.serde(flattenable).} = object
     id: Id[int]
-  Row = object
+  Row {.serde.} = object
     header {.flatten.}: Header
     count: int
 
-deriveSerde(Row)
 var input = reader([7'u8, 3])
 var output: PackedWriter
 try:
@@ -165,16 +164,23 @@ type
   a flag can mark `readPresence` with [`{.framedPresence.}`](design.md#structural-annotations)
   to read finite chains. Ordinary options and finite writes are unchanged.
 
-**`flatten`** excludes other field annotations except `included` on a private field.
+**`flatten`** requires the child record's owner declaration to opt in explicitly
+with **`flattenable`** (for example `{.serde(flattenable, renameAll(SnakeCase)).}`),
+and excludes other field annotations except `included` on a private field.
 It inserts a concrete value object's fields at that position, base first,
 recursing through further `flatten` fields. A value object can inherit from
-a `ref object`; the field itself cannot be a ref. The child needs no registration.
-This explicitly selects its **structure**, not a whole-child codec. Ordinary
-leaves, including transparent ones, still use open codecs and adapters.
+a `ref object`; the field itself cannot be a ref.
+This explicitly selects the child's **structure**, not a whole-child codec:
+importing a custom whole-child writer does not intercept `flatten`, while an
+ordinary nested field remains open to whole-value codecs. Ordinary leaves,
+including transparent ones, still use open codecs and adapters.
 
 - Every leaf retains its declaring type's names, aliases, defaults, skips,
-  predicates and hooks. Only the enclosing record handles unknown keys;
-  nested strictness and handlers apply when reading that child separately.
+  predicates, hooks, field validators and D2+ privacy policy (a parent's
+  `skipPrivate` never replaces a missing policy on the child). Only the
+  enclosing record handles unknown keys; a `flattenable` child cannot declare
+  its own unknown-key policy (`denyUnknownFields`/`onUnknownKeys`), whole
+  conversion, whole-value codec or model validator.
   A container is always constructed, even if empty. Missing leaves follow
   their own rules, not a parent default. Missing required leaves are errors.
 - All exposed keys share one dispatch table and duplicate check. Static

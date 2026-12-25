@@ -21,7 +21,7 @@ type
     case
     of Text: text: string
     of Done: discard
-  Size = object
+  Size {.serde(flattenable).} = object
     height {.aliases("h").}: int
   Bare {.serde(untagged).} = object
     id: int

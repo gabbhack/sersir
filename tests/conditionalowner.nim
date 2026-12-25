@@ -13,7 +13,7 @@ type
       token* {.renamed("pin"), skipped.}: T
     else:
       number* {.aliases("old"), defaultValue: 9.}: int
-  Derived*[T] = object of Header[T]
+  Derived*[T] {.flattenable.} = object of Header[T]
     count*: int
   Row*[T] {.serde.} = object
     when T is int:

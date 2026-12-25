@@ -20,11 +20,11 @@ type
   OutOnly {.serialize(transparent).} = object
     ignored {.skipSerializing.}: int
     value: int
-  Empty = object
-  Pair {.serdeOptions(renameAll(SnakeCase), denyUnknownFields).} = object
+  Empty {.flattenable.} = object
+  Pair {.serde(flattenable, renameAll(SnakeCase)).} = object
     leftId: Stamp
     rightId {.aliases("r", SnakeCase).}: int
-  Inner[T] = object
+  Inner[T] {.flattenable.} = object
     pair {.flatten.}: T
     next: int
   Flat[T] = object
@@ -82,12 +82,12 @@ type
     case
     of Yes: selected {.flatten.}: Pair
     of No: other: int
-  SparseIn = object
+  SparseIn {.deserialize(flattenable).} = object
     opt {.omitNone.}: Opt[int]
     hidden {.skipDeserializing, defaultValue: 8.}: int
   OuterIn {.deserialize.} = object
     sparse {.flatten.}: SparseIn
-  SparseOut = object
+  SparseOut {.serialize(flattenable).} = object
     opt: Opt[int]
     hidden {.skipSerializeIf(isEight).}: int
   OuterOut {.serialize.} = object
@@ -96,7 +96,7 @@ type
     first: int
     part {.flatten.}: Many
     last: int
-  Many = object
+  Many {.flattenable.} = object
     a, b, c, d, e, f, g, h, i, j, k, l, m, n: int
 
 func isEight(x: int): bool = x == 8
@@ -114,7 +114,7 @@ assert defaults.sparse.opt.isNone and defaults.sparse.hidden == 8
 type
   Base[T] = ref object of RootObj
     x {.aliases("old").}: T
-  Derived = object of Base[int]
+  Derived {.flattenable.} = object of Base[int]
     y: int
   Row = object
     data {.flatten.}: Derived

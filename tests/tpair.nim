@@ -176,7 +176,7 @@ proc testA04() =
 # parent overriding one-sided child via explicit deserWith(C)
 # ---------------------------------------------------------------------------
 type
-  ChildReadOnly {.deserialize.} = object
+  ChildReadOnly {.deserialize(flattenable).} = object
     n: int
   ParentReadOnly {.deserialize.} = object
     child: ChildReadOnly
