@@ -99,10 +99,6 @@ roundtrip(Wide, [0'u8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
 var noneLeft = script(@[], @[])
 let defaults = must(decode(noneLeft, Outer))
 assert defaults.sparse.opt.isNone and defaults.sparse.hidden == 8
-var positional = reader([0'u8])
-assert rejected(decode(positional, Outer)).kind == unsupportedValue
-var writer: PackedWriter
-assert rejected(encode(writer, defaults)).kind == unsupportedValue
 
 # The projected field is a value even though its base is a ref object.
 type

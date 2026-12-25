@@ -17,9 +17,27 @@ proc offset*[T](r: var Named): int = 99
 proc serialize*[S: Serializer](s: var S; v: Id) {.raises: SerdeFailure.} = serialize(s, int(v))
 proc deserialize*[D: Deserializer](d: var D; t: typedesc[Id]): Id {.raises: SerdeFailure.} = Id(deserialize(d, int))
 
-template namedFields*(s: PackedWriter): bool = true
+type NamedBytesWriter = object
+  data: seq[byte]
 
-var writer: PackedWriter
+func recordMode*(s: NamedBytesWriter): NamedLayout = NamedLayout()
+proc writeInt*(s: var NamedBytesWriter; x: int64) {.raises: SerdeFailure.} =
+  if x < 0 or x > 255: reject(outOfRange, "expected one byte")
+  s.data.add byte(x)
+proc writeBool*(s: var NamedBytesWriter; x: bool) = s.data.add byte(ord(x))
+proc writePresence*(s: var NamedBytesWriter; present: bool) = s.writeBool(present)
+proc writeString*(s: var NamedBytesWriter; x: string) {.raises: SerdeFailure.} =
+  s.writeInt(int64(x.len))
+  for c in x: s.data.add byte(c)
+proc beginSeq*(s: var NamedBytesWriter; count: int) {.raises: SerdeFailure.} = s.writeInt(int64(count))
+proc writeElement*(s: var NamedBytesWriter; index: ElementPosition) = discard
+proc endSeq*(s: var NamedBytesWriter) = discard
+proc beginRecord*(s: var NamedBytesWriter; count: int) = discard
+proc writeField*(s: var NamedBytesWriter; index: RecordPosition; name: string) = discard
+proc endRecord*(s: var NamedBytesWriter) = discard
+proc finishWrite*(s: var NamedBytesWriter): seq[byte] = move(s.data)
+
+var writer: NamedBytesWriter
 assert must(encode(writer, Row[Id](c: Id(3)))) == @[6'u8, 0, 0, 0]
 var d = script(@["a", "b", "c", "d", "e"], @[1, 2, 3, 4, 5])
 let row = must(decode(d, Row[Id]))

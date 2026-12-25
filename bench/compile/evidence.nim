@@ -34,7 +34,7 @@ proc usesExceptions*(source: string): bool {.raises.} =
     let parts = decl.split('=')
     if parts.len == 2 and parts[0].strip() == "SersirProtocolVersion*":
       let version = parts[1].strip()
-      require version in ["1", "2", "3"], "Unrecognized protocol: " & version
+      require version in ["1", "2", "3", "4"], "Unrecognized protocol: " & version
       return version != "1"
   fail("Missing protocol version")
 
