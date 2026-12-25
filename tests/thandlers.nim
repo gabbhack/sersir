@@ -4,8 +4,6 @@ import sersir, named, packed
 from handlers import Row, RowOut, Pair
 
 # Same signatures as the owner's hooks. A type-only import must not select these.
-proc writeId[S: Serializer](v: int; s: var S) = assert false
-proc readId[D: Deserializer](d: var D): int = 99
 func omitted(n: int): bool = false
 func init[T](): T = T(99)
 func fallback(): int = 99
@@ -13,8 +11,9 @@ proc report(key: string) = assert false
 type Offset = object
 
 # Explicit witnesses must not dispatch to broader client overloads.
-proc serialize[C; S: Serializer](c: typedesc[C]; v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v + 99)
-proc deserialize[C; D: Deserializer](c: typedesc[C]; d: var D): int {.raises: SerdeFailure.} = deserialize(d, int) - 99
+proc serialize[C; S: Serializer](s: var S; v: int; c: typedesc[C]) {.raises: SerdeFailure.} = serialize(s, v + 99)
+proc deserialize[C; D: Deserializer](d: var D; t: typedesc[int]; c: typedesc[C]): int {.raises: SerdeFailure.} =
+  deserialize(d, int) - 99
 
 var keys: KeyWriter
 assert must(encode(keys, RowOut[int](id: 1, other: 2, count: 0, value: 3))) == @["id", "other", "value"]

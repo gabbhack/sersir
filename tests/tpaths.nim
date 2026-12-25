@@ -393,21 +393,22 @@ proc testA112() =
   assert ePosWrite.kind == outOfRange and ePosWrite.path == "/second_field"
 
 var convInCalls = 0
-proc failFrom(x: int): int {.raises: SerdeFailure.} =
-  inc convInCalls
-  reject(invalidValue, "from failed")
-
 var convOutCalls = 0
-proc failInto(x: int): int {.raises: SerdeFailure.} =
-  inc convOutCalls
-  reject(invalidValue, "into failed")
 
 type
-  WrapTrans {.serde(transparent).} = object
-    inner {.tryFrom(int, failFrom), tryInto(failInto).}: int
+  WrapTrans {.serde(via(int)).} = object
+    inner: int
 
   ConvOuter {.serde.} = object
     item {.renamed("a/b~").}: WrapTrans
+
+proc fromWire(x: int; t: typedesc[WrapTrans]): WrapTrans {.raises: SerdeFailure.} =
+  inc convInCalls
+  reject(invalidValue, "from failed")
+
+proc toWire(x: WrapTrans; w: typedesc[int]): int {.raises: SerdeFailure.} =
+  inc convOutCalls
+  reject(invalidValue, "into failed")
 
 proc testConvAndTransparentPath() =
   convInCalls = 0

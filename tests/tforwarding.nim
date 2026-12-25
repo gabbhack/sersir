@@ -79,13 +79,15 @@ var input = reader([7'u8])
 assert rejected(decode(input, Outer)).message == "custom read"
 
 type
-  SplitIn {.deserialize(transparent).} = ref object
-    back {.deserializeWith(stop).}: SplitIn
-    number {.skipDeserializing.}: int
+  StopCodec = object
+  SplitIn {.deserialize(with(StopCodec)).} = ref object
+    back: SplitIn
+    number: int
   SplitOut {.serialize(transparent).} = ref object
     back {.skipSerializing.}: SplitOut
     number: int
-proc stop[D: Deserializer](d: var D): SplitIn {.raises: SerdeFailure.} =
+proc deserialize[D: Deserializer](d: var D; t: typedesc[SplitIn]; c: typedesc[
+    StopCodec]): SplitIn {.raises: SerdeFailure.} =
   discard deserialize(d, int)
   reject(invalidValue, "hook")
 proc write(x: SplitOut) {.raises: SerdeFailure.} =

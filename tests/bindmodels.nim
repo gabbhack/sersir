@@ -24,8 +24,9 @@ func makeExplicit*(): int = system.`+`(1, 2)
 func makeConstruct*(): int = Preset(n: settings.n).n
 func makeOverloaded*(): int = bindmodels.value[int](3)
 func makeBoxField*[T](): T = value[T](5)
-proc serialize*[S: Serializer](c: typedesc[Offset[Tag]]; v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v + 1)
-proc deserialize*[D: Deserializer](c: typedesc[Offset[Tag]]; d: var D): int {.raises: SerdeFailure.} = deserialize(d, int) - 1
+proc serialize*[S: Serializer](s: var S; v: int; c: typedesc[Offset[Tag]]) {.raises: SerdeFailure.} = serialize(s, v + 1)
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[int]; c: typedesc[Offset[Tag]]): int {.raises: SerdeFailure.} =
+  deserialize(d, int) - 1
 
 type
   Item* {.serde.} = object
@@ -41,7 +42,7 @@ type
   Pred* {.serialize.} = object
     n* {.skipSerializeIf(`omit`[int]).}: int
   Row* {.serde.} = object
-    n* {.deserWith(Offset[Tag]).}: int
+    n* {.with(Offset[Tag]).}: int
 
 # Generic declaration pragmas retain references to T and N, even when
 # the compiler coalesces the annotations on the specialized field.

@@ -2,7 +2,10 @@ import sersir
 
 func pick*[T: HasDefault](): int = 42
 func hide*[T](v: T): bool = true
-template take*[T](r: untyped): T = T(deserialize(r, int) + 2)
+type TakeCodec*[T] = object
+proc deserialize*[T; D: Deserializer](d: var D; target: typedesc[T]; c: typedesc[TakeCodec[
+    T]]): T {.raises: SerdeFailure.} =
+  T(deserialize(d, int) + 2)
 
 type
   Key*[T] = distinct T
@@ -29,6 +32,6 @@ type
     applied* {.defaultWith(((pick[T]))).}: int
     qualified* {.defaultWith(callowner.pick[T]).}: int
   ReadHooks*[T] {.deserialize.} = object
-    n* {.deserializeWith((take[int])).}: int
+    n* {.with((TakeCodec[int])).}: int
   WriteHooks*[T] {.serialize.} = object
     n* {.skipSerializeIf((hide[T])).}: int
