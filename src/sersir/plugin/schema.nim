@@ -94,6 +94,9 @@ type
     choices*: Pool[ChoiceId, Choice]
     gates*: int
     namedOnly*: bool
+  EnumMember* = object
+    sym*: NifCursor
+    name*, wire*: string
   Schema* = object
     model*: NifCursor
     location*: LineInfo
@@ -486,6 +489,47 @@ proc badStorage*(decl: TypeDecl; declarations: NifCursor): NifCursor =
     let head = findTypeDecl(declarations, decl.genericHead.symId)
     if head.hasMore: result = storagePragma(head.asTypeDecl.pragmas)
 
+proc enumMapping*(decl: TypeDecl): seq[EnumMember] {.raises: SchemaError.} =
+  let typeName = decl.sourceName
+  if decl.body.typeKind notin {EnumT, OnumT}:
+    bad(decl.name, "cannot prove unambiguous default enum mapping for " & typeName &
+        "; define an explicit enum codec")
+  result = @[]
+  var item = decl.body.firstChild
+  if not item.hasMore:
+    bad(decl.name, "cannot prove unambiguous default enum mapping for empty enum " & typeName &
+        "; define an explicit enum codec")
+  skip item # underlying integer base type
+  while item.hasMore:
+    if item.otherKind != EfldU:
+      bad(item, "cannot prove unambiguous default enum mapping for " & typeName &
+          "; define an explicit enum codec")
+    let member = item.asLocal
+    if member.name.kind != SymbolDef:
+      bad(member.name, "cannot prove unambiguous default enum mapping for " & typeName &
+          "; define an explicit enum codec")
+    let memberName = member.name.symId.symBasename
+    var wire = ""
+    if member.val.exprKind == TupX:
+      var part = member.val.firstChild
+      skip part # ordinal value
+      if part.kind != StrLit:
+        bad(member.name, "cannot prove unambiguous default enum mapping for " & typeName & "." & memberName &
+            "; define an explicit enum codec")
+      wire = part.stringValue
+    else:
+      bad(member.name, "cannot prove unambiguous default enum mapping for " & typeName & "." & memberName &
+          "; define an explicit enum codec")
+    for prev in result:
+      if prev.wire == wire:
+        bad(member.name, "duplicate enum string representation \"" & wire & "\" on " & typeName &
+            " (" & prev.name & ", " & memberName & "); define an explicit enum codec")
+    result.add EnumMember(sym: member.name, name: memberName, wire: wire)
+    skip item
+  if result.len == 0:
+    bad(decl.name, "cannot prove unambiguous default enum mapping for empty enum " & typeName &
+        "; define an explicit enum codec")
+
 proc requireRecord*(decl: TypeDecl; declarations: NifCursor; operation: string; via = "") {.raises: SchemaError.} =
   let p = decl.badStorage(declarations)
   if not p.hasMore: return
@@ -628,7 +672,7 @@ proc remaining(tag, declarations: NifCursor; arms: seq[Arm]): seq[NifCursor] {.r
     names = @[ident("false"), ident("true")]
   elif tag.kind == Symbol:
     let node = findTypeDecl(declarations, tag.symId)
-    if node.hasMore and node.asTypeDecl.body.typeKind == EnumT:
+    if node.hasMore and node.asTypeDecl.body.typeKind in {EnumT, OnumT}:
       for item in node.asTypeDecl.body.children:
         if item.tagText == "efld": names.add symbol(item.asLocal.name)
   var used: seq[string] = @[]
