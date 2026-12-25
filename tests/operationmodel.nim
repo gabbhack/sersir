@@ -6,7 +6,10 @@ func omit*(x: int): bool = x == 0
 type
   Row* {.serde.} = object
     x* {.aliases("old"), defaultValue: 5.}: int
-    y* {.defaultValue: 9, skipSerializeIf: omit.}: int
+    y* {.defaultValue: 9.}: int
+  RowOut* {.serialize.} = object
+    x*: int
+    y* {.skipSerializeIf: omit.}: int
   Tagged* {.serde.} = object
     case kind*: bool
     of true: a*: int

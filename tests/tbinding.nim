@@ -1,7 +1,7 @@
 ## Only the model declarations, never same-named client symbols, control the wire.
 import checkcalls
 import sersir, named, packed, std/assertions
-from bindmodels import Item, Preset, Row, Pred, Box
+from bindmodels import Item, Preset, Row, Pred, Box, BoxOut
 
 const settings = Preset(n: 99)
 func `+`(a, b: int): int =
@@ -32,7 +32,7 @@ var missing = script(@[], @[])
 let box = must(decode(missing, Box[int, 4]))
 assert box.field == 5 and box.size == 4
 var boxKeys: KeyWriter
-assert must(encode(boxKeys, box)) == @["size"]
+assert must(encode(boxKeys, BoxOut[int, 4](field: box.field, size: box.size))) == @["size"]
 
 # Exercise local private specializations and all directional hooks.
 proc put[T](v: T; w: var PackedWriter) {.untyped, raises: SerdeFailure.} = serialize(w, v + 3)

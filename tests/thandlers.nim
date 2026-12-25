@@ -1,7 +1,7 @@
 import checkcalls
 import std/assertions
 import sersir, named, packed
-from handlers import Row, Pair
+from handlers import Row, RowOut, Pair
 
 # Same signatures as the owner's hooks. A type-only import must not select these.
 proc writeId[S: Serializer](v: int; s: var S) = assert false
@@ -17,7 +17,7 @@ proc serialize[C; S: Serializer](c: typedesc[C]; v: int; s: var S) {.raises: Ser
 proc deserialize[C; D: Deserializer](c: typedesc[C]; d: var D): int {.raises: SerdeFailure.} = deserialize(d, int) - 99
 
 var keys: KeyWriter
-assert must(encode(keys, Row[int](id: 1, other: 2, count: 0, value: 3))) == @["id", "other", "value"]
+assert must(encode(keys, RowOut[int](id: 1, other: 2, count: 0, value: 3))) == @["id", "other", "value"]
 var d = script(@["id", "other"], @[2, 3])
 let row = must(decode(d, Row[int]))
 assert row.id == 1 and row.other == 2 and row.count == 7 and row.value == 8
@@ -34,9 +34,9 @@ type More {.serde.} = object
 var none = script(@[], @[])
 assert must(decode(none, More)).v == 100
 
-from handlers import Quoted
+from handlers import Quoted, QuotedOut
 var quotedKeys: KeyWriter
-assert must(encode(quotedKeys, Quoted(id: 1, other: 2, count: 0, value: 3))) == @["id", "other", "value"]
+assert must(encode(quotedKeys, QuotedOut(id: 1, other: 2, count: 0, value: 3))) == @["id", "other", "value"]
 var quotedInput = script(@["id", "other"], @[2, 3])
 let quoted = must(decode(quotedInput, Quoted))
 assert quoted.id == 1 and quoted.other == 2 and quoted.count == 7 and quoted.value == 8

@@ -186,10 +186,27 @@ proc annotation(p: NifCursor; origin: string): string =
     if moduleId(sym.symText) == origin: return sym.symBasename
   result = ""
 
+proc hasMarker*(decl: TypeDecl; origin, name: string): bool =
+  for p in decl.pragmas.children:
+    if annotation(p, origin) == name: return true
+  result = false
+
 proc marked*(decl: TypeDecl; origin, direction: string): bool =
   for p in decl.pragmas.children:
     if annotation(p, origin) in ["serde", direction]: return true
   result = false
+
+proc declaredMode*(decl: TypeDecl; origin: string): SchemaMode {.raises: SchemaError.} =
+  let hasSerde = decl.hasMarker(origin, "serde")
+  let hasWrite = decl.hasMarker(origin, "serialize")
+  let hasRead = decl.hasMarker(origin, "deserialize")
+  let count = ord(hasSerde) + ord(hasWrite) + ord(hasRead)
+  if count > 1:
+    bad(decl.pragmas, "conflicting mode markers on " & decl.sourceName &
+        "; use one of {.serde.}, {.serialize.}, or {.deserialize.}")
+  if hasWrite: result = WriteOnlyMode
+  elif hasRead: result = ReadOnlyMode
+  else: result = PairedMode
 
 proc genericHead*(decl: TypeDecl): NifCursor =
   result = default(NifCursor)
@@ -220,7 +237,8 @@ proc argument(args: openArray[NifCursor]; i: int; where: NifCursor): NifCursor {
   if i < 0 or i >= args.len: bad(where, "missing pragma argument")
   result = args[i]
 
-proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""): Options {.raises: SchemaError.} =
+proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = "";
+    mode = PairedMode; checkMode = false): Options {.raises: SchemaError.} =
   var tagName = ""
   var contentName = ""
   var infer = false
@@ -254,8 +272,34 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
         args.add a
         skip a
     let key = spelling(head)
+    if key in ["serde", "serialize", "deserialize"]:
+      bad(p, "conflicting mode marker " & key & " on " & label &
+          "; use one of {.serde.}, {.serialize.}, or {.deserialize.}")
     if key in used: invalid(p, "duplicate pragma " & key)
     used.add key
+    if checkMode:
+      case mode
+      of PairedMode:
+        if key == "skipSerializeIf":
+          bad(p, "skipSerializeIf is not allowed in paired schema " & label &
+              "; use {.serialize.} for a write-only model")
+        if key in ["renameSerialize", "renameDeserialize"]:
+          bad(p, key & " is not allowed in paired schema " & label &
+              "; use renamed or aliases, or separate {.serialize.} / {.deserialize.} models")
+        if key in ["skipSerializing", "skipDeserializing"]:
+          bad(p, key & " is not allowed in paired schema " & label &
+              "; use skipped, or separate {.serialize.} / {.deserialize.} models")
+        if key in ["skipPrivateSerializing", "skipPrivateDeserializing"]:
+          bad(p, key & " is not allowed in paired schema " & label &
+              "; use skipPrivate, or separate {.serialize.} / {.deserialize.} models")
+      of WriteOnlyMode:
+        if key in ["renameDeserialize", "skipDeserializing", "skipPrivateDeserializing",
+            "deserializeWith", "fromWire", "tryFrom"]:
+          bad(p, key & " is read-only and not allowed in write-only schema " & label)
+      of ReadOnlyMode:
+        if key in ["renameSerialize", "skipSerializing", "skipPrivateSerializing",
+            "skipSerializeIf", "serializeWith", "into", "tryInto"]:
+          bad(p, key & " is write-only and not allowed in read-only schema " & label)
     let needsType = key in ["skipPrivate", "skipPrivateSerializing", "skipPrivateDeserializing",
                             "renameAll", "onUnknownKeys", "denyUnknownFields", "transparent", "tag", "content"]
     if key notin ["defaultValue", "untagged", "validate", "fromWire", "tryFrom", "into", "tryInto"] and needsType !=
@@ -350,6 +394,13 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
     invalid(pragmas, "aliases conflicts with renameDeserialize or renamed")
   if result.codec.hasMore and (result.writer.hasMore or result.reader.hasMore):
     invalid(pragmas, "deserWith conflicts with directional hooks")
+  if checkMode and mode == PairedMode:
+    if result.input.enabled != result.output.enabled:
+      bad(pragmas, "paired schema requires both read and write conversions on " & label &
+          "; use {.serialize.} or {.deserialize.} for a one-way conversion")
+    if result.writer.hasMore != result.reader.hasMore:
+      bad(pragmas, "one-sided field hook is not allowed in paired schema " & label &
+          "; use deserWith(C) or separate {.serialize.} / {.deserialize.} models")
 
 proc checkAlias*(alias: TypeDecl; origin: string; isRef: bool) {.raises: SchemaError.} =
   let name = spelling(alias.name)
@@ -448,16 +499,25 @@ type
   Context = object
     declarations: NifCursor
     origin, direction, registration: string
+    mode: SchemaMode
 
 proc `=copy`(dest: var Context; src: Context) {.error.}
 proc `=dup`(src: Context): Context {.error.}
 
-proc parts(ctx: Context; hierarchy: seq[TypeDecl]): seq[Part] {.raises: SchemaError.} =
+proc parts(ctx: Context; hierarchy: seq[TypeDecl]; enforce = true): seq[Part] {.raises: SchemaError.} =
   result = @[]
   for i in countdown(hierarchy.high, 0):
     let decl = hierarchy[i]
+    if ctx.mode == PairedMode and i > 0:
+      let hasSerde = decl.hasMarker(ctx.origin, "serde")
+      let hasWrite = decl.hasMarker(ctx.origin, "serialize")
+      let hasRead = decl.hasMarker(ctx.origin, "deserialize")
+      if not hasSerde and (hasWrite xor hasRead):
+        let kind = if hasRead: "read-only" else: "write-only"
+        bad(decl.pragmas, "paired schema cannot inherit from " & kind & " base " & decl.sourceName &
+            "; mark " & decl.sourceName & " with {.serde.} or use a directional subtype")
     let owner = decl.sourceModule
-    var opts = options(decl.pragmas, spelling(decl.name), ctx.origin, true)
+    var opts = options(decl.pragmas, spelling(decl.name), ctx.origin, true, mode = ctx.mode, checkMode = enforce)
     opts.source = owner
     opts.reading = ctx.direction == "deserialize"
     if decl.genericHead.hasMore:
@@ -578,6 +638,23 @@ proc expandRecord(m: var Layout; ctx: Context; field: sink Field) {.raises: Sche
   m.records.add Record(field: ensureMove(field))
   let parts = ctx.parts(hierarchy)
   if parts.len == 0: bad(loc, "empty flatten hierarchy")
+  if ctx.mode == PairedMode and hierarchy.len > 0:
+    let childDecl = hierarchy[0]
+    var hasSerde = childDecl.hasMarker(ctx.origin, "serde")
+    var hasWrite = childDecl.hasMarker(ctx.origin, "serialize")
+    var hasRead = childDecl.hasMarker(ctx.origin, "deserialize")
+    if childDecl.genericHead.hasMore:
+      let headNode = findTypeDecl(ctx.declarations, childDecl.genericHead.symId)
+      if headNode.hasMore:
+        let hd = headNode.asTypeDecl
+        hasSerde = hasSerde or hd.hasMarker(ctx.origin, "serde")
+        hasWrite = hasWrite or hd.hasMarker(ctx.origin, "serialize")
+        hasRead = hasRead or hd.hasMarker(ctx.origin, "deserialize")
+    if not hasSerde and (hasWrite xor hasRead):
+      let kind = if hasRead: "read-only" else: "write-only"
+      let childName = childDecl.sourceName
+      bad(loc, "paired schema cannot flatten " & kind & " model " & childName & " at " & label &
+          "; mark " & childName & " with {.serde.} or use a directional parent")
   template child: Options = parts[parts.len-1].owner
   for part in parts:
     if part.owner.validator.hasMore: bad(loc, "cannot flatten a validated model on " & label)
@@ -599,7 +676,7 @@ proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: G
   let decl = n.asLocal
   let name = spelling(decl.name)
   let prefix = if parent == RootRecord: owner.label else: m.records[parent].field.opts.label
-  var o = options(decl.annotations(owner.generic), name, owner.origin, false, prefix)
+  var o = options(decl.annotations(owner.generic), name, owner.origin, false, prefix, mode = ctx.mode, checkMode = true)
   o.specialize(owner.generic, owner.instance)
   o.source = owner.source
   if decl.exported.kind == DotToken:
@@ -642,6 +719,12 @@ proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: G
       if a notin inputs: inputs.add a
   else: inputs.add(if o.renameRead: o.readName else: normal)
   if not o.flatten and not m.transparent:
+    if ctx.mode == PairedMode:
+      if o.noWrite != o.noRead:
+        bad(n, "paired schema requires matching read/write participation on " & o.label)
+      if not o.noWrite and output notin inputs:
+        bad(n, "paired schema output key \"" & output & "\" on " & o.label &
+            " is not accepted on read; include the output name in aliases or use directional models")
     for other in m.fields:
       template conflict: string = " (first field: " & other.opts.label & "; conflicting field: " & o.label & ")"
       if not other.opts.noWrite and not o.noWrite and output == other.output:
@@ -775,6 +858,59 @@ proc checkConverted(body: NifCursor; opts: Options) {.raises: SchemaError.} =
   elif body.typeKind == ObjectT or body.stmtKind in {CaseS, StmtsS} or body.otherKind in {OfU, ElseU}:
     for child in body.children: checkConverted(child, opts)
 
+proc checkNestedPair(typ, loc, declarations: NifCursor; origin, rootName, fieldLabel: string;
+    seen: var seq[SymId]) {.raises: SchemaError.} =
+  if typ.typeKind == RefT:
+    checkNestedPair(typ.firstChild, loc, declarations, origin, rootName, fieldLabel, seen)
+    return
+  if typ.typeKind == ArrayT:
+    for child in typ.children: checkNestedPair(child, loc, declarations, origin, rootName, fieldLabel, seen)
+    return
+  if typ.typeKind == TupleT:
+    for child in typ.children:
+      if child.otherKind in {FldU, GfldU}:
+        checkNestedPair(child.asLocal.typ, loc, declarations, origin, rootName, fieldLabel, seen)
+      elif child.kind == TagLit and child.tagText == "kv":
+        var v = child.firstChild
+        skip v
+        if v.hasMore: checkNestedPair(v, loc, declarations, origin, rootName, fieldLabel, seen)
+      else:
+        checkNestedPair(child, loc, declarations, origin, rootName, fieldLabel, seen)
+    return
+  if typ.kind != Symbol or typ.symId in seen: return
+  seen.add typ.symId
+  let node = findTypeDecl(declarations, typ.symId)
+  if not node.hasMore: return
+  let decl = node.asTypeDecl
+  var hasSerde = decl.hasMarker(origin, "serde")
+  var hasWrite = decl.hasMarker(origin, "serialize")
+  var hasRead = decl.hasMarker(origin, "deserialize")
+  if decl.genericHead.hasMore:
+    let headName = decl.genericHead.symId.symBasename
+    let headNode = findTypeDecl(declarations, decl.genericHead.symId)
+    if headNode.hasMore:
+      let headDecl = headNode.asTypeDecl
+      hasSerde = hasSerde or headDecl.hasMarker(origin, "serde")
+      hasWrite = hasWrite or headDecl.hasMarker(origin, "serialize")
+      hasRead = hasRead or headDecl.hasMarker(origin, "deserialize")
+    if headName in ["seq", "Opt", "Table"]:
+      var arg = decl.genericHead
+      skip arg
+      while arg.hasMore:
+        checkNestedPair(arg, loc, declarations, origin, rootName, fieldLabel, seen)
+        skip arg
+      return
+  if hasWrite and hasRead:
+    bad(loc, "conflicting direction markers on " & decl.sourceName)
+  if not hasSerde and (hasWrite xor hasRead):
+    let kind = if hasRead: "read-only" else: "write-only"
+    let childName = decl.sourceName
+    bad(loc, "paired schema " & rootName & " cannot structurally include " & kind & " model " & childName &
+        " at " & fieldLabel & "; mark " & childName &
+        " with {.serde.}, use a directional parent, or use an explicit field codec")
+  if decl.body.kind == Symbol or decl.body.typeKind == RefT:
+    checkNestedPair(decl.body, loc, declarations, origin, rootName, fieldLabel, seen)
+
 proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
               origin, direction, site: string; mode = PairedMode): Schema {.raises: SchemaError.} =
   # The compiler already instantiated each base, including constrained and
@@ -782,7 +918,8 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
   if hierarchy.len == 0: bad(model, "empty model hierarchy")
   let registration = if site == "": hierarchy[0].sourceModule else: site
   result = Schema(model: model, location: hierarchy[0].name.info, name: spelling(hierarchy[0].name), mode: mode)
-  let ctx = Context(declarations: declarations, origin: origin, direction: direction, registration: registration)
+  let ctx = Context(declarations: declarations, origin: origin, direction: direction,
+      registration: registration, mode: mode)
   let parts = ctx.parts(hierarchy)
   if parts.len == 0: bad(model, "empty model layout")
   result.opts = parts[parts.len-1].owner
@@ -818,14 +955,29 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
   if not sum.hasMore or result.opts.untagged:
     result.layouts.add layout(parts, ctx, default(NifCursor), sum)
     if result.opts.transparent:
-      var count = 0
-      for i, f in result.layouts[RootLayout].fields:
-        if (if result.opts.reading: f.opts.noRead else: f.opts.noWrite): continue
-        inc count
-        result.participant = i
-      if count != 1:
-        bad(hierarchy[0].name, "transparent requires exactly one field for " & direction & " on " &
-            result.name & "; found " & $count)
+      if mode == PairedMode:
+        var writeCount, readCount = 0
+        var writePart, readPart = FieldId(0)
+        for i, f in result.layouts[RootLayout].fields:
+          if not f.opts.noWrite:
+            inc writeCount
+            writePart = i
+          if not f.opts.noRead:
+            inc readCount
+            readPart = i
+        if writeCount != 1 or readCount != 1 or writePart != readPart:
+          bad(hierarchy[0].name, "transparent in paired schema " & result.name &
+              " requires one shared participating field for both directions")
+        result.participant = writePart
+      else:
+        var count = 0
+        for i, f in result.layouts[RootLayout].fields:
+          if (if result.opts.reading: f.opts.noRead else: f.opts.noWrite): continue
+          inc count
+          result.participant = i
+        if count != 1:
+          bad(hierarchy[0].name, "transparent requires exactly one field for " & direction & " on " &
+              result.name & "; found " & $count)
   else:
     var arm = sum.firstChild
     skip arm
@@ -845,6 +997,15 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
               " (" & spelling(prev.ctor) & ", " & spelling(ctor) & ")")
         result.layouts.add branch
       skip arm
+  if mode == PairedMode:
+    for shape in result.layouts:
+      for f in shape.fields:
+        if f.opts.noWrite and f.opts.noRead: continue
+        if f.opts.codec.hasMore or f.opts.writer.hasMore or f.opts.reader.hasMore or
+            f.opts.input.enabled or f.opts.output.enabled:
+          continue
+        var seen: seq[SymId] = @[]
+        checkNestedPair(f.decl.typ, f.decl.name, declarations, origin, rootName, f.opts.label, seen)
   for shape in result.layouts:
     if shape.choices.len > 0:
       var specs: seq[ChoiceSpec] = @[]
@@ -883,6 +1044,7 @@ proc forwardedField*(model, defs: NifCursor; hierarchy: seq[TypeDecl]; origin, d
   let decl = hierarchy[0]
   try:
     if not options(decl.pragmas, spelling(decl.name), origin, true).transparent: return
-    let next = analyze(model, defs, hierarchy, origin, direction, "")
+    let dirMode = if direction == "deserialize": ReadOnlyMode else: WriteOnlyMode
+    let next = analyze(model, defs, hierarchy, origin, direction, "", dirMode)
     result = next.layouts[RootLayout].fields[next.participant].step(next.opts.reading)
   except SchemaError: discard

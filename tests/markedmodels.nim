@@ -1,11 +1,19 @@
 import sersir
 
 type
-  User* {.serde(renameAll(SnakeCase)).} = object
+  UserIn* {.deserialize(renameAll(SnakeCase)).} = object
     userId*: int
     visits* {.renamed("n"), defaultValue: 3.}: int
+    password*: int
+  UserOut* {.serialize(renameAll(SnakeCase)).} = object
+    userId*: int
+    visits* {.renamed("n").}: int
     password* {.skipSerializing.}: int
   Box*[T] {.serde.} = object
+    item*: T
+  BoxOut*[T] {.serialize.} = object
+    item*: T
+  BoxIn*[T] {.deserialize.} = object
     item*: T
   Response* {.serialize.} = object
     id*: int
@@ -14,7 +22,7 @@ type
     id*: int
 
 # Ordinary declarations are visible during signature checking.
-proc make*(): User = User(userId: 7, visits: 9, password: 42)
+proc make*(): UserOut = UserOut(userId: 7, visits: 9, password: 42)
 
 # Registration and instantiation are in different modules.
 type

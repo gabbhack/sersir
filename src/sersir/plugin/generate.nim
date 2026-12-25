@@ -249,9 +249,14 @@ proc convertedInput(c: var Code; opts: Options; unframed: bool): string =
   if unframed: c.guardConversion(input, "result", opts.label)
   c.conversion(opts, input, true)
 
-proc convertedOutput(c: var Code; opts: Options; value: string; unframed: bool): string =
+proc convertedOutput(c: var Code; opts: Options; value: string; indent: int; unframed, checkWire: bool): string =
   let output = c.conversion(opts, value, false)
   if unframed: c.guardConversion(output, "ssObj", opts.label)
+  if checkWire and opts.input.enabled:
+    let wire = c.slot(c.bindings.wireType(opts))
+    let msg = c.literal("sersir: paired write conversion must return declared wire type on " & opts.label)
+    c.line(indent, "when not (typeof(" & output & ") is " & wire & " and " & wire & " is typeof(" & output &
+        ")): {.error: " & msg & ".}")
   "serialize(ssWriter, " & output & ")"
 
 proc validateValue(c: var Code; opts: Options; value: string; indent: int) =
@@ -259,11 +264,11 @@ proc validateValue(c: var Code; opts: Options; value: string; indent: int) =
   let call = c.hook(opts.validator, opts, "validate") & "(" & value & ")"
   c.line(indent, call)
 
-proc writeValue(c: var Code; m: Layout; f: Field; indent: int) =
+proc writeValue(c: var Code; m: Layout; f: Field; indent: int; paired: bool) =
   let v = c.access(m, f)
   c.validateValue(f.opts, v, indent)
   if f.opts.output.enabled:
-    let call = c.convertedOutput(f.opts, v, m.transparent)
+    let call = c.convertedOutput(f.opts, v, indent, m.transparent, paired)
     c.line(indent, call)
   elif f.opts.codec.hasMore:
     let op = c.slot(c.bindings.codecOperation(f, "serialize"))
@@ -293,7 +298,7 @@ proc openVariant(c: var Code; index: LayoutId; name: string) =
   c.fieldKey(8, "0", name)
   c.line(6, "else: ssWriter.writeInt(" & $index & "'i64)")
 
-proc writeRecord(c: var Code; m: Layout; lp: LayoutPlan; tag = "") =
+proc writeRecord(c: var Code; m: Layout; lp: LayoutPlan; paired: bool; tag = "") =
   if lp.namedOnly: c.line(2, "requireNamed(ssWriter)")
   for i in 0 ..< m.gates: c.line(2, "var " & gate(GateId(i+1)) & " = false")
   for choice in m.choices:
@@ -306,7 +311,7 @@ proc writeRecord(c: var Code; m: Layout; lp: LayoutPlan; tag = "") =
     if lp.tagPrefix:
       c.line(4, "when not (typeof(ssWriter) is NamedFields):")
       c.line(6, "atPath(" & c.literal(lp.fields[choice.tag].writeKey) & "):")
-      c.writeValue(m, tagField, 8)
+      c.writeValue(m, tagField, 8, paired)
   # Static layouts need neither a counting pass nor runtime inclusion flags.
   let first = ord(tag != "")
   let width = first + lp.writeWidth
@@ -320,7 +325,7 @@ proc writeRecord(c: var Code; m: Layout; lp: LayoutPlan; tag = "") =
       let key = c.literal(fp.writeKey)
       c.line(2, "atPath(" & key & "):")
       c.fieldKey(4, $index, key)
-      c.writeValue(m, f, 4)
+      c.writeValue(m, f, 4, paired)
       inc index
     c.line(2, "ssWriter.endRecord()")
     return
@@ -346,7 +351,7 @@ proc writeRecord(c: var Code; m: Layout; lp: LayoutPlan; tag = "") =
     c.line(2, "if ssWrite" & $i & ":")
     c.line(4, "atPath(" & key & "):")
     c.fieldKey(6, "ssIndex", key)
-    c.writeValue(m, f, 6)
+    c.writeValue(m, f, 6, paired)
     c.line(4, "inc ssIndex")
   c.line(2, "ssWriter.endRecord()")
 
@@ -386,13 +391,14 @@ proc cycleGuard(c: var Code; path: ForwardPath; m: Layout; writing: bool): strin
   result = ""
 
 proc emitWriter(c: var Code; schema: Schema; plan: SchemaPlan; path: ForwardPath) =
+  let paired = plan.mode == PairedMode
   if plan.strategy == TransparentNode:
     template m: Layout = schema.layouts[RootLayout]
     discard c.cycleGuard(path, m, true)
-    c.writeValue(m, m.fields[plan.participant], 2)
+    c.writeValue(m, m.fields[plan.participant], 2, paired)
     return
   if plan.strategy == RecordNode:
-    c.writeRecord(schema.layouts[RootLayout], plan.layouts[RootLayout])
+    c.writeRecord(schema.layouts[RootLayout], plan.layouts[RootLayout], paired)
     return
   # Match the resolved enum symbol. A binding pattern re-resolves the label
   # by name and fails if a client imports the type without its constructors.
@@ -405,7 +411,7 @@ proc emitWriter(c: var Code; schema: Schema; plan: SchemaPlan; path: ForwardPath
     c.line(2, "of " & c.slot(m.ctor) & ":")
     if schema.opts.tagging.kind == InternalTag:
       c.indented(2):
-        c.writeRecord(m, lp, c.literal(schema.opts.tag))
+        c.writeRecord(m, lp, paired, c.literal(schema.opts.tag))
       continue
     let name = c.literal(if tagged: schema.opts.content else: lp.wire)
     if tagged:
@@ -415,7 +421,7 @@ proc emitWriter(c: var Code; schema: Schema; plan: SchemaPlan; path: ForwardPath
     if tagged: c.fieldKey(6, "1", name)
     else: c.openVariant(index, name)
     c.indented(4):
-      c.writeRecord(m, lp)
+      c.writeRecord(m, lp, paired)
     if tagged: c.line(4, "ssWriter.endRecord()")
     else: c.line(6, "closeVariant(ssWriter)")
 
@@ -955,7 +961,7 @@ proc generate*(dest: var NifBuilder; m: Schema; plan: SchemaPlan; writing: bool;
   if writing:
     for opts in m.validators: code.validateValue(opts, "ssObj", 2)
     if plan.strategy == ConvertedNode:
-      code.line(2, code.convertedOutput(m.opts, "ssObj", true))
+      code.line(2, code.convertedOutput(m.opts, "ssObj", 2, true, plan.mode == PairedMode))
     else: code.emitWriter(m, plan, path)
   else:
     if plan.strategy == ConvertedNode:
@@ -999,8 +1005,12 @@ proc register*(dest: var NifBuilder; arg: NifCursor; siteInfo: LineInfo; decl, t
   let model = if arg.typeKind == RefT: arg.firstChild else: arg
   let here = siteInfo.filePath
   let local = here != "" and here == source.name.info.filePath
+  let modePrefix =
+    if writing and reading: "paired:"
+    elif writing: "write:"
+    else: "read:"
   # Reserve the empty site for the automatic (pragma-checked) entry point.
-  let site = c.literal(if local: source.sourceModule else: "<external>")
+  let site = c.literal(modePrefix & (if local: source.sourceModule else: "<external>"))
   var modelName = c.slot(arg)
   if decl.isGeneric and refs != 0:
     # Constrain the object parameter; the signature itself supplies ref.

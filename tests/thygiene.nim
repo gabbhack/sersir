@@ -60,12 +60,16 @@ const
   ssKeep0 = 19
 func omit[N: static int](v: int): bool = v == N
 
-type Shadows {.serde.} = object
-  a {.defaultValue: ssIndex, skipSerializeIf(omit[ssKeep0]).}: int
-  b {.defaultValue: ssNames + ssSlots.}: int
-  c {.defaultValue: ssValue0 + ssCount.}: int
-  d {.defaultValue: ssText + ssKey.}: int
-  e {.defaultValue: ssHit + ssNum.}: int
+type
+  Shadows {.deserialize.} = object
+    a {.defaultValue: ssIndex.}: int
+    b {.defaultValue: ssNames + ssSlots.}: int
+    c {.defaultValue: ssValue0 + ssCount.}: int
+    d {.defaultValue: ssText + ssKey.}: int
+    e {.defaultValue: ssHit + ssNum.}: int
+  ShadowsOut {.serialize.} = object
+    a {.skipSerializeIf(omit[ssKeep0]).}: int
+    b, c, d, e: int
 
 var partial = script(@["b"], @[50])
 let restored = must(decode(partial, Shadows))
@@ -74,7 +78,7 @@ assert restored.d == 29 and restored.e == 35
 var empty = script(@[], @[])
 assert must(decode(empty, Shadows)).b == 27
 var keys: KeyWriter
-assert must(encode(keys, Shadows(a: 19))) == @["b", "c", "d", "e"]
+assert must(encode(keys, ShadowsOut(a: 19))) == @["b", "c", "d", "e"]
 
 # Field selectors are model syntax, even if they resemble splicer slots.
 type Exported {.serde.} = object

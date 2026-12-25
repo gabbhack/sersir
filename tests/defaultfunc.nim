@@ -4,7 +4,7 @@ func default*(t: typedesc[bool]): bool = true
 func enabled*(): bool = default(bool)
 
 type
-  Flags* {.serde.} = object
+  Flags* {.deserialize.} = object
     implicit* {.defaultValue.}: bool
     explicit* {.defaultValue: default(bool).}: bool
     builtin* {.defaultValue: system.default(bool).}: bool

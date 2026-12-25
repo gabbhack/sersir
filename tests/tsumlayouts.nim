@@ -8,8 +8,15 @@ type
     case
     of Circle:
       radius {.aliases("r").}: T
-      extra {.skipSerializeIf(zero), defaultValue: 0.}: int
+      extra {.defaultValue: 0.}: int
     of Stop: discard
+  InternalOut[T] {.serialize(tag("type"), renameAll(CamelCase)).} = object
+    id: int
+    case
+    of CircleOut:
+      radius: T
+      extra {.skipSerializeIf(zero).}: int
+    of StopOut: discard
   Adjacent {.serdeOptions(tag("k"), content("a/b~"), denyUnknownFields).} = object
     case
     of Text: text: string
@@ -32,7 +39,7 @@ case circle
 of Circle(r, x): assert r == 10 and x == 0 and circle.id == 4
 else: assert false
 var a, b, c, e: KeyWriter
-assert must(encode(a, circle)) == @["type", "id", "radius"]
+assert must(encode(a, InternalOut[int].CircleOut(id: circle.id, radius: 10, extra: 0))) == @["type", "id", "radius"]
 assert must(encode(b, Internal[int].Stop(id: 5))) == @["type", "id"]
 
 var data = script(@["k", "a/b~", "text"], @[], @["Text", "ok"])
