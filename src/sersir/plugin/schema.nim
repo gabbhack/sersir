@@ -136,6 +136,14 @@ func content*(opts: Options): string =
   if opts.tagging.kind == AdjacentTag: result = opts.tagging.content
   else: result = ""
 
+proc formatLoc(info: LineInfo): string =
+  let pos = info.lineCol
+  let path = info.filePath
+  let sep = max(path.rfind('/'), path.rfind('\\'))
+  let base = if sep >= 0: path[sep + 1 .. ^1] else: path
+  if base.len > 0: base & "(" & $pos.line & ", " & $(pos.col + 1) & ")"
+  else: "(" & $pos.line & ", " & $(pos.col + 1) & ")"
+
 proc bad*(n: NifCursor; msg: string) {.raises: SchemaError, noreturn.} =
   raise SchemaError(msg: "sersir: " & msg, where: n.info)
 
@@ -436,8 +444,6 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
   if infer: result.tagging = TagLayout(kind: InferTag)
   elif contentName != "": result.tagging = TagLayout(kind: AdjacentTag, tag: tagName, content: contentName)
   elif tagName != "": result.tagging = TagLayout(kind: InternalTag, internal: tagName)
-  if result.renameRead and result.aliases.len != 0:
-    invalid(pragmas, "aliases conflicts with renameDeserialize or renamed")
   if result.flatten and (nodes.len > 2 or (nodes.len == 2 and not result.included)):
     invalid(pragmas, "flatten excludes other field annotations")
   if result.codec.hasMore and (result.writer.hasMore or result.reader.hasMore):
@@ -777,25 +783,26 @@ proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: G
     o.missing = owner.missing
   let normal = restyle(name, owner.style)
   let output = if o.renameWrite: o.writeName else: normal
-  var inputs: seq[string] = @[]
-  if o.aliases.len != 0:
-    inputs.add name
-    for a in o.aliases:
-      if a notin inputs: inputs.add a
-  else: inputs.add(if o.renameRead: o.readName else: normal)
+  let canonical = if o.renameRead: o.readName else: normal
+  var inputs: seq[string] = @[canonical]
+  for a in o.aliases:
+    if a notin inputs: inputs.add a
   if not o.flatten and not m.transparent:
     if ctx.mode == PairedMode:
       if o.noWrite != o.noRead:
         bad(n, "paired schema requires matching read/write participation on " & o.label)
       if not o.noWrite and output notin inputs:
         bad(n, "paired schema output key \"" & output & "\" on " & o.label &
-            " is not accepted on read; include the output name in aliases or use directional models")
+            " is not accepted on read; use directional models for asymmetric keys")
     for other in m.fields:
-      template conflict: string = " (first field: " & other.opts.label & "; conflicting field: " & o.label & ")"
-      if not other.opts.noWrite and not o.noWrite and output == other.output:
+      template conflict: string =
+        " (first field: " & other.opts.label & "; conflicting field: " & o.label & ") [" &
+        formatLoc(other.decl.name.info) & " vs " & formatLoc(decl.name.info) & "]"
+      if ctx.mode != ReadOnlyMode and not other.opts.noWrite and not o.noWrite and output == other.output:
         bad(n, "duplicate write name: " & output & conflict)
-      for key in inputs:
-        if key in other.inputs: bad(n, "duplicate read name: " & key & conflict)
+      if ctx.mode != WriteOnlyMode:
+        for key in inputs:
+          if key in other.inputs: bad(n, "duplicate read name: " & key & conflict)
   let flatten = o.flatten
   let named = o.noRead != o.noWrite or o.predicate.hasMore
   let field = Field(name: name, decl: decl, opts: o, inputs: inputs, output: output,
@@ -1141,7 +1148,8 @@ proc analyzeImpl(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
         if result.opts.tagging.kind == InternalTag:
           for f in branch.fields:
             if tag in f.inputs or (not f.opts.noWrite and tag == f.output):
-              bad(f.decl.name, "internal tag conflicts with field " & f.opts.label & ": " & tag)
+              bad(f.decl.name, "internal tag conflicts with field " & f.opts.label & ": " & tag &
+                  " [" & formatLoc(result.location) & " vs " & formatLoc(f.decl.name.info) & "]")
         for prev in result.layouts:
           if prev.wire == branch.wire: bad(ctor, "duplicate constructor name: " & branch.wire & " on " & result.name &
               " (" & spelling(prev.ctor) & ", " & spelling(ctor) & ")")
