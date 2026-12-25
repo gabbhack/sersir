@@ -16,7 +16,7 @@ import sersir
 
 type
   User {.serde(renameAll(SnakeCase), denyUnknownFields, skipPrivate).} = object
-    firstName* {.aliases("name", SnakeCase).}: string
+    firstName* {.aliases("name").}: string
     token: string
   Entry {.serdeOptions(renameAll(SnakeCase), denyUnknownFields, skipPrivate).} = object
     itemId*: int
@@ -150,7 +150,7 @@ type
   sequence, record, variant or another wrapper. No record or key operations
   are required. The value is never absent: `Id[Opt[int]]` accepts a null,
   but an enclosing `id: Id[Opt[int]]` is still required. Use `Opt[Id[int]]`
-  or a default on `id` for a missing key. Invalid input never selects a default.
+  with `omitNone` or an explicit default on `id` for a missing key. Invalid input never selects a default.
 - No renames, aliases, conditional omission, flattening, unknown-key policy
   or record naming on the wrapper. Field defaults require an excluded input;
   type defaults supply excluded fields only. Use a non-variant object or
@@ -194,18 +194,22 @@ leaves, including transparent ones, still use open codecs and adapters.
 
 ## Names
 
-Use `renamed("id")` for both directions or `renameSerialize("new")` and
-`renameDeserialize("old")` when they must differ.
+Each field has one canonical wire name, selected by priority: explicit
+`renamed`, else the owner's `renameAll` style, else the declared field name.
+Directional `{.serialize.}` / `{.deserialize.}` models can override a single
+direction with `renameSerialize("new")` or `renameDeserialize("old")`.
 
-Field settings override record settings. `aliases` replaces the read side of
-`renameAll`, **not** the write side. Include the output style as an alias when
-round-tripping. `aliases` conflicts with `renamed` and `renameDeserialize`.
-Every accepted spelling shares one presence flag. Matching is exact and
-case-sensitive. The compiler checks duplicate inputs and duplicate outputs
-separately. A one-way rename can write a key that the reader ignores or
-assigns to another field. For example, writing a defaulted `count` as `n`
-without accepting `n` can silently restore the default on the next read.
-Include `aliases("n")` if both versions must round-trip.
+Field settings override record settings. `aliases(...)` adds exact input
+spellings alongside the canonical name; it does **not** replace `renameAll`,
+does **not** implicitly add the original Nim field name, and can be combined
+with `renamed` or `renameDeserialize`. Duplicate spellings on the same field
+are collapsed, and every accepted spelling shares one presence flag. Matching
+is exact and case-sensitive. Collisions across different fields, `skipped`
+fields, internal tags, aliases, flattened leaves, and branches of one flat
+frame are rejected at analysis time with both source declarations. Paired
+`{.serde.}` models reject asymmetric output-only renames before I/O; separate
+directional models allow asymmetry while enforcing uniqueness in each
+direction.
 
 Use a string literal or a style for each field name. `renameAll` takes a style.
 The converter splits ASCII capitals, `_` and `-`; it has no acronym dictionary.
@@ -223,11 +227,16 @@ The converter splits ASCII capitals, `_` and `-`; it has no acronym dictionary.
 Use `skipped` or `skipPrivate` for symmetric exclusion. The directional
 variants and `skipSerializeIf` require named fields.
 
-A field default overrides the record default. Without either, an absent `Opt`
-is `none`, a skipped input field keeps `default(T)`, and other missing fields
-fail. A default never recovers from malformed input or replaces an explicit
-`null`. Pair conditional omission with a read default when needed. A private
-field is not a secret unless you exclude it.
+A field default overrides the record default. Without an explicit default or
+`omitNone`, every active field — including bare `Opt[T]` (D1) — requires its
+key on input (`missingField` when absent; explicit `null`/`nil` decodes `none`
+and writing `none` keeps the key). Use `omitNone` on an ordinary named
+`Opt[T]` field to omit outer `none` on write and restore outer `none` when the
+key is absent (not allowed on positional layouts, selectors, `transparent`, or
+with explicit defaults/skips). A skipped input field restores its default. A
+default never recovers from malformed input or replaces an explicit `null`.
+Pair conditional omission with a read default on separate directional models
+when needed. A private field is not a secret unless you exclude it.
 
 `defaultValue` accepts either no argument (implicit `system.default(T)`), a
 literal, a named constant, or a simple enum member of a compatible type
