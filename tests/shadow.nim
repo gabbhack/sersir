@@ -21,7 +21,7 @@ var abs*: proc(x: int): int {.nimcall, noSideEffect.} = increase
 func omit*(x: int): bool = x == 0
 
 type
-  Entry* {.serde.} = object
+  Entry* {.deserialize.} = object
     plain* {.defaultValue: read().}: int
     expanded* {.defaultValue: take().}: int
     indirect* {.defaultValue: abs(5).}: int
@@ -32,9 +32,15 @@ type
     number* {.defaultValue: Natural(9), skipped.}: Natural
     size* {.defaultValue: len(10), skipped.}: len
     option* {.defaultValue: Opt(), skipped.}: Opt
-    visible* {.skipSerializeIf(omit), defaultValue.}: int
+    visible* {.defaultValue.}: int
+  OtherOut* = object
+    number* {.skipped.}: Natural
+    size* {.skipped.}: len
+    option* {.skipped.}: Opt
+    visible* {.skipSerializeIf(omit).}: int
 
-deriveSerde(Other)
+deriveDeserialize(Other)
+deriveSerialize(OtherOut)
 
 proc check*(a: Entry; b: Other) =
   assert a.plain == 0 and a.expanded == 1 and a.empty.x == 0
@@ -46,4 +52,4 @@ proc local*() =
   var empty = script(@[], @[])
   check(must(decode(empty, Entry)), must(decode(empty, Other)))
   var keys = KeyWriter()
-  assert must(encode(keys, Other())) == @[]
+  assert must(encode(keys, OtherOut())) == @[]

@@ -13,7 +13,7 @@ type
 func factory*(): Inner = default(Inner)
 
 type
-  Converted* {.serde.} = object
+  Converted* {.deserialize.} = object
     direct* {.defaultValue: Key[int](12), skipDeserializing.}: Key[int]
     qualified* {.defaultValue: (callowner.Key[int])(13), skipDeserializing.}: Key[int]
     alias* {.defaultValue: Number[int](14).}: int
@@ -26,7 +26,9 @@ type
     applied* {.defaultValue: ((pick[T]))(default(T)).}: int
     qualified* {.defaultValue: (callowner.pick)[T](default(T)).}: int
     whole* {.defaultValue: (pick(default(T))).}: int
-  Hooks*[T] {.serde.} = object
-    n* {.skipSerializeIf((hide[T])), deserializeWith((take[int])).}: int
+  ReadHooks*[T] {.deserialize.} = object
+    n* {.deserializeWith((take[int])).}: int
+  WriteHooks*[T] {.serialize.} = object
+    n* {.skipSerializeIf((hide[T])).}: int
 
 deriveDeserialize(Calls)

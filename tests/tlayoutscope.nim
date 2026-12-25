@@ -1,6 +1,6 @@
 import checkcalls, std/assertions
 import sersir, named, packed
-from layoutowner import Envelope, valid, calls
+from layoutowner import Envelope, toOut, valid, calls
 
 type Id = distinct int
 func preset*[N: static[int]](): int = 99
@@ -17,12 +17,12 @@ var data = script(@["token", "old", "number", "row-id"], @[4, 3, 4, 1])
 let value = must(decode(data, Envelope[Id]))
 assert value.valid(7)
 var full: KeyWriter
-assert must(encode(full, value)) == @["row-id", "user_id", "count", "local", "number", "token"]
+assert must(encode(full, value.toOut)) == @["row-id", "user_id", "count", "local", "number", "token"]
 var sparse = script(@["number", "user_id", "count", "row-id", "token"], @[4, 3, 0, 1, 4])
 let omitted = must(decode(sparse, Envelope[Id]))
 assert omitted.valid(0)
 var short: KeyWriter
-assert must(encode(short, omitted)) == @["row-id", "user_id", "local", "number", "token"]
+assert must(encode(short, omitted.toOut)) == @["row-id", "user_id", "local", "number", "token"]
 assert calls == 2
 var bad = script(@["old", "row-id", "user_id"], @[3, 1, 3])
 let e = rejected(decode(bad, Envelope[Id]))

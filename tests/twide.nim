@@ -6,7 +6,7 @@ from packed import reader, fromPackedBorrowed
 
 proc plusOne[D: Deserializer](d: var D): int {.untyped, raises: SerdeFailure.} = int(d.readInt()) + 1
 
-type Columns[T] {.serde.} = object
+type Columns[T] {.deserialize.} = object
   i0 {.aliases("old").}: T
   u0: uint8
   i1: T

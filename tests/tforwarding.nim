@@ -79,14 +79,17 @@ var input = reader([7'u8])
 assert rejected(decode(input, Outer)).message == "custom read"
 
 type
-  Split {.serde(transparent).} = ref object
-    back {.skipSerializing, deserializeWith(stop).}: Split
+  SplitIn {.deserialize(transparent).} = ref object
+    back {.deserializeWith(stop).}: SplitIn
     number {.skipDeserializing.}: int
-proc stop[D: Deserializer](d: var D): Split {.raises: SerdeFailure.} =
+  SplitOut {.serialize(transparent).} = ref object
+    back {.skipSerializing.}: SplitOut
+    number: int
+proc stop[D: Deserializer](d: var D): SplitIn {.raises: SerdeFailure.} =
   discard deserialize(d, int)
   reject(invalidValue, "hook")
-proc write(x: Split) {.raises: SerdeFailure.} =
+proc write(x: SplitOut) {.raises: SerdeFailure.} =
   var w = default(PackedWriter)
   discard encode(w, x)
 var hooked = reader([8'u8])
-assert rejected(decode(hooked, Split)).message == "hook"
+assert rejected(decode(hooked, SplitIn)).message == "hook"

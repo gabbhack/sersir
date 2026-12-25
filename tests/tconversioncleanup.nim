@@ -5,8 +5,11 @@ type
   Resource = object
     id: int
   Lease = ref Resource
-  Batch {.serde(validate(complete)).} = object
-    items {.tryFrom(seq[Lease], adopt), validate(allowed), tryInto(project).}: seq[Lease]
+  Batch {.deserialize(validate(complete)).} = object
+    items {.tryFrom(seq[Lease], adopt), validate(allowed).}: seq[Lease]
+    ok: bool
+  BatchOut {.serialize.} = object
+    items {.tryInto(project).}: seq[Lease]
     ok: bool
 
 var opened, released: int
@@ -31,9 +34,10 @@ proc run(data: openArray[byte]; expected: string) =
   var d = reader(data)
   if expected == "projection":
     let item = must(decode(d, Batch))
+    let outItem = BatchOut(items: item.items, ok: item.ok)
     var writer = PackedWriter()
-    let e = rejected(encode(writer, item))
-    assert e.message == expected and e.path == "/items" and item.items[0].id == 4
+    let e = rejected(encode(writer, outItem))
+    assert e.message == expected and e.path == "/items" and outItem.items[0].id == 4
   else:
     let e = rejected(decode(d, Batch))
     assert e.message == expected

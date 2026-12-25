@@ -29,16 +29,20 @@ type
     construct* {.defaultValue: Preset(n: settings.n).n.}: int
     specialized* {.defaultValue: selected[Tag]().}: int
     overloaded* {.defaultValue: bindmodels.value[int](3).}: int
-  Pred* {.serde.} = object
+  Pred* {.serialize.} = object
     n* {.skipSerializeIf(`omit`[int]).}: int
   Row* {.serde.} = object
     n* {.deserWith(Offset[Tag]).}: int
 
 # Generic declaration pragmas retain references to T and N, even when
 # the compiler coalesces the annotations on the specialized field.
-type Box*[T; N: static[int]] {.serde.} = object
-  field* {.skipSerializeIf(omit[T]), defaultValue: value[T](5).}: T
-  size* {.defaultValue: N.}: int
+type
+  Box*[T; N: static[int]] {.deserialize.} = object
+    field* {.defaultValue: value[T](5).}: T
+    size* {.defaultValue: N.}: int
+  BoxOut*[T; N: static[int]] {.serialize.} = object
+    field* {.skipSerializeIf(omit[T]).}: T
+    size*: int
 
 type
   MissingField* {.serde.} = object
