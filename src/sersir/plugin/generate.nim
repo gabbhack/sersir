@@ -105,9 +105,9 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
     of "ssForwarder":
       dest.withTree PragmaP, n.info: dest.bindSym "ssForwarder"
     of "ssHasMarker": libraryCall("ssHasMarker")
+    of "ssCheckViaCycle": libraryCall("ssCheckViaCycle")
     of "ssForwarderMarker": dest.bindSym "ssForwarder"
     of "framedPresence": dest.bindSym "framedPresence"
-    of "convertValue": libraryCall("convertValue")
     of "selfConversion": libraryCall("selfConversion")
     of "absentOnly": libraryCall("absentOnly")
     of "supplied": libraryCall("supplied")
@@ -246,55 +246,71 @@ proc select(c: var Code; choice: Choice; selector: string; indent: int; prefix =
     for label in arm.labels: labels.add c.slot(label)
     c.line(indent, "of " & labels.join(", ") & ": " & gate(arm.id, prefix) & " = true")
 
-proc conversion(c: var Code; opts: Options; value: string; reading: bool): string =
-  let fallible = if reading: opts.input.fallible else: opts.output.fallible
-  let role = if reading: (if fallible: "tryFrom" else: "fromWire")
-             else: (if fallible: "tryInto" else: "into")
-  let op = c.hook((if reading: opts.input.hook else: opts.output.hook), opts, role)
-  if fallible: result = op & "(" & value & ")"
-  else: result = "convertValue(" & op & ")(" & value & ")"
+proc emitViaCycleCheck(c: var Code; wire, label, dir, rootKey: string; sawVia: bool; indent: int) =
+  let client = c.bindings.client
+  let flag = if sawVia: "true" else: "false"
+  c.line(indent, "ssCheckViaCycle((" & wire & ", ), " & c.literal(label) & ", " &
+      c.literal(client) & ", " & c.literal(dir) & ", " & c.literal(rootKey) & ", " & flag & ")")
 
-proc guardConversion(c: var Code; expr, parent, label: string) =
-  let msg = c.literal("sersir: model conversion cannot use itself as the wire type on " & label)
-  c.line(2, "when selfConversion(typeof(" & expr & "), typeof(" & parent & "), selfConversion): {.error: " & msg & ".}")
+proc emitViaWrite(c: var Code; opts: Options; value: string; indent: int; rootKey = "") =
+  let locNode = if opts.ownerNode.hasMore: opts.ownerNode else: opts.viaWire
+  c.bindings.ownerImport(locNode, opts, "toWire")
+  let wire = c.slot(c.bindings.typeRef(opts.viaWire, opts, "via"))
+  if rootKey != "":
+    c.emitViaCycleCheck(wire, opts.label, "serialize", rootKey, true, indent)
+  let msg = c.literal("sersir: toWire must return declared wire type on " & opts.label)
+  c.line(indent, "block:")
+  c.line(indent + 2, "let ssWire = toWire(" & value & ", " & wire & ")")
+  c.line(indent + 2, "when not (typeof(ssWire) is " & wire & " and " & wire & " is typeof(ssWire)): {.error: " & msg & ".}")
+  c.line(indent + 2, "serialize(ssWriter, ssWire)")
 
-proc convertedInput(c: var Code; opts: Options; unframed: bool): string =
-  let typ = c.slot(c.bindings.wireType(opts))
-  let input = "deserialize(ssReader, " & typ & ")"
-  if unframed: c.guardConversion(input, "result", opts.label)
-  c.conversion(opts, input, true)
+proc emitViaRead(c: var Code; opts: Options; targetType, dest: string; indent: int; rootKey = "") =
+  let locNode = if opts.ownerNode.hasMore: opts.ownerNode else: opts.viaWire
+  c.bindings.ownerImport(locNode, opts, "fromWire")
+  let wire = c.slot(c.bindings.typeRef(opts.viaWire, opts, "via"))
+  if rootKey != "":
+    c.emitViaCycleCheck(wire, opts.label, "deserialize", rootKey, true, indent)
+  let msg = c.literal("sersir: fromWire must return declared target type on " & opts.label)
+  c.line(indent, "block:")
+  c.line(indent + 2, "let ssWire = deserialize(ssReader, " & wire & ")")
+  c.line(indent + 2, "let ssConv = fromWire(ssWire, " & targetType & ")")
+  c.line(indent + 2, "when not (typeof(ssConv) is " & targetType & " and " & targetType &
+      " is typeof(ssConv)): {.error: " & msg & ".}")
+  if dest == "": c.line(indent + 2, "result = ssConv")
+  else: c.line(indent + 2, dest & " = filled[" & targetType & "](ssConv)")
 
-proc convertedOutput(c: var Code; opts: Options; value: string; indent: int; unframed, checkWire: bool): string =
-  let output = c.conversion(opts, value, false)
-  if unframed: c.guardConversion(output, "ssObj", opts.label)
-  if checkWire and opts.input.enabled:
-    let wire = c.slot(c.bindings.wireType(opts))
-    let msg = c.literal("sersir: paired write conversion must return declared wire type on " & opts.label)
-    c.line(indent, "when not (typeof(" & output & ") is " & wire & " and " & wire & " is typeof(" & output &
-        ")): {.error: " & msg & ".}")
-  "serialize(ssWriter, " & output & ")"
+proc emitWithWrite(c: var Code; opts: Options; value: string; indent: int) =
+  let locNode = if opts.ownerNode.hasMore: opts.ownerNode else: opts.withCodec
+  let op = c.slot(c.bindings.withOp(locNode, opts, "serialize"))
+  let codec = c.slot(c.bindings.typeRef(opts.withCodec, opts, "with"))
+  c.line(indent, op & "(ssWriter, " & value & ", " & codec & ")")
+
+proc emitWithRead(c: var Code; opts: Options; targetType, dest: string; indent: int) =
+  let locNode = if opts.ownerNode.hasMore: opts.ownerNode else: opts.withCodec
+  let op = c.slot(c.bindings.withOp(locNode, opts, "deserialize"))
+  let codec = c.slot(c.bindings.typeRef(opts.withCodec, opts, "with"))
+  let msg = c.literal("sersir: with codec deserialize must return declared target type on " & opts.label)
+  c.line(indent, "block:")
+  c.line(indent + 2, "let ssDecoded = " & op & "(ssReader, " & targetType & ", " & codec & ")")
+  c.line(indent + 2, "when not (typeof(ssDecoded) is " & targetType & " and " & targetType &
+      " is typeof(ssDecoded)): {.error: " & msg & ".}")
+  if dest == "": c.line(indent + 2, "result = ssDecoded")
+  else: c.line(indent + 2, dest & " = filled[" & targetType & "](ssDecoded)")
 
 proc validateValue(c: var Code; opts: Options; value: string; indent: int) =
   if not opts.validator.hasMore: return
   let call = c.hook(opts.validator, opts, "validate") & "(" & value & ")"
   c.line(indent, call)
 
-proc writeValue(c: var Code; m: Layout; f: Field; indent: int; paired: bool) =
+proc writeValue(c: var Code; m: Layout; f: Field; indent: int; validate = true) =
   let v = c.access(m, f)
-  c.validateValue(f.opts, v, indent)
-  if f.opts.output.enabled:
-    let call = c.convertedOutput(f.opts, v, indent, m.transparent, paired)
-    c.line(indent, call)
-  elif f.opts.codec.hasMore:
-    let op = c.slot(c.bindings.codecOperation(f, "serialize"))
-    let call = op & "(" & c.hook(f.opts.codec, f.opts, "deserWith") & ", " & v & ", ssWriter)"
-    c.line(indent, call)
-  elif f.opts.writer.hasMore:
-    let call = c.hook(f.opts.writer, f.opts, "serializeWith") & "(" & v & ", ssWriter)"
-    c.line(indent, call)
+  if validate: c.validateValue(f.opts, v, indent)
+  if f.opts.viaWire.hasMore:
+    c.emitViaWrite(f.opts, v, indent)
+  elif f.opts.withCodec.hasMore:
+    c.emitWithWrite(f.opts, v, indent)
   else:
-    let call = "serialize(ssWriter, " & v & ")"
-    c.line(indent, call)
+    c.line(indent, "serialize(ssWriter, " & v & ")")
 
 proc fieldKey(c: var Code; indent: int; index, key: string) =
   c.line(indent, "when not defined(sersirNoStaticField) and (typeof(ssWriter) is StaticField):")
@@ -335,7 +351,7 @@ proc recordAccess(c: var Code; m: Layout; r: RecordId; root = "ssObj"): string =
     base = snapshot(next)
   result = c.slot(base)
 
-proc writeRecord(c: var Code; m: Layout; lp: LayoutPlan; paired: bool; tag = "") =
+proc writeRecord(c: var Code; m: Layout; lp: LayoutPlan; tag = "") =
   if lp.namedOnly: c.line(2, "requireNamedWriter(ssWriter)")
   for i in 0 ..< m.gates: c.line(2, "var " & gate(GateId(i+1)) & " = false")
   for choice in m.choices:
@@ -353,7 +369,7 @@ proc writeRecord(c: var Code; m: Layout; lp: LayoutPlan; paired: bool; tag = "")
     if lp.tagPrefix:
       c.line(4, "when typeof(ssWriter) is PositionalSerializer:")
       c.line(6, "atPath(" & c.literal(lp.fields[choice.tag].writeKey) & "):")
-      c.writeValue(m, tagField, 8, paired)
+      c.writeValue(m, tagField, 8)
   # Static layouts need neither a counting pass nor runtime inclusion flags.
   let first = ord(tag != "")
   let width = first + lp.writeWidth
@@ -366,8 +382,9 @@ proc writeRecord(c: var Code; m: Layout; lp: LayoutPlan; paired: bool; tag = "")
       if not fp.writeActive: continue
       let key = c.literal(fp.writeKey)
       c.line(2, "atPath(" & key & "):")
+      c.validateValue(f.opts, c.access(m, f), 4)
       c.fieldKey(4, $index, key)
-      c.writeValue(m, f, 4, paired)
+      c.writeValue(m, f, 4, validate = false)
       inc index
     c.line(2, "ssWriter.endRecord()")
     return
@@ -399,8 +416,9 @@ proc writeRecord(c: var Code; m: Layout; lp: LayoutPlan; paired: bool; tag = "")
     let key = c.literal(fp.writeKey)
     c.line(2, "if ssWrite" & $i & ":")
     c.line(4, "atPath(" & key & "):")
+    c.validateValue(f.opts, c.access(m, f), 6)
     c.fieldKey(6, "ssIndex", key)
-    c.writeValue(m, f, 6, paired)
+    c.writeValue(m, f, 6, validate = false)
     c.line(4, "inc ssIndex")
   c.line(2, "ssWriter.endRecord()")
 
@@ -439,15 +457,16 @@ proc cycleGuard(c: var Code; path: ForwardPath; m: Layout; writing: bool): strin
   c.line(2, c.slot(parseStmt("when " & test & ": {.error: " & msg & ".}", first.decl.name.info), skeleton = true))
   result = ""
 
-proc emitWriter(c: var Code; schema: Schema; plan: SchemaPlan; path: ForwardPath) =
-  let paired = plan.mode == PairedMode
+proc emitWriter(c: var Code; schema: Schema; plan: SchemaPlan; path: ForwardPath; rootKey: string) =
   if plan.strategy == TransparentNode:
     template m: Layout = schema.layouts[RootLayout]
+    template pf: Field = m.fields[plan.participant]
     discard c.cycleGuard(path, m, true)
-    c.writeValue(m, m.fields[plan.participant], 2, paired)
+    c.emitViaCycleCheck(c.slot(pf.decl.typ), schema.opts.label, "serialize", rootKey, false, 2)
+    c.writeValue(m, pf, 2)
     return
   if plan.strategy == RecordNode:
-    c.writeRecord(schema.layouts[RootLayout], plan.layouts[RootLayout], paired)
+    c.writeRecord(schema.layouts[RootLayout], plan.layouts[RootLayout])
     return
   # Match the resolved enum symbol. A binding pattern re-resolves the label
   # by name and fails if a client imports the type without its constructors.
@@ -460,7 +479,7 @@ proc emitWriter(c: var Code; schema: Schema; plan: SchemaPlan; path: ForwardPath
     c.line(2, "of " & c.slot(m.ctor) & ":")
     if schema.opts.tagging.kind == InternalTag:
       c.indented(2):
-        c.writeRecord(m, lp, paired, c.literal(schema.opts.tag))
+        c.writeRecord(m, lp, c.literal(schema.opts.tag))
       continue
     let name = c.literal(if tagged: schema.opts.content else: lp.wire)
     if tagged:
@@ -470,7 +489,7 @@ proc emitWriter(c: var Code; schema: Schema; plan: SchemaPlan; path: ForwardPath
     if tagged: c.fieldKey(6, "1", name)
     else: c.openVariant(index, name)
     c.indented(4):
-      c.writeRecord(m, lp, paired)
+      c.writeRecord(m, lp)
     if tagged: c.line(4, "ssWriter.endRecord()")
     else: c.line(6, "closeVariant(ssWriter)")
 
@@ -596,21 +615,15 @@ proc readValue(c: var Code; f: Field; dest: string; indent: int; guard = "") =
   # A transparent value is always present. Read it directly into a typed
   # local, before evaluating defaults for excluded wrapper fields.
   let typ = c.slot(f.decl.typ)
-  let slot = "filled[" & typ & "]("
-  let direct = dest == ""
-  let store = if direct: "let ssInner: " & typ & " = " else: dest & " = " & slot
-  let close = if direct: "" else: ")"
-  if f.opts.input.enabled:
-    let expr = c.convertedInput(f.opts, direct)
-    c.line(indent, store & expr & close)
-  elif f.opts.codec.hasMore:
-    let op = c.slot(c.bindings.codecOperation(f, "deserialize"))
-    let expr = op & "(" & c.hook(f.opts.codec, f.opts, "deserWith") & ", ssReader)"
-    c.line(indent, store & expr & close)
-  elif f.opts.reader.hasMore:
-    let hook = c.hook(f.opts.reader, f.opts, "deserializeWith")
-    c.line(indent, store & hook & "(ssReader)" & close)
+  if f.opts.viaWire.hasMore:
+    c.emitViaRead(f.opts, typ, dest, indent)
+  elif f.opts.withCodec.hasMore:
+    c.emitWithRead(f.opts, typ, dest, indent)
   else:
+    let slot = "filled[" & typ & "]("
+    let direct = dest == ""
+    let store = if direct: "let ssInner: " & typ & " = " else: dest & " = " & slot
+    let close = if direct: "" else: ")"
     let call = "deserialize(ssReader, " & typ & ")"
     if guard != "":
       c.line(indent, store & "(when " & guard & ": absentOnly(ssReader, " & typ & ") else: " & call & ")")
@@ -709,7 +722,7 @@ proc emitRead(c: var Code; schema: Schema; m: Layout; lp: LayoutPlan) =
     c.line(indent, "of " & c.literal(schema.opts.tag) & ": reject(duplicateField, \"duplicate tag\")")
     c.line(indent, "else: discard")
   if schema.opts.extras.kind == ReportExtras:
-    let callback = c.hook(schema.opts.extras.callback, schema.opts, "onUnknownKeys") & "(" & c.literal(schema.name) & ", ssPath)"
+    let callback = c.hook(schema.opts.extras.callback, schema.opts, "onUnknownKeys") & "(ssPath)"
     c.line(indent, callback)
   if schema.opts.extras.kind == RejectExtras: c.line(indent, "reject(unknownField, \"unknown field\")")
   else: c.line(indent, "ignoreValue(ssReader)")
@@ -784,9 +797,9 @@ proc finish(c: var Code; m: Layout; lp: LayoutPlan; model: string; indent: int; 
   var fields = tags
   c.arguments(m, items, active, RootRecord, fields)
   c.line(indent, "result = " & model & "(" & fields.join(", ") & ")")
-  # Inspect only constructed fields, including absent options and defaults.
+  # Inspect only active participating fields (including defaults), never skipped or inactive ones (A77).
   for i, f in m.fields:
-    if f.gate notin active or not f.opts.validator.hasMore: continue
+    if f.gate notin active or not lp.fields[i].readActive or not f.opts.validator.hasMore: continue
     let field = c.access(m, f, "result")
     if lp.transparent: c.validateValue(f.opts, field, indent)
     else:
@@ -1157,13 +1170,15 @@ proc readRecord(c: var Code; schema: Schema; m: Layout; lp: LayoutPlan; model: s
     of SharedChoiceConstruct: c.constructIndependent(m, lp, model)
     of DirectConstruct: c.construct(m, lp, model, 2, ChoiceId(0), @[Shared], @[], default(Pool[FieldId, string]))
 
-proc emitReader(c: var Code; schema: Schema; plan: SchemaPlan; path: ForwardPath) =
+proc emitReader(c: var Code; schema: Schema; plan: SchemaPlan; path: ForwardPath; rootKey: string) =
   let model = c.slot(schema.model)
   if plan.strategy == TransparentNode:
     template m: Layout = schema.layouts[RootLayout]
     template lp: LayoutPlan = plan.layouts[RootLayout]
+    template pf: Field = m.fields[plan.participant]
     let guard = c.cycleGuard(path, m, false)
-    c.readValue(m.fields[plan.participant], "", 2, guard)
+    c.emitViaCycleCheck(c.slot(pf.decl.typ), schema.opts.label, "deserialize", rootKey, false, 2)
+    c.readValue(pf, "", 2, guard)
     var items = default(Pool[FieldId, string])
     for i, f in m.fields:
       if i == plan.participant: items.add "ssInner"
@@ -1202,19 +1217,24 @@ proc generate*(dest: var NifBuilder; m: Schema; plan: SchemaPlan; writing: bool;
   var code = Code(inBody: true, base: -2, bindings: Bindings(client: client), locals: initTable[string, SymId]())
   code.locals[if writing: "ssWriter" else: "ssReader"] = adapter
   code.locals[if writing: "ssObj" else: "result"] = value
+  let rootKey = $m.refs & ":" & m.rootSym.symText
   if writing:
     code.line(2, "checkWriteMode(typeof(ssWriter))")
-    if m.refs > 0 and plan.strategy != ConvertedNode:
+    if m.refs > 0 and plan.strategy notin {ConvertedNode, CodecNode}:
       code.line(2, "requireNonNil(ssObj)")
     for opts in m.validators: code.validateValue(opts, "ssObj", 2)
-    if plan.strategy == ConvertedNode:
-      code.line(2, code.convertedOutput(m.opts, "ssObj", 2, true, plan.mode == PairedMode))
-    else: code.emitWriter(m, plan, path)
+    if plan.strategy == CodecNode:
+      code.emitWithWrite(m.opts, "ssObj", 2)
+    elif plan.strategy == ConvertedNode:
+      code.emitViaWrite(m.opts, "ssObj", 2, rootKey)
+    else: code.emitWriter(m, plan, path, rootKey)
   else:
     code.line(2, "checkReadMode(typeof(ssReader))")
-    if plan.strategy == ConvertedNode:
-      code.line(2, "result = " & code.convertedInput(m.opts, true))
-    else: code.emitReader(m, plan, path)
+    if plan.strategy == CodecNode:
+      code.emitWithRead(m.opts, code.slot(m.model), "", 2)
+    elif plan.strategy == ConvertedNode:
+      code.emitViaRead(m.opts, code.slot(m.model), "", 2, rootKey)
+    else: code.emitReader(m, plan, path, rootKey)
     for opts in m.validators: code.validateValue(opts, "result", 2)
   var body = createTree()
   body.splice(parseStmt(code.text, m.location), code)

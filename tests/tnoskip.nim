@@ -69,7 +69,7 @@ proc finishRead*(d: var NoSkipAccel) {.raises: SerdeFailure.} =
 
 var cbCalls {.threadvar.}: int
 var cbLast {.threadvar.}: string
-proc reportUnknown(model, key: string) =
+proc reportUnknown(key: string) =
   inc cbCalls
   cbLast = key
 

@@ -9,9 +9,13 @@ func hide*[T](v: Id): bool = false
 func omit*[T](v: Id): bool = false
 func tmp*[T](v: Id): bool = false
 func preset*[T](v: Id): int = 99
-template emit*[T](v: Id; w: untyped) = serialize(w, 99)
-proc take*(r: var Named): int = 99
-proc offset*[T](r: var Named): int = 99
+type
+  EmitCodec[T] = object
+  TakeCodec = object
+  OffsetCodec[T] = object
+proc serialize*[T; S: Serializer](w: var S; v: Id; c: typedesc[EmitCodec[T]]) {.raises: SerdeFailure.} = serialize(w, 99)
+proc deserialize*(r: var Named; t: typedesc[int]; c: typedesc[TakeCodec]): int = 99
+proc deserialize*[T](r: var Named; t: typedesc[int]; c: typedesc[OffsetCodec[T]]): int = 99
 
 # Ordinary codecs and adapter operations must still find this module.
 proc serialize*[S: Serializer](s: var S; v: Id) {.raises: SerdeFailure.} = serialize(s, int(v))

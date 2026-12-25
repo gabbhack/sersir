@@ -209,6 +209,7 @@ proc requestBoundaryType(typ, defs: NifCursor; origin, direction: string;
 proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   let op = pluginName(input)
   if op == "ssHasMarker": return hasMarker(input)
+  if op == "ssCheckViaCycle": return checkViaCycle(input, defs, markerModule())
   if op == "ssCheckBinding": return checkBinding(input, defs)
   if op == "ssBindExpr": return resolveExpr(input, defs)
   # A structural tuple has no nominal owner to contribute attached

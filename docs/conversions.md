@@ -1,33 +1,36 @@
 # Validation and conversions
 
-Use a typed conversion when the wire type already has a codec. Use a
-[codec hook](annotations.md#hooks) when you need the adapter itself.
+Use `via(W)` when the wire representation `W` already has a codec. Use an
+explicit [`with(C)` codec](annotations.md#hooks-and-explicit-codecs) when you
+need the adapter itself.
 
-Use `fromWire` on input and `into` on output, or `tryFrom` and `tryInto`
-when the conversion can raise `SerdeFailure`. Use `validate` for checks
-that do not change the representation. See the [declarations](../src/sersir/plugin/markers.nim).
+`via(W)` calls `toWire(x, W): W` before writing and `fromWire(w, T): T` after
+reading, where the second argument is `typedesc`. Pure `func`, non-raising
+`proc`, and `{.raises: SerdeFailure.}` are accepted; wider effects are rejected
+at compile time. Only the active direction is required (`{.serialize(via(W)).}`
+never looks up `fromWire`, and `{.deserialize(via(W)).}` never looks up
+`toWire`). Use `validate(check)` for checks that do not change the
+representation. See the [declarations](../src/sersir/plugin/markers.nim).
 
-`from` is a Nimony keyword. Use `fromWire` for a non-raising conversion.
-Name an ordinary one-argument routine. Specialize generic routines explicitly
-when necessary. Read conversions accept a consuming input such as
-`sink seq[byte]`. Write projections should take a read-only argument so
-the caller retains the model. Never retain a view into a temporary value.
-Names follow the [model-module lookup rules](annotations.md#hooks).
+`fromWire` accepts a normal or `sink W` parameter to take ownership of the
+freshly decoded wire value. `toWire` accepts a normal or `sink T` parameter
+without moving out of the caller's borrowed model. Never retain a view into a
+temporary value.
 
 ```nim
 import sersir, sersir_json
 import std/assertions
 
 type
-  Port {.serde(fromWire(int, portFrom), into(portNumber), validate(inRange)).} = object
+  Port {.serde(via(int), validate(inRange)).} = object
     number: int
   Endpoint {.serde.} = object
     port: Port
   Config {.serde.} = object
     items: seq[Endpoint]
 
-func portFrom(n: int): Port = Port(number: n)
-func portNumber(p: Port): int = p.number
+func fromWire(n: int; t: typedesc[Port]): Port = Port(number: n)
+func toWire(p: Port; w: typedesc[int]): int = p.number
 proc inRange(p: Port) {.raises: SerdeFailure.} =
   if p.number < 1 or p.number > 65535: reject(outOfRange, "invalid port")
 
@@ -42,29 +45,27 @@ except SerdeFailure as failure:
 ```
 
 - **Input.** Convert each supplied value once. A missing field uses its
-  model-typed default, never a conversion. Construct the selected branch,
-  check its fields in declaration order, then run model checks base first.
-  This includes missing options and excluded inputs with defaults. A missing
-  required field or malformed member prevents validation of that record.
-  A nested value may already have passed its checks. Validation also runs
-  before the adapter checks for trailing data. Keep callbacks free of side
-  effects that would need to be rolled back.
-- **Output.** Check the model first, then each emitted field immediately
-  before projection or serialization. A skipped or inactive field emits
-  nothing. Discard a failed writer. A stream can already contain a prefix.
-- **Errors.** A field error uses the actual input spelling, the first
-  accepted spelling for a missing value, or the emitted key on write.
-  A model error names the enclosing value. Transparent wrappers add no key.
-  Use `atPath("field")` inside a model check to identify a specific member.
-- **Composition.** Choose one operation per direction. A conversion excludes
-  codec hooks and skips in that direction. A whole-model conversion replaces
-  the record codec in its direction. Keep field annotations and layout options
-  on the wire model. Use a model validator for invariants on the domain value.
-  A validated or converted model cannot be flattened.
-- **Recursion.** Use an acyclic chain of wire types. A model or its
-  transparent field cannot convert to the enclosing type, even inside
-  `Opt`. On JSON and MessagePack a present option can leave the cursor in
-  place. A subtype with a distinct codec is valid. As with custom codecs,
-  avoid indirect cycles through other models or callbacks.
+  model-typed default, never `fromWire`. Construct the selected branch, check
+  its active participating fields (including defaults, not skipped fields) in
+  declaration order, then run model checks base first. A missing required field
+  or malformed member prevents validation of that record. Stop on the first
+  failure with no subsequent validator calls.
+- **Output.** Check the model first (before omission conditions), then each
+  emitted field immediately before writing. A skipped, omitted, or inactive
+  field is neither validated nor written. Discard a failed writer.
+- **Errors.** A field error uses the actual input spelling, the canonical
+  spelling for a missing value, or the emitted key on write. A model error
+  names the enclosing value. Transparent wrappers add no key. Use
+  `atPath("field")` inside a model check to identify a specific member.
+- **Composition.** Choose one node strategy per slot (`record`/`sum`,
+  `transparent`, `with(C)`, `via(W)`, or `flatten`). Whole-model `with(C)` or
+  `via(W)` replaces the record codec and excludes record options and field
+  annotations. A validated, converted, or custom-codec model cannot be
+  flattened.
+- **Recursion.** Static `via` chains (including multi-hop `A -> via(B) -> via(A)`
+  and chains through `Opt` or `transparent`) are rejected at compile time. For
+  `transparent -> Opt[Chain] -> Chain`, adapters whose `readPresence` does not
+  guarantee cursor advancement reject non-progressing cycles before recursion;
+  adapters with framed presence flags (such as Postcard) allow finite chains.
 
 See the [conversion examples](../tests/tconvert.nim) and [cleanup tests](../tests/tconversioncleanup.nim).

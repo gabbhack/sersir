@@ -1,0 +1,72 @@
+## S23 positional integration (A73, A74, A76):
+## Confirms Postcard's framedPresence actually advances cursor position on every
+## readPresence call, permits finite transparent -> Opt[Chain] -> Chain, and
+## validates with(C) & via(W) across all three adapters.
+import checkcalls
+import std/[assertions, opt]
+import sersir, sersir_json, sersir_msgpack, sersir_postcard, sersir_postcard/reader
+import s23time, s23unix, s23iso
+
+type
+  Chain {.serde(transparent).} = ref object
+    next: Opt[Chain]
+  Event {.serde.} = object
+    createdAt {.with(UnixSeconds).}: DateTime
+    updatedAt {.with(IsoText).}: DateTime
+  UserWire {.serde.} = object
+    name: string
+    age: int
+  User {.serde(via(UserWire)).} = object
+    fullName: string
+    years: int
+
+func toWire(u: User; w: typedesc[UserWire]): UserWire = UserWire(name: u.fullName, age: u.years)
+func fromWire(w: sink UserWire; t: typedesc[User]): User = User(fullName: w.name, years: w.age)
+
+proc depth(c: Chain): int =
+  case c.next
+  of Some(child): result = 1 + depth(child)
+  of None(): result = 0
+
+# 1. A76: Directly confirm Postcard's readPresence consumes a real 1-byte flag on both 0 and 1.
+block postcardFramedPresenceAdvances:
+  var r0 = reader([0'u8])
+  assert r0.position == 0
+  assert not must(r0.readPresence())
+  assert r0.position == 1
+
+  var r1 = reader([1'u8, 0])
+  assert r1.position == 0
+  assert must(r1.readPresence())
+  assert r1.position == 1
+  assert not must(r1.readPresence())
+  assert r1.position == 2
+
+# 2. A76: Finite transparent -> Opt[Chain] -> Chain succeeds on Postcard and fails cleanly on truncation.
+block postcardFiniteChain:
+  let c0 = must(fromPostcard([0'u8], Chain))
+  assert depth(c0) == 0 and must(toPostcard(c0)) == @[0'u8]
+
+  let c1 = must(fromPostcard([1'u8, 0], Chain))
+  assert depth(c1) == 1 and must(toPostcard(c1)) == @[1'u8, 0]
+
+  let c3 = must(fromPostcard([1'u8, 1, 1, 0], Chain))
+  assert depth(c3) == 3 and must(toPostcard(c3)) == @[1'u8, 1, 1, 0]
+
+  # Truncated chain stops cleanly with invalidSyntax (no infinite recursion).
+  assert rejected(fromPostcard([1'u8, 1], Chain)).kind == invalidSyntax
+
+# 3. A73 & A74 across all three formats (JSON, MessagePack, Postcard).
+block threeFormatWithAndVia:
+  let ev = Event(createdAt: DateTime(unix: 42, iso: "u:42"), updatedAt: DateTime(unix: 4, iso: "2026"))
+  let pc = must(toPostcard(ev))
+  let evPc = must(fromPostcard(pc, Event))
+  assert evPc.createdAt.unix == 42 and evPc.updatedAt.iso == "2026"
+  assert must(toJson(evPc)) == """{"createdAt":42,"updatedAt":"2026"}"""
+  let evMp = must(fromMsgPack(must(toMsgPack(evPc)), Event))
+  assert evMp.createdAt.unix == 42 and evMp.updatedAt.iso == "2026"
+
+  let u = User(fullName: "Lin", years: 29)
+  let uPc = must(fromPostcard(must(toPostcard(u)), User))
+  assert uPc.fullName == "Lin" and uPc.years == 29
+  assert must(toJson(uPc)) == """{"name":"Lin","age":29}"""

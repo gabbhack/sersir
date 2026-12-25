@@ -145,19 +145,18 @@ proc testA03() =
 # ---------------------------------------------------------------------------
 # A04 positive controls: consistent paired conversion + independent directional
 # ---------------------------------------------------------------------------
-func toCode(x: int): Code = Code(val: x + 1)
-func fromCode(c: Code): int = c.val - 1
-func asText(c: OutOnlyCode): string = "v" & $c.val
-
 type
-  Code {.serde(fromWire(int, toCode), into(fromCode)).} = object
+  Code {.serde(via(int)).} = object
     val: int
-  InOnlyCode {.deserialize(fromWire(int, toInCode)).} = object
+  InOnlyCode {.deserialize(via(int)).} = object
     val: int
-  OutOnlyCode {.serialize(into(asText)).} = object
+  OutOnlyCode {.serialize(via(string)).} = object
     val: int
 
-func toInCode(x: int): InOnlyCode = InOnlyCode(val: x + 10)
+func fromWire(x: int; t: typedesc[Code]): Code = Code(val: x + 1)
+func toWire(c: Code; w: typedesc[int]): int = c.val - 1
+func fromWire(x: int; t: typedesc[InOnlyCode]): InOnlyCode = InOnlyCode(val: x + 10)
+func toWire(c: OutOnlyCode; w: typedesc[string]): string = "v" & $c.val
 
 proc testA04() =
   var w = PackedWriter()
@@ -186,11 +185,12 @@ type
     part {.flatten.}: ChildReadOnly
   ChildCodec = object
   ParentOverride {.serde.} = object
-    child {.deserWith(ChildCodec).}: ChildReadOnly
+    child {.with(ChildCodec).}: ChildReadOnly
 
-proc serialize*[S: Serializer](c: typedesc[ChildCodec]; v: ChildReadOnly; s: var S) {.raises: SerdeFailure.} =
+proc serialize*[S: Serializer](s: var S; v: ChildReadOnly; c: typedesc[ChildCodec]) {.raises: SerdeFailure.} =
   serialize(s, v.n)
-proc deserialize*[D: Deserializer](c: typedesc[ChildCodec]; d: var D): ChildReadOnly {.raises: SerdeFailure.} =
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[ChildReadOnly]; c: typedesc[
+    ChildCodec]): ChildReadOnly {.raises: SerdeFailure.} =
   ChildReadOnly(n: deserialize(d, int))
 
 proc testA51() =
@@ -227,7 +227,7 @@ type
 
   AgreedCodec = object
   ParentAgreed {.serde.} = object
-    child {.deserWith(AgreedCodec).}: ScalarWriteChild
+    child {.with(AgreedCodec).}: ScalarWriteChild
 
 # Manual write overload emits scalar int instead of a record.
 proc serialize*[S: Serializer](s: var S; c: ScalarWriteChild) {.raises: SerdeFailure.} =
@@ -241,10 +241,11 @@ proc deserialize*[D: Deserializer](d: var D; t: typedesc[ScalarReadChild]): Scal
   ScalarReadChild(id: s.len)
 
 # Agreed codec fixes both directions explicitly.
-proc serialize*[S: Serializer](c: typedesc[AgreedCodec]; v: ScalarWriteChild; s: var S) {.raises: SerdeFailure.} =
+proc serialize*[S: Serializer](s: var S; v: ScalarWriteChild; c: typedesc[AgreedCodec]) {.raises: SerdeFailure.} =
   inc agreedWriteCalls
   serialize(s, v.id + 100)
-proc deserialize*[D: Deserializer](c: typedesc[AgreedCodec]; d: var D): ScalarWriteChild {.raises: SerdeFailure.} =
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[ScalarWriteChild]; c: typedesc[
+    AgreedCodec]): ScalarWriteChild {.raises: SerdeFailure.} =
   inc agreedReadCalls
   ScalarWriteChild(id: deserialize(d, int) - 100)
 
@@ -317,26 +318,27 @@ proc testA52() =
   assert agreedReadCalls == 1 and decoded.child.id == 7
 
 # ---------------------------------------------------------------------------
-# A53: paired model with deserWith(C), fromWire/into, and manual container
+# A53: paired model with with(C), via(W), and manual container
 # codec on WriteOnly and ReadOnly separately without instantiating opposite body
 # ---------------------------------------------------------------------------
 type
   ShiftCodec = object
   CodecRow {.serde.} = object
-    n {.deserWith(ShiftCodec).}: int
+    n {.with(ShiftCodec).}: int
+  ShiftedNum = distinct int
   ConvertRow {.serde.} = object
-    n {.fromWire(int, plusOne), into(minusOne).}: int
+    n {.via(int).}: ShiftedNum
   CustomSeq = distinct seq[int]
   ContainerRow {.serde.} = object
     items: CustomSeq
 
-proc serialize*[S: Serializer](c: typedesc[ShiftCodec]; v: int; s: var S) {.raises: SerdeFailure.} =
+proc serialize*[S: Serializer](s: var S; v: int; c: typedesc[ShiftCodec]) {.raises: SerdeFailure.} =
   serialize(s, v + 2)
-proc deserialize*[D: Deserializer](c: typedesc[ShiftCodec]; d: var D): int {.raises: SerdeFailure.} =
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[int]; c: typedesc[ShiftCodec]): int {.raises: SerdeFailure.} =
   deserialize(d, int) - 2
 
-func plusOne(x: int): int = x + 1
-func minusOne(x: int): int = x - 1
+func fromWire(x: int; t: typedesc[ShiftedNum]): ShiftedNum = ShiftedNum(x + 1)
+func toWire(x: ShiftedNum; w: typedesc[int]): int = int(x) - 1
 
 var customSeqWrites, customSeqReads: int
 proc serialize*[S: Serializer](s: var S; xs: CustomSeq) {.raises: SerdeFailure.} =
@@ -353,9 +355,9 @@ proc testA53() =
   assert must(decode(ro1, CodecRow)).n == 5
 
   var wo2 = WriteOnly()
-  assert must(encode(wo2, ConvertRow(n: 5))) == @["n"] and wo2.ints == @[4'i64]
+  assert must(encode(wo2, ConvertRow(n: ShiftedNum(5)))) == @["n"] and wo2.ints == @[4'i64]
   var ro2 = ReadOnly(keys: @["n"], ints: @[4'i64])
-  assert must(decode(ro2, ConvertRow)).n == 5
+  assert int(must(decode(ro2, ConvertRow)).n) == 5
 
   customSeqWrites = 0
   customSeqReads = 0

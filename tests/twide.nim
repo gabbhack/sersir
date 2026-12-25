@@ -4,14 +4,16 @@ import sersir
 from named import script
 from packed import reader, fromPackedBorrowed
 
-proc plusOne[D: Deserializer](d: var D): int {.untyped, raises: SerdeFailure.} = int(d.readInt()) + 1
+type PlusOne = object
+proc deserialize[D: Deserializer](d: var D; t: typedesc[int]; c: typedesc[PlusOne]): int {.raises: SerdeFailure.} =
+  int(d.readInt()) + 1
 
 type Columns[T] {.deserialize.} = object
   i0 {.aliases("old").}: T
   u0: uint8
   i1: T
   u1: uint8
-  separate {.deserializeWith: plusOne.}: int
+  separate {.with(PlusOne).}: int
   i2: T
   u2: uint8
   i3: T

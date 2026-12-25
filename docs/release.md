@@ -62,7 +62,10 @@ on the type declaration and removes competing registration APIs:
 | `deriveSerialize(Model)` | Put `{.serialize(...).}` directly on the declaring type |
 | `deriveDeserialize(Model)` | Put `{.deserialize(...).}` directly on the declaring type |
 | `{.serdeOptions(...).}` + `derive*` | Group the options inside `{.serde(...).}`, `{.serialize(...).}`, or `{.deserialize(...).}` |
-| External type derivation (`deriveSerde(ForeignType)`) | Use a field codec (`deserWith(C)` / `with(C)`), a local nominal wrapper type, or manual `serialize`/`deserialize` overloads |
+| External type derivation (`deriveSerde(ForeignType)`) | Use a field codec (`with(C)`), a local nominal wrapper type (`via(W)`), or manual `serialize`/`deserialize` overloads |
+| `serializeWith`, `deserializeWith`, `deserWith` | Use `with(C)` (`serialize(s, x, C)` / `deserialize(d, T, C): T`) |
+| `fromWire`, `tryFrom`, `into`, `tryInto` pragmas | Use `via(W)` with `toWire(x, W): W` / `fromWire(w, T): T` |
+| `onUnknownKeys(report(model, key))` | Use `onUnknownKeys(report(key: string))` |
 | `nil` `ref object` | Wrap nullable references in `Opt[T]`; bare `nil` `ref object` fails with `invalidValue` |
 | Private fields on exported types | Choose an explicit owner policy: `included`, `skipped`, or `skipPrivate` |
 

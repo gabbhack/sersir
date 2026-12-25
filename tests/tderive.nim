@@ -3,9 +3,7 @@ import std/[assertions, opt]
 import sersir
 from packed import PackedWriter, reader
 
-var unknownKeys {.threadvar.}: seq[string]
 var calls {.threadvar.}: int
-proc report(model, key: string) = unknownKeys.add model & "." & key
 proc isZero(i: int): bool =
   inc calls
   result = i == 0
@@ -13,12 +11,10 @@ func defaultFor[T: HasDefault](): T =
   when T is int: result = 42
   else: result = default(T)
 
-proc writeShift[S: Serializer](v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v + 1)
-proc readShift[D: Deserializer](d: var D): int {.raises: SerdeFailure.} = deserialize(d, int) - 1
-
 type Offset = object
-proc serialize*[S: Serializer](codec: typedesc[Offset]; v: int; s: var S) {.raises: SerdeFailure.} = writeShift(v, s)
-proc deserialize*[D: Deserializer](codec: typedesc[Offset]; d: var D): int {.raises: SerdeFailure.} = readShift(d)
+proc serialize*[S: Serializer](s: var S; v: int; codec: typedesc[Offset]) {.raises: SerdeFailure.} = serialize(s, v + 1)
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[int]; codec: typedesc[Offset]): int {.raises: SerdeFailure.} =
+  deserialize(d, int) - 1
 
 type
   Profile* {.serialize(renameAll(SnakeCase), skipPrivate).} = object
@@ -38,8 +34,8 @@ type
     oldName {.renameSerialize("new").}: int
     note: int
   Event {.serde.} = object
-    stamp {.deserWith(Offset).}: int
-    delta {.serializeWith(writeShift), deserializeWith(readShift).}: int
+    stamp {.with(Offset).}: int
+    delta {.with(Offset).}: int
     `type`: string
   Answer {.serde.} = object
     case success {.untagged.}: bool
@@ -58,8 +54,11 @@ assert must(encode(emptyWriter, default(One))).len == 0
 let empty: seq[byte] = @[]
 var emptyReader = reader(empty)
 discard must(decode(emptyReader, One))
-proc writeNote[S: Serializer](v: Opt[string]; s: var S) {.raises: SerdeFailure.} = serialize(s, v)
-proc readNote[D: Deserializer](d: var D): Opt[string] {.raises: SerdeFailure.} = deserialize(d, Opt[string])
+type NoteCodec = object
+proc serialize[S: Serializer](s: var S; v: Opt[string]; c: typedesc[NoteCodec]) {.raises: SerdeFailure.} = serialize(s, v)
+proc deserialize[D: Deserializer](d: var D; t: typedesc[Opt[string]]; c: typedesc[NoteCodec]): Opt[
+    string] {.raises: SerdeFailure.} =
+  deserialize(d, Opt[string])
 
 type
   Redacted {.serialize(skipPrivateSerializing).} = object
@@ -69,7 +68,7 @@ type
     title*: string
     private: int
   Notes {.serde.} = object
-    note {.serializeWith(writeNote), deserializeWith(readNote).}: Opt[string]
+    note {.with(NoteCodec).}: Opt[string]
     more: seq[Opt[string]]
   Flag {.serde.} = object
     case hasValue {.untagged.}: bool
@@ -122,12 +121,14 @@ assert after.note.get("") == "memo" and after.more.len == 2 and after.more[1].is
 # A successful field decode already owns a sequence. Staging and extracting a
 # required field must transfer that buffer, not duplicate it via std/opt.
 var payloadAddress {.threadvar.}: uint
-proc readPayload[D: Deserializer](d: var D): seq[byte] {.raises: SerdeFailure.} =
+type PayloadCodec = object
+proc deserialize[D: Deserializer](d: var D; t: typedesc[seq[byte]]; c: typedesc[PayloadCodec]): seq[
+    byte] {.raises: SerdeFailure.} =
   result = deserialize(d, seq[byte])
   if result.len > 0: payloadAddress = cast[uint](addr result[0])
 
 type WithPayload {.deserialize.} = object
-  payload {.deserializeWith(readPayload).}: seq[byte]
+  payload {.with(PayloadCodec).}: seq[byte]
   count: int
 let frame = [3'u8, 1, 2, 3, 10]
 var full = reader(frame)
