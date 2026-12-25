@@ -3,7 +3,7 @@
 ## constructor symbols intact, including those from other modules.
 import plugins
 import std/strutils
-import indices
+import cost, indices
 export indices
 
 type
@@ -773,6 +773,21 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
         result.layouts.add branch
       skip arm
   for shape in result.layouts:
+    if shape.choices.len > 0:
+      var specs: seq[ChoiceSpec] = @[]
+      for choice in shape.choices:
+        let parentGate = if choice.native: 0 else: int(shape.fields[choice.tag].gate)
+        var armGates: seq[int] = @[]
+        var armLabels: seq[int] = @[]
+        for arm in choice.arms:
+          armGates.add int(arm.id)
+          armLabels.add(if choice.native: 1 else: arm.labels.len)
+        specs.add ChoiceSpec(parentGate: parentGate, armGates: armGates, armLabels: armLabels)
+      let est = estimateChoices(specs)
+      if est.exceeds:
+        bad(hierarchy[0].name,
+          "variant constructor expansion exceeds limit (" & $est.limit & ") on " & result.name &
+          "; split independent case blocks into separate child records")
     if shape.records.len > 1:
       for decl in hierarchy: decl.requireRecord("flatten")
       break
