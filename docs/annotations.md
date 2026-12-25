@@ -193,9 +193,12 @@ including transparent ones, still use open codecs and adapters.
   apply to the whole result, including one-way skips and `skipSerializeIf`.
   A variant can contain a flattened field. Only the active branch constructs
   it; existing selector and untagged rules apply to the exposed leaves.
-- Do not flatten `Opt`, refs, pointers, variant or transparent records,
-  scalars, collections, opaque storage or unions. There is no container key
-  to distinguish absence, null, identity or a branch. Use an ordinary field
+- A `flattenable` child may contain explicit `case` sections (constructed once
+  in its earliest active scope without Cartesian duplication across unrelated
+  parent branches) or, in named formats, an `untagged` native sum
+  (`{.serde(flattenable, untagged).}`). Do not flatten `Opt`, refs, pointers,
+  transparent wrappers, externally/internally/adjacently tagged native sums,
+  scalars, collections, opaque storage or unions; use an ordinary field
   instead. Private access follows the existing registration rules.
 
 ## Names
