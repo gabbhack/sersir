@@ -155,6 +155,20 @@ type
   LookupSkip = object
   AfterSkip = object
   MapProbe = object
+  KindNull = object
+  KindBool = object
+  KindNumber = object
+  KindString = object
+  KindArray = object
+  KindObject = object
+  KindBytes = object
+  KindExtension = object
+  KindEof = object
+  KindSkip = object
+  KindRecipient = object
+    case
+    of ChatNumber: number: int64
+    of Channel: username: string
 
 template checkNamedReader*(read, reordered, duplicate, missing, unknown: untyped) =
   ## Supply `{b:2, a:1}`, `{a:1, a:2}`, `{a:1}` and `{"a/~":1}` in order.
@@ -287,3 +301,129 @@ template checkNumbers*(write, read: untyped) =
     failure("numbers/negative", read(negative, uint8), outOfRange)
     let large = success("numbers/large", useWrite(write, high(uint64)))
     failure("numbers/large", read(large, int64), outOfRange)
+
+proc peekTwice[D: KindReader](d: var D; expected: ValueKind) {.raises: SerdeFailure.} =
+  let first = d.peekKind()
+  let second = d.peekKind()
+  if first != second: reject(invalidValue, "non-idempotent peekKind")
+  if first != expected: reject(wrongType, "unexpected peekKind")
+
+proc deserialize*[D: KindReader](d: var D; t: typedesc[KindNull]): KindNull {.raises: SerdeFailure.} =
+  d.peekTwice(vkNull)
+  if d.readPresence(): reject(invalidValue, "expected null after vkNull")
+  result = KindNull()
+
+proc deserialize*[D: KindReader](d: var D; t: typedesc[KindBool]): KindBool {.raises: SerdeFailure.} =
+  d.peekTwice(vkBool)
+  if not d.readBool(): reject(invalidValue, "expected true after vkBool")
+  result = KindBool()
+
+proc deserialize*[D: KindReader](d: var D; t: typedesc[KindNumber]): KindNumber {.raises: SerdeFailure.} =
+  d.peekTwice(vkNumber)
+  if d.readInt() != 42: reject(invalidValue, "expected 42 after vkNumber")
+  result = KindNumber()
+
+proc deserialize*[D: KindReader](d: var D; t: typedesc[KindString]): KindString {.raises: SerdeFailure.} =
+  d.peekTwice(vkString)
+  if d.readString() != "hi": reject(invalidValue, "expected hi after vkString")
+  result = KindString()
+
+proc deserialize*[D: KindReader](d: var D; t: typedesc[KindArray]): KindArray {.raises: SerdeFailure.} =
+  d.peekTwice(vkArray)
+  let n = d.openSeq()
+  if not d.nextElement(ElementPosition(0), n): reject(invalidValue, "expected element 0")
+  d.peekTwice(vkNumber)
+  if d.readInt() != 1: reject(invalidValue, "expected 1 inside array")
+  if d.nextElement(ElementPosition(1), n): reject(invalidValue, "extra array element")
+  d.closeSeq()
+  result = KindArray()
+
+proc deserialize*[D: KindReader and NamedDeserializer](d: var D; t: typedesc[KindObject]):
+    KindObject {.raises: SerdeFailure.} =
+  d.peekTwice(vkObject)
+  d.openRecord()
+  case d.nextField(RecordPosition(0), 1)
+  of ByName(k):
+    if k != "a": reject(invalidValue, "expected field a")
+    d.peekTwice(vkString)
+    if d.readString() != "x": reject(invalidValue, "expected x inside object")
+  of NameEnd(): reject(missingField, "a")
+  case d.nextField(RecordPosition(1), 1)
+  of NameEnd(): d.closeRecord()
+  of ByName(k): reject(invalidValue, "extra field " & k)
+  result = KindObject()
+
+proc deserialize*[D: KindReader](d: var D; t: typedesc[KindBytes]): KindBytes {.raises: SerdeFailure.} =
+  d.peekTwice(vkBytes)
+  if deserialize(d, seq[byte]) != @[0'u8, 128, 255]: reject(invalidValue, "expected bytes after vkBytes")
+  result = KindBytes()
+
+proc deserialize*[D: KindReader and Skippable](d: var D; t: typedesc[KindExtension]):
+    KindExtension {.raises: SerdeFailure.} =
+  d.peekTwice(vkExtension)
+  d.skipValue()
+  result = KindExtension()
+
+proc deserialize*[D: KindReader](d: var D; t: typedesc[KindEof]): KindEof {.raises: SerdeFailure.} =
+  discard d.peekKind()
+  result = KindEof()
+
+proc deserialize*[D: KindReader and Skippable](d: var D; t: typedesc[KindSkip]):
+    KindSkip {.raises: SerdeFailure.} =
+  d.peekTwice(vkArray)
+  d.skipValue()
+  result = KindSkip()
+
+proc deserialize*[D: KindReader](d: var D; t: typedesc[KindRecipient]): KindRecipient {.raises: SerdeFailure.} =
+  let first = d.peekKind()
+  let second = d.peekKind()
+  if first != second: reject(invalidValue, "non-idempotent peekKind")
+  case first
+  of vkNumber:
+    result = KindRecipient.ChatNumber(number: deserialize(d, int64))
+  of vkString:
+    result = KindRecipient.Channel(username: deserialize(d, string))
+  else:
+    reject(wrongType, "expected chat ID or username")
+
+func isChatNumber(r: KindRecipient; expected: int64): bool =
+  case r
+  of ChatNumber(n): result = n == expected
+  else: result = false
+
+func isChannel(r: KindRecipient; expected: string): bool =
+  case r
+  of Channel(name): result = name == expected
+  else: result = false
+
+template checkKindReader*(read, nullWire, boolWire, numberWire, stringWire,
+    arrayWire, objectWire, eofWire: untyped) =
+  ## Check optional `KindReader` lookahead (`peekKind`) idempotence, core kinds,
+  ## manual `D: KindReader` dispatch and EOF rejection.
+  ## Supply `null`, `true`, `42`, `"hi"`, `[1]`, `{"a":"x"}` and empty input.
+  block:
+    discard success("kind/null", read(nullWire, KindNull))
+    discard success("kind/bool", read(boolWire, KindBool))
+    discard success("kind/number", read(numberWire, KindNumber))
+    discard success("kind/string", read(stringWire, KindString))
+    discard success("kind/array", read(arrayWire, KindArray))
+    discard success("kind/object", read(objectWire, KindObject))
+    if not isChatNumber(success("kind/recipientNumber", read(numberWire, KindRecipient)), 42):
+      fail("kind/recipientNumber", "unexpected recipient number")
+    if not isChannel(success("kind/recipientString", read(stringWire, KindRecipient)), "hi"):
+      fail("kind/recipientString", "unexpected recipient channel")
+    failure("kind/recipientBool", read(boolWire, KindRecipient), wrongType)
+    failure("kind/recipientObject", read(objectWire, KindRecipient), wrongType)
+    failure("kind/eof", read(eofWire, KindEof), invalidSyntax)
+
+template checkKindSkip*(read, arrayWire: untyped) =
+  ## Check `skipValue` immediately after double `peekKind` on `[1]`.
+  discard success("kind/skip", read(arrayWire, KindSkip))
+
+template checkKindBytes*(read, input: untyped) =
+  ## Check `vkBytes` lookahead on native binary `00 80 ff`.
+  discard success("kind/bytes", read(input, KindBytes))
+
+template checkKindExtension*(read, input: untyped) =
+  ## Check `vkExtension` lookahead and skip on a native extension value.
+  discard success("kind/extension", read(input, KindExtension))

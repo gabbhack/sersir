@@ -2513,3 +2513,60 @@ type Model {.deserialize, serialize.} = object
 var w: PackedWriter
 discard encode(w, Model(id: 1))
 NIM
+
+# S24: KindReader / peekKind negative checks
+reject kindReaderMissingPositional 'Recipient does not match constraint T' <<'NIM'
+import sersir, packed
+type Recipient = object
+  case
+  of ChatNumber: number: int64
+  of Channel: username: string
+proc deserialize*[D: KindReader](d: var D; t: typedesc[Recipient]): Recipient {.raises: SerdeFailure.} =
+  case d.peekKind()
+  of vkNumber: result = Recipient.ChatNumber(number: deserialize(d, int64))
+  of vkString: result = Recipient.Channel(username: deserialize(d, string))
+  else: reject(wrongType, "expected chat ID or username")
+var d = reader([])
+discard decode(d, Recipient)
+NIM
+reject kindReaderMissingPositionalDirect 'does not match constraint KindReader' <<'NIM'
+import sersir, packed
+type Recipient = object
+  case
+  of ChatNumber: number: int64
+  of Channel: username: string
+proc deserialize*[D: KindReader](d: var D; t: typedesc[Recipient]): Recipient {.raises: SerdeFailure.} =
+  case d.peekKind()
+  of vkNumber: result = Recipient.ChatNumber(number: deserialize(d, int64))
+  of vkString: result = Recipient.Channel(username: deserialize(d, string))
+  else: reject(wrongType, "expected chat ID or username")
+var d = reader([])
+discard deserialize(d, Recipient)
+NIM
+reject kindReaderMissingNamed 'does not match constraint KindReader' <<'NIM'
+import sersir
+type MiniNoPeek = object
+func recordMode(d: MiniNoPeek): NamedLayout = NamedLayout()
+proc readBool(d: var MiniNoPeek): bool = false
+proc readInt(d: var MiniNoPeek): int64 = 0
+proc readString(d: var MiniNoPeek): string = ""
+proc readPresence(d: var MiniNoPeek): bool = false
+proc openSeq(d: var MiniNoPeek): ContainerSize = UnknownCount()
+proc nextElement(d: var MiniNoPeek; index: ElementPosition; count: ContainerSize): bool = false
+proc closeSeq(d: var MiniNoPeek) = discard
+proc openRecord(d: var MiniNoPeek) = discard
+proc nextField(d: var MiniNoPeek; index: RecordPosition; count: int): NamedField = NameEnd()
+proc closeRecord(d: var MiniNoPeek) = discard
+proc finishRead(d: var MiniNoPeek) = discard
+type Recipient = object
+  case
+  of ChatNumber: number: int64
+  of Channel: username: string
+proc deserialize*[D: KindReader](d: var D; t: typedesc[Recipient]): Recipient {.raises: SerdeFailure.} =
+  case d.peekKind()
+  of vkNumber: result = Recipient.ChatNumber(number: deserialize(d, int64))
+  of vkString: result = Recipient.Channel(username: deserialize(d, string))
+  else: reject(wrongType, "expected chat ID or username")
+var d: MiniNoPeek
+discard deserialize(d, Recipient)
+NIM
