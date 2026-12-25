@@ -112,12 +112,15 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
     of "absentOnly": libraryCall("absentOnly")
     of "supplied": libraryCall("supplied")
     of "requireFields": libraryCall("requireFields")
+    of "requireWidth": libraryCall("requireWidth")
     of "peekTag": libraryCall("peekTag")
     of "takeReady": libraryCall("takeReady")
     of "emptySlot": libraryCall("emptySlot")
     of "filled": libraryCall("filled")
     of "present": libraryCall("present")
     of "takeField": libraryCall("takeField")
+    of "emptyOption": libraryCall("emptyOption")
+    of "isSomeOption": libraryCall("isSomeOption")
     of "requireNamed": libraryCall("requireNamed")
     of "ignoreValue": libraryCall("ignoreValue")
     of "closeVariant": libraryCall("closeVariant")
@@ -335,11 +338,18 @@ proc writeRecord(c: var Code; m: Layout; lp: LayoutPlan; paired: bool; tag = "")
     if not fp.writeActive: continue
     var includeIf = gate(fp.gate)
     if lp.tagPrefix and fp.role == Discriminator: includeIf.add " and (typeof(ssWriter) is NamedFields)"
-    if fp.writeConditional:
+    if f.opts.predicate.hasMore:
       let pred = c.hook(f.opts.predicate, f.opts, "skipSerializeIf")
       let call = pred & "(" & c.access(m, f) & ")"
-      includeIf.add " and not " & call
-    c.line(2, "let ssWrite" & $i & " = " & includeIf)
+      c.line(2, "var ssWrite" & $i & " = " & includeIf)
+      c.line(2, "if ssWrite" & $i & ":")
+      c.line(4, "atPath(" & c.literal(fp.writeKey) & "):")
+      c.line(6, "ssWrite" & $i & " = not " & call)
+    elif fp.missing == RestoreNone:
+      c.line(2, "var ssWrite" & $i & " = " & includeIf)
+      c.line(2, "if ssWrite" & $i & ": ssWrite" & $i & " = isSomeOption(" & c.access(m, f) & ")")
+    else:
+      c.line(2, "let ssWrite" & $i & " = " & includeIf)
     c.line(2, "if ssWrite" & $i & ": inc ssCount")
   c.line(2, "ssWriter.beginRecord(ssCount)")
   if first != 0: c.writeTag(2, tag, c.literal(lp.wire))
@@ -647,19 +657,36 @@ proc defaultFallback(c: var Code; f: Field; fp: FieldPlan): string =
     result = c.hook(f.opts.missing.factory, f.opts, "defaultWith") & "()"
   of ExplicitDefault:
     result = c.slot(c.bindings.defaultExpr(f.opts.missing.expression, f.opts))
+  of RestoreNone:
+    result = "emptyOption(" & c.slot(f.decl.typ) & ")"
   of ImplicitDefault, Required:
     result = c.slot(c.bindings.implicitDefault(f))
 
-proc fieldValue(c: var Code; f: Field; fp: FieldPlan; i: FieldId; indent: int; staged = ""): string =
+proc fieldValue(c: var Code; f: Field; fp: FieldPlan; i: FieldId; indent: int; staged = "";
+    transparent = false): string =
   let v = if staged == "": value(i) else: staged
   if fp.missing != Required or not fp.readActive:
     let typ = c.slot(f.decl.typ)
     let slot = "filled[" & typ & "]("
     let fallback = c.defaultFallback(f, fp)
-    # Ignored inputs keep just a presence bit. Construct their own default
-    # only for the selected branch, never from the discarded wire value.
-    if not fp.readActive: return fallback
-    c.line(indent, "if not present(" & v & "): " & v & " = " & slot & fallback & ")")
+    let needsPath = not transparent and fp.missing == DefaultFactory
+    # Ignored inputs keep just a presence bit. Materialize their default into a
+    # slot right at declaration order so effects execute strictly in LR order.
+    if not fp.readActive:
+      let target = if staged == "": "ssSkipped" & $i else: staged
+      if staged == "": c.line(indent, "var " & target & " = emptySlot(" & typ & ")")
+      if needsPath:
+        c.line(indent, "atPath(" & c.inputPath(fp, i) & "):")
+        c.line(indent + 2, target & " = " & slot & fallback & ")")
+      else:
+        c.line(indent, target & " = " & slot & fallback & ")")
+      return "takeReady(" & target & ")"
+    if needsPath:
+      c.line(indent, "if not present(" & v & "):")
+      c.line(indent + 2, "atPath(" & c.inputPath(fp, i) & "):")
+      c.line(indent + 4, v & " = " & slot & fallback & ")")
+    else:
+      c.line(indent, "if not present(" & v & "): " & v & " = " & slot & fallback & ")")
   if staged != "": return "takeReady(" & v & ")"
   result = "takeField(" & v & ", " & c.literal(fp.canonicalKey) & ")"
 
@@ -745,22 +772,28 @@ proc construct(c: var Code; m: Layout; lp: LayoutPlan; model: string; indent: in
       c.line(indent, "requireFields([" & reqPresent.join(", ") & "], [" & reqNames.join(", ") & "])")
       reqNames.setLen(0)
       reqPresent.setLen(0)
+  if prepared.len == 0:
+    # Step 2a: reject ALL supplied inactive fields (including skipped) before any restore.
+    for i, f in m.fields:
+      template fp: FieldPlan = lp.fields[i]
+      if fp.gate notin active and not f.opts.untagged:
+        let presentCheck = if fp.readActive: seen(i) else: ignored(i)
+        c.line(indent, "if " & presentCheck & ":")
+        c.line(indent+2, "atPath(" & c.inputPath(fp, i) & "): reject(invalidValue, \"inactive field\")")
+  # Step 2b: validate required fields and materialize defaults strictly in declaration order.
   for i, f in m.fields:
     template fp: FieldPlan = lp.fields[i]
     if prepared.len != 0:
       if fp.gate in active and fp.role != Discriminator: items[i] = prepared[i]
-    elif fp.gate notin active:
-      if fp.readActive:
-        c.line(indent, "if " & seen(i) & ":")
-        c.line(indent+2, "atPath(" & c.inputPath(fp, i) & "): reject(invalidValue, \"inactive field\")")
-    elif fp.role != Discriminator:
+    elif fp.gate in active and fp.role != Discriminator:
       if not fp.readActive or fp.missing != Required:
         flushRequired()
         items[i] = c.fieldValue(f, fp, i, indent)
       else:
         reqNames.add c.literal(fp.canonicalKey)
         reqPresent.add "supplied(" & value(i) & ")"
-        items[i] = c.fieldValue(f, fp, i, indent)
+        items[i] = "takeReady(" & value(i) & ")"
+  if prepared.len == 0: flushRequired()
   c.finish(m, lp, model, indent, items, active, tags)
 
 proc requireBatch(c: var Code; keys: seq[string]; checks: string) =
@@ -795,7 +828,8 @@ proc constructIndependent(c: var Code; m: Layout; lp: LayoutPlan; model: string)
     template fp: FieldPlan = lp.fields[i]
     if fp.role == Discriminator or fp.gate == Shared: continue
     let active = gate(fp.gate, "ssActive")
-    c.line(2, "if not " & active & " and " & seen(i) & ":")
+    let presentCheck = if fp.readActive: seen(i) else: ignored(i)
+    c.line(2, "if not " & active & " and " & presentCheck & ":")
     c.line(4, "atPath(" & c.inputPath(fp, i) & "): reject(invalidValue, \"inactive field\")")
   template flushIndependent() =
     if keys.len > 0:
@@ -807,7 +841,14 @@ proc constructIndependent(c: var Code; m: Layout; lp: LayoutPlan; model: string)
     if fp.role == Discriminator: continue
     let active = gate(fp.gate, "ssActive")
     let key = c.literal(fp.canonicalKey)
-    if fp.missing != Required:
+    if not fp.readActive:
+      flushIndependent()
+      let slotName = "ssSkipped" & $i
+      c.line(2, "var " & slotName & " = emptySlot(" & c.slot(f.decl.typ) & ")")
+      let conditional = fp.gate != Shared
+      if conditional: c.line(2, "if " & active & ":")
+      items[i] = c.fieldValue(f, fp, i, (if conditional: 4 else: 2), slotName)
+    elif fp.missing != Required:
       flushIndependent()
       let conditional = fp.gate != Shared
       if conditional: c.line(2, "if " & active & ":")
@@ -867,9 +908,7 @@ proc constructBatch(c: var Code; m: Layout; lp: LayoutPlan; model: string) =
     template fp: FieldPlan = lp.fields[i]
     if not fp.readActive:
       flushRun()
-      let local = "ssSkipped" & $i
-      c.line(2, "let " & local & " = " & c.defaultFallback(f, fp))
-      fields.add local
+      fields.add c.fieldValue(f, fp, i, 2)
     elif fp.missing != Required:
       flushRun()
       let v = lp.storage(i)
@@ -911,6 +950,10 @@ proc readRecord(c: var Code; schema: Schema; m: Layout; lp: LayoutPlan; model: s
   c.emitKey(lp, spellings, not internal and schema.opts.extras.kind == IgnoreExtras)
   c.emitRead(schema, m, lp)
   c.line(2, "ssReader.closeRecord()")
+  if not lp.namedOnly:
+    let expectedCount = if lp.tagPrefix: "ssCount" else: $lp.readCount
+    c.line(2, "when not (typeof(ssReader) is NamedFields):")
+    c.line(4, "requireWidth(ssIndex, " & expectedCount & ")")
   case lp.construct
   of BatchConstruct: c.constructBatch(m, lp, model)
   of SharedChoiceConstruct: c.constructIndependent(m, lp, model)
@@ -926,7 +969,7 @@ proc emitReader(c: var Code; schema: Schema; plan: SchemaPlan; path: ForwardPath
     var items = default(Pool[FieldId, string])
     for i, f in m.fields:
       if i == plan.participant: items.add "ssInner"
-      else: items.add c.fieldValue(f, lp.fields[i], i, 2)
+      else: items.add c.fieldValue(f, lp.fields[i], i, 2, transparent = true)
     c.finish(m, lp, model, 2, items, @[Shared], @[])
     return
   if plan.strategy == RecordNode:
