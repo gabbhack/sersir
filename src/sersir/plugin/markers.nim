@@ -120,6 +120,10 @@ template skipped*() {.pragma.}
   ## Never emit or load this field. Use its default on read.
   ## Symmetric exclusion removes the slot from a positional record too.
 
+template included*() {.pragma.}
+  ## Explicitly include an unexported field in the schema on a public boundary.
+  ## Applies only to private fields and cannot be combined with skip annotations.
+
 template skipSerializing*() {.pragma.}
   ## Never emit this field. Read it normally.
 

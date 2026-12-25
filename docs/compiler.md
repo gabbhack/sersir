@@ -34,6 +34,35 @@ qualified native constructor can fail to resolve when an explicit case
 comes first. Put the native case first. The generator diagnoses this order
 for the new [named layouts](models.md#choose-a-named-sum-layout).
 
+## S03a NIF & access probe (`e5cbbd77`)
+
+Verified directly on pinned `e5cbbd7794d574cfa4be22057ba1f9c851d80b74` (C and
+native, clean and reused `--nimcache`):
+
+- **Custom type pragmas:** Only the first custom pragma survives in semantic
+  NIF on objects, `ref object`, aliases, generic types and generic aliases. If
+  a foreign pragma precedes a Sersir pragma (e.g. `{.foreignTag, serde.}` or
+  `{.foreignTag, renameAll(SnakeCase).}`), Nimony erases the Sersir pragma
+  before plugins run; Sersir never applies it and documents the single grouped
+  owner marker as the supported form. Module-qualified pragmas (`{.sersir.serde.}`)
+  trigger a `nimsem` assertion on `e5cbbd77` and are unsupported.
+- **Exportness of specializations and `ref object`:** Generic specializations
+  (`Box[int]`, `RefBox[int]`) carry `.` (unexported) in semantic NIF even when
+  the generic declaration (`Box*[T]`, `RefBox*[T]`) is exported (`x`). Exportness
+  must be inspected on the original declaration before `.Obj` and via
+  `genericHead`. Inactive `when` branches are already eliminated in specialized
+  NIF; all reachable `case` branches remain present.
+- **Aliases and cross-module instantiation:** `nimsem` resolves aliases in
+  field types, proc return types and codec instantiations, while `derive*`
+  preserves the alias symbol. Generic codecs are instantiated per calling
+  module, so external use of an unexported type (e.g. through an exported alias)
+  is distinguishable from local owner use even after local instantiation.
+- **Owner codec access across modules (`owner -> bridge -> client`):** Without
+  `deriveSerde` and without exporting private fields, generated codecs access
+  private fields via resolved `(dot ssObj field.0 depth "ownerMod")` and
+  `(oconstr ... (kv field.0 value))`, while direct client `x.secret` and
+  `Model(number: 7, secret: 5)` both fail with `undeclared field: 'secret'`.
+
 ## Backend support
 
 Run `nimony check` separately. Test the core and all three adapters on
