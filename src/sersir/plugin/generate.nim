@@ -110,14 +110,14 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
     of "convertValue": libraryCall("convertValue")
     of "selfConversion": libraryCall("selfConversion")
     of "absentOnly": libraryCall("absentOnly")
-    of "supplied": dest.bindSym "supplied"
-    of "requireFields": dest.bindSym "requireFields"
-    of "peekTag": dest.bindSym "peekTag"
-    of "takeReady": dest.bindSym "takeReady"
+    of "supplied": libraryCall("supplied")
+    of "requireFields": libraryCall("requireFields")
+    of "peekTag": libraryCall("peekTag")
+    of "takeReady": libraryCall("takeReady")
     of "emptySlot": libraryCall("emptySlot")
     of "filled": libraryCall("filled")
-    of "present": dest.bindSym "present"
-    of "takeField": dest.bindSym "takeField"
+    of "present": libraryCall("present")
+    of "takeField": libraryCall("takeField")
     of "requireNamed": libraryCall("requireNamed")
     of "ignoreValue": libraryCall("ignoreValue")
     of "closeVariant": libraryCall("closeVariant")
@@ -127,15 +127,15 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
     of "readContent": libraryCall("readContent")
     of "finishContent": libraryCall("finishContent")
     of "atPath": dest.bindSym "atPath"
-    of "reject": dest.bindSym "reject"
+    of "reject": libraryCall("reject")
     of "SerdeFailure": dest.bindSym "SerdeFailure"
     of "StaticField": dest.bindSym "StaticField"
     of "NamedFields": dest.bindSym "NamedFields"
     of "KnownFields": dest.bindSym "KnownFields"
-    of "spellingHint": dest.bindSym "spellingHint"
+    of "spellingHint": libraryCall("spellingHint")
     of "RecordPosition": dest.bindSym "RecordPosition"
-    of "position": dest.bindSym "position"
-    of "checkedSpelling": dest.bindSym "checkedSpelling"
+    of "position": libraryCall("position")
+    of "checkedSpelling": libraryCall("checkedSpelling")
     of "PlannedFields": dest.bindSym "PlannedFields"
     of "Serializer": dest.bindSym "Serializer"
     of "Deserializer": dest.bindSym "Deserializer"
@@ -705,10 +705,13 @@ proc fieldValue(c: var Code; f: Field; i: FieldId; indent: int; staged = ""): st
     let typ = c.slot(f.decl.typ)
     let slot = "filled[" & typ & "]("
     var fallback = ""
-    if f.opts.missing.kind != ExplicitDefault:
-      fallback = c.slot(c.bindings.implicitDefault(f))
-    else:
+    case f.opts.missing.kind
+    of DefaultFactory:
+      fallback = c.hook(f.opts.missing.factory, f.opts, "defaultWith") & "()"
+    of ExplicitDefault:
       fallback = c.slot(c.bindings.defaultExpr(f.opts.missing.expression, f.opts))
+    of ImplicitDefault, Required:
+      fallback = c.slot(c.bindings.implicitDefault(f))
     # Ignored inputs keep just a presence bit. Construct their own default
     # only for the selected branch, never from the discarded wire value.
     if f.opts.noRead: return fallback

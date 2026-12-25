@@ -17,6 +17,8 @@ type Id = distinct int
 func len*(v: Id): int = 98
 func len*[T](v: Id): int = 99
 func `+`*(x: Id; y: int): int = 97
+func makePlain*[T](): int = 98
+func makeOperator*[T](): int = 97
 
 try:
   let m = decode(empty, Mixed[Id])

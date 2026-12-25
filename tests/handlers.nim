@@ -19,8 +19,8 @@ type
   Row*[T] {.serde(onUnknownKeys(report)).} = object
     id* {.serializeWith(writeId), deserializeWith(readId).}: T
     other* {.deserWith(Offset).}: int
-    count* {.defaultValue(init[int]()), skipSerializeIf(omitted).}: int
-    value* {.defaultValue(fallback()).}: int
+    count* {.defaultWith(init[int]), skipSerializeIf(omitted).}: int
+    value* {.defaultWith(fallback).}: int
   Parametric*[C] {.serde.} = object of RootObj
     n* {.deserWith(C).}: int
   ExplicitParam*[C] = object
@@ -40,8 +40,8 @@ type
   Quoted* {.serde(onUnknownKeys(`report`)).} = object
     id* {.serializeWith(`writeId`), deserializeWith(`readId`).}: int
     other* {.deserWith(`Offset`).}: int
-    count* {.defaultValue(`init`[int]()), skipSerializeIf(`omitted`).}: int
-    value* {.defaultValue(`fallback`()).}: int
+    count* {.defaultWith(`init`[int]), skipSerializeIf(`omitted`).}: int
+    value* {.defaultWith(`fallback`).}: int
   PrivatePredicate* {.serde.} = object
     token* {.skipSerializeIf(`omit`).}: string
 
@@ -49,14 +49,18 @@ func omit(token: string): bool = true
 
 import std/opt
 func internal(): int = 12
+func makeLimit*(): int = high(int)
+func makeItems*(): seq[int] = newSeq[int](3)
+func makeOptional*(): Opt[int] = some(3)
+func makeValue*(): int = int(`fallback`() + 1)
 type
   Defaults* {.serde.} = object
-    limit* {.defaultValue: high(int).}: int
-    initial* {.defaultValue: default(int).}: int
-    items* {.defaultValue: newSeq[int](3).}: seq[int]
-    optional* {.defaultValue: some(3).}: Opt[int]
-    value* {.defaultValue: int(`fallback`() + 1).}: int
+    limit* {.defaultWith(makeLimit).}: int
+    initial* {.defaultValue.}: int
+    items* {.defaultWith(makeItems).}: seq[int]
+    optional* {.defaultWith(makeOptional).}: Opt[int]
+    value* {.defaultWith(makeValue).}: int
   PrivateDefault* {.serde.} = object
-    value* {.defaultValue: `internal`().}: int
+    value* {.defaultWith(`internal`).}: int
 
 func optionValue*(config: Defaults): int = config.optional.get(0)
