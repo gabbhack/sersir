@@ -27,7 +27,7 @@ proc makeRight(): int =
   result = 20
 
 type
-  FlatChild = object
+  FlatChild {.serde(flattenable).} = object
     leaf {.aliases("old_leaf"), defaultWith(makeRight).}: int
 
   PlanModel {.serde(renameAll(SnakeCase)).} = object

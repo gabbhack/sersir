@@ -17,10 +17,10 @@ type
   Head*[N: static[int]] {.serdeOptions(renameAll(SnakeCase)).} = object of RootObj
     userId* {.aliases("old", SnakeCase), deserWith(Shift).}: int
     count* {.defaultWith(preset[N]).}: int
-  Detail*[N: static[int]] {.serdeOptions(defaultValue(N)).} = object of Head[N]
+  Detail*[N: static[int]] {.serdeOptions(flattenable, defaultValue(N)).} = object of Head[N]
     local {.included.}: int
     number* {.defaultValue.}: Number
-  Nested*[T] = object
+  Nested*[T] {.flattenable.} = object
     detail* {.flatten.}: Detail[7]
     token*: T
   Envelope*[T] {.deserialize(denyUnknownFields, renameAll(KebabCase)).} = object
@@ -29,10 +29,10 @@ type
   HeadOut*[N: static[int]] {.serdeOptions(renameAll(SnakeCase)).} = object of RootObj
     userId* {.deserWith(Shift).}: int
     count* {.skipSerializeIf(omit).}: int
-  DetailOut*[N: static[int]] = object of HeadOut[N]
+  DetailOut*[N: static[int]] {.flattenable.} = object of HeadOut[N]
     local {.included.}: int
     number*: Number
-  NestedOut*[T] = object
+  NestedOut*[T] {.flattenable.} = object
     detail* {.flatten.}: DetailOut[7]
     token*: T
   EnvelopeOut*[T] {.serialize(renameAll(KebabCase)).} = object

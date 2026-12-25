@@ -51,6 +51,7 @@ type
     owner*, source*, label*: string
     tagging*: TagLayout
     transparent*: bool
+    flattenable*: bool
     flatten: bool
     generic, instance: NifCursor
     depth*: int
@@ -351,12 +352,14 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
             "skipSerializeIf", "serializeWith", "into", "tryInto"]:
           bad(p, key & " is write-only and not allowed in read-only schema " & label)
     let needsType = key in ["skipPrivate", "skipPrivateSerializing", "skipPrivateDeserializing",
-                            "renameAll", "onUnknownKeys", "denyUnknownFields", "transparent", "tag", "content"]
+                            "renameAll", "onUnknownKeys", "denyUnknownFields", "transparent", "flattenable",
+                            "tag", "content"]
     if key notin ["defaultValue", "defaultWith", "untagged", "validate", "fromWire", "tryFrom", "into", "tryInto"] and
         needsType != onType: invalid(p, "misplaced pragma " & key)
     case key
-    of "transparent", "flatten", "skipped", "included", "omitNone", "skipSerializing", "skipDeserializing", "untagged",
-       "skipPrivate", "skipPrivateSerializing", "skipPrivateDeserializing", "denyUnknownFields":
+    of "transparent", "flattenable", "flatten", "skipped", "included", "omitNone", "skipSerializing",
+       "skipDeserializing", "untagged", "skipPrivate", "skipPrivateSerializing", "skipPrivateDeserializing",
+       "denyUnknownFields":
       if args.len != 0: invalid(p, key & " takes no arguments")
     of "fromWire", "tryFrom":
       if args.len != 2: invalid(p, key & " requires a wire type and a conversion")
@@ -376,6 +379,7 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
       if result.output.enabled: invalid(p, "conflicting write conversions")
       result.output = WriteConversion(enabled: true, hook: arg(0), fallible: key == "tryInto")
     of "transparent": result.transparent = true
+    of "flattenable": result.flattenable = true
     of "tag", "content":
       if arg(0).kind != StrLit or arg(0).stringValue == "": invalid(p, key & " requires a nonempty string literal")
       if key == "tag": tagName = arg(0).stringValue
@@ -439,11 +443,17 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
   if result.output.enabled and (result.noWrite or result.writer.hasMore or result.codec.hasMore):
     invalid(pragmas, "write conversion conflicts with write hook or skip")
   if onType and (result.input.enabled or result.output.enabled) and
-      (result.transparent or deny or report.hasMore or result.style != Unchanged or
+      (result.transparent or result.flattenable or deny or report.hasMore or result.style != Unchanged or
        result.privateRead or result.privateWrite or result.hasDefault or infer or tagName != ""):
     invalid(pragmas, "model conversions exclude record options")
   if result.transparent and (deny or report.hasMore or result.style != Unchanged):
     invalid(pragmas, "transparent has no keys; remove record naming and unknown-key options")
+  if result.flattenable and result.transparent:
+    invalid(pragmas, "flattenable conflicts with transparent")
+  if result.flattenable and (deny or report.hasMore):
+    invalid(pragmas, "flattenable cannot declare its own unknown-key policy")
+  if result.flattenable and result.validator.hasMore:
+    invalid(pragmas, "flattenable cannot declare a model validator")
   if deny and report.hasMore:
     bad(pragmas, "conflicting annotations on " & name & ": denyUnknownFields cannot be combined with onUnknownKeys")
   if deny: result.extras = UnknownPolicy(kind: RejectExtras)
@@ -597,7 +607,9 @@ proc parts(ctx: Context; hierarchy: seq[TypeDecl]; enforce = true): seq[Part] {.
     opts.depth = i
     # The registering module can see its own ancestors' private fields.
     # An external ancestor must opt in itself for the requested direction.
-    if owner == ctx.registration or decl.marked(ctx.origin, ctx.direction): opts.owner = owner
+    if owner == ctx.registration or decl.marked(ctx.origin, ctx.direction) or
+        decl.hasMarker(ctx.origin, "flattenable"):
+      opts.owner = owner
     result.add Part(owner: opts, body: decl.body)
 
 proc isOptType(typ, declarations: NifCursor): bool =
@@ -720,10 +732,23 @@ proc expandRecord(m: var Layout; ctx: Context; field: sink Field) {.raises: Sche
   let parent = m.records.nextId
   m.records[field.parent].members.add NestedRecord(recordIndex: parent)
   let gate = field.gate
+  let fieldTyp = field.decl.typ
   m.records.add Record(field: ensureMove(field))
   let parts = ctx.parts(hierarchy)
   if parts.len == 0: bad(loc, "empty flatten hierarchy")
-  if ctx.mode == PairedMode and hierarchy.len > 0:
+  if isOptType(fieldTyp, ctx.declarations):
+    bad(loc, "cannot flatten an optional or variant record on " & label)
+  template child: Options = parts[parts.len-1].owner
+  for part in parts:
+    if part.owner.validator.hasMore: bad(loc, "cannot flatten a validated model on " & label)
+    if part.owner.extras.kind != IgnoreExtras:
+      bad(loc, "cannot flatten a model with its own unknown-key policy on " & label)
+    if part.owner.input.enabled or part.owner.output.enabled:
+      bad(loc, "cannot flatten a converted model on " & label)
+    if part.owner.transparent: bad(loc, "cannot flatten a transparent wrapper on " & label)
+    if part.owner.codec.hasMore or part.owner.writer.hasMore or part.owner.reader.hasMore:
+      bad(loc, "cannot flatten a model with a whole-value codec on " & label)
+  if hierarchy.len > 0:
     let childDecl = hierarchy[0]
     var hasSerde = childDecl.hasMarker(ctx.origin, "serde")
     var hasWrite = childDecl.hasMarker(ctx.origin, "serialize")
@@ -738,14 +763,15 @@ proc expandRecord(m: var Layout; ctx: Context; field: sink Field) {.raises: Sche
     if not hasSerde and (hasWrite xor hasRead):
       let kind = if hasRead: "read-only" else: "write-only"
       let childName = childDecl.sourceName
-      bad(loc, "paired schema cannot flatten " & kind & " model " & childName & " at " & label &
-          "; mark " & childName & " with {.serde.} or use a directional parent")
-  template child: Options = parts[parts.len-1].owner
-  for part in parts:
-    if part.owner.validator.hasMore: bad(loc, "cannot flatten a validated model on " & label)
-  if child.input.enabled or child.output.enabled:
-    bad(loc, "cannot flatten a converted model on " & label)
-  if child.transparent: bad(loc, "cannot flatten a transparent wrapper on " & label)
+      if ctx.mode == PairedMode:
+        bad(loc, "paired schema cannot flatten " & kind & " model " & childName & " at " & label &
+            "; mark " & childName & " with {.serde.} or use a directional parent")
+      if (ctx.mode == ReadOnlyMode and hasWrite) or (ctx.mode == WriteOnlyMode and hasRead):
+        bad(loc, "cannot flatten " & kind & " model " & childName & " at " & label)
+    if not child.flattenable:
+      let childName = childDecl.sourceName
+      bad(loc, "cannot flatten " & childName & " at " & label &
+          "; mark " & childName & " with flattenable")
   for part in parts:
     var item = part.body.firstChild
     skip item

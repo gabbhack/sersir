@@ -88,9 +88,15 @@ template tryInto*(hook: typed) {.pragma.}
 
 # Field annotations. defaultValue and untagged also apply to types.
 template flatten*() {.pragma.}
-  ## Insert a value record's fields into the parent in declaration order.
-  ## No wrapper key or path segment is added. Only the parent handles unknown
-  ## keys. Do not combine with other annotations on this field.
+  ## Insert a `flattenable` value record's fields into the parent in declaration
+  ## order. No wrapper key or path segment is added. Only the parent handles
+  ## unknown keys. Do not combine with other annotations on this field.
+
+template flattenable*() {.pragma.}
+  ## Opt a value record into structural export via `flatten`.
+  ## Only the declaring owner can grant `flattenable`. Exported leaves keep
+  ## their owner's naming, privacy, defaults, hooks and field validators;
+  ## unknown-key policies, whole conversions and model validators are excluded.
 
 template renamed*(name: typed) {.pragma.}
   ## Override both wire names with a string literal or naming style.
