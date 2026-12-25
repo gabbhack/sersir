@@ -261,7 +261,7 @@ import sersir
 type Kind = enum left, right
 deriveSerde(Kind)
 NIM
-reject privateImport 'sersir: private field Private.hidden' <<'NIM'
+reject privateImport 'sersir: cannot register foreign type Private' <<'NIM'
 import sersir, packed
 from markedmodels import Private
 deriveSerde(Private)
@@ -275,7 +275,7 @@ type Item {.serde(renameAll(NotAStyle)).} = object
 var writer: PackedWriter
 discard encode(writer, Item(id: 1))
 NIM
-reject privateWrite 'sersir: private field Private.hidden' <<'NIM'
+reject privateWrite 'sersir: cannot register foreign type Private' <<'NIM'
 import sersir, packed
 from markedmodels import Private
 deriveSerialize(Private)
@@ -312,7 +312,7 @@ import sersir
 type User {.deserialize.} = object
 deriveSerde(User)
 NIM
-reject duplicateAlias 'sersir: duplicate deserialize registration for' <<'NIM'
+reject duplicateAlias 'sersir: cannot register alias Alias; declare serialization on Item' <<'NIM'
 import sersir
 type
   Item = object
@@ -334,7 +334,7 @@ type Box[T] = object
 deriveSerde(Box[bool])
 deriveDeserialize(Box)
 NIM
-reject privateInstance 'sersir: private field PrivateBox.secret' <<'NIM'
+reject privateInstance 'sersir: cannot register foreign type PrivateBox' <<'NIM'
 import sersir, packed
 from markedmodels import PrivateBox
 deriveSerde(PrivateBox[int])
@@ -457,21 +457,21 @@ type Node[T] = ref object
 deriveSerialize(Node)
 deriveSerde(Node[int])
 NIM
-reject privateConstructor 'sersir: private field PublicOnly.internal' <<'NIM'
+reject privateConstructor 'sersir: cannot register foreign type PublicOnly' <<'NIM'
 import sersir, named
 from markedmodels import PublicOnly
 deriveDeserialize(PublicOnly)
 var r = script(@[], @[])
 discard decode(r, PublicOnly)
 NIM
-reject privateDispatch 'sersir: private field HiddenTag.kind' <<'NIM'
+reject privateDispatch 'sersir: cannot register foreign type HiddenTag' <<'NIM'
 import sersir, named
 from markedmodels import HiddenTag
 deriveSerialize(HiddenTag)
 var w: KeyWriter
 discard encode(w, default(HiddenTag))
 NIM
-reject refMarkerAlias 'sersir: duplicate serialize registration for Alias' <<'NIM'
+reject refMarkerAlias 'sersir: cannot register alias Alias; declare serialization on Link' <<'NIM'
 import sersir
 type
   Link {.serde.} = ref object
@@ -918,7 +918,7 @@ type
     a, b: int
 deriveDeserialize(Overlay)
 NIM
-reject unionDeriveAliasWrite 'serialize cannot structurally traverse union Overlay via Alias; write a manual whole-value projection' <<'NIM'
+reject unionDeriveAliasWrite 'cannot register alias Alias; declare serialization on Overlay' <<'NIM'
 import sersir
 type
   Overlay {.union.} = object
@@ -926,7 +926,7 @@ type
   Alias = Overlay
 deriveSerialize(Alias)
 NIM
-reject unionDeriveAliasRead 'deserialize cannot structurally traverse union Overlay via Alias; write a manual whole-value projection' <<'NIM'
+reject unionDeriveAliasRead 'cannot register alias Alias; declare serialization on Overlay' <<'NIM'
 import sersir
 type
   Overlay {.union.} = object
@@ -1671,4 +1671,429 @@ proc serialize*[S: Serializer](c: typedesc[BadCodec]; v: int; s: var S) {.raises
 proc deserialize*(c: typedesc[BadCodec]; d: var PackedReader): string = "x"
 var r = reader([1'u8])
 discard decode(r, Row)
+NIM
+
+# S03b: A08 (alias policy restrictions + foreign pragma permutations + exact source location)
+reject aliasPolicyRename 'aliasPolicyRename.nim(5, 12) Error: sersir: renameAll on alias Alias; annotate the target object' <<'NIM'
+import sersir
+type
+  Data* = object
+    userId*: int
+  Alias* {.renameAll(SnakeCase).} = Data
+deriveSerde(Alias)
+NIM
+reject aliasPolicySerdeFirst 'aliasPolicySerdeFirst.nim(6, 12) Error: sersir: serde on alias Alias; annotate the target object' <<'NIM'
+import sersir
+template foreignTag() {.pragma.}
+type
+  Data* = object
+    id*: int
+  Alias* {.serde, foreignTag.} = Data
+deriveSerde(Alias)
+NIM
+reject aliasPolicyForeignFirst 'sersir: cannot register alias Alias; declare serialization on Data' <<'NIM'
+import sersir
+template foreignTag() {.pragma.}
+type
+  Data* = object
+    id*: int
+  Alias* {.foreignTag, serde.} = Data
+deriveSerde(Alias)
+NIM
+reject aliasGenericPolicy 'sersir: serde on alias BoxAlias; annotate the target object' <<'NIM'
+import sersir
+type
+  Box*[T] = object
+    item*: T
+  BoxAlias*[T] {.serde.} = Box[T]
+deriveSerde(BoxAlias[int])
+NIM
+reject aliasRefPolicy 'sersir: renameAll on ref alias RefAlias; annotate the target object or use a ref object' <<'NIM'
+import sersir
+type
+  Data* = object
+    id*: int
+  RefAlias* {.renameAll(SnakeCase).} = ref Data
+deriveSerde(RefAlias)
+NIM
+
+# S03b: A09 (duplicate owner markers and alias registration)
+reject dupGroupedOwner 'sersir: duplicate owner marker serialize on User' <<'NIM'
+import sersir, packed
+type User {.serde(serialize).} = object
+  id: int
+var w: PackedWriter
+discard encode(w, User(id: 1))
+NIM
+reject oppositeDeriveOnMarked 'sersir: duplicate owner registration for Half; use a single marker on the declaration' <<'NIM'
+import sersir
+type Half {.serialize.} = object
+  id: int
+deriveDeserialize(Half)
+NIM
+reject deriveMarkedAlias 'sersir: cannot register alias DataAlias; declare serialization on Data' <<'NIM'
+import sersir
+type
+  Data* {.serde.} = object
+    id*: int
+  DataAlias* = Data
+deriveSerde(DataAlias)
+NIM
+
+# S03b: A10 & A47 (D2 exported model private field without policy, directional skips, included misuse)
+reject d2PublicWrite 'sersir: private field Model.secret on public boundary requires an explicit owner policy' <<'NIM'
+import sersir, packed
+type Model* {.serde.} = object
+  number*: int
+  secret: int
+var w: PackedWriter
+discard encode(w, Model(number: 7, secret: 5))
+NIM
+reject d2PublicRead 'sersir: private field Model.secret on public boundary requires an explicit owner policy' <<'NIM'
+import sersir, packed
+type Model* {.serde.} = object
+  number*: int
+  secret: int
+var r = reader(@[7'u8, 5])
+discard decode(r, Model)
+NIM
+reject d2DirectionalReadLeak 'sersir: private field Model.secret on public boundary requires an explicit owner policy' <<'NIM'
+import sersir, named
+type Model* {.serde(skipPrivateSerializing).} = object
+  number*: int
+  secret: int
+var r = script(@["number", "secret"], @[7, 5])
+discard decode(r, Model)
+NIM
+reject d2DirectionalWriteLeak 'sersir: private field Model.secret on public boundary requires an explicit owner policy' <<'NIM'
+import sersir, named
+type Model* {.serde(skipPrivateDeserializing).} = object
+  number*: int
+  secret: int
+var w: KeyWriter
+discard encode(w, Model(number: 7, secret: 5))
+NIM
+reject d2IncludedOnExported 'sersir: included applies only to private fields on Model.number' <<'NIM'
+import sersir, packed
+type Model* {.serde.} = object
+  number* {.included.}: int
+var w: PackedWriter
+discard encode(w, Model(number: 1))
+NIM
+reject d2IncludedOnType 'sersir: misplaced pragma included on Model' <<'NIM'
+import sersir, packed
+type Model* {.serde(included).} = object
+  number*: int
+var w: PackedWriter
+discard encode(w, Model(number: 1))
+NIM
+reject d2IncludedWithSkipped 'sersir: included cannot be combined with skipPrivate or skip annotations on Model.secret' <<'NIM'
+import sersir, packed
+type Model* {.serde.} = object
+  number*: int
+  secret {.included, skipped.}: int
+var w: PackedWriter
+discard encode(w, Model(number: 1, secret: 2))
+NIM
+reject d2IncludedWithSkipPrivate 'sersir: included cannot be combined with skipPrivate or skip annotations on Model.secret' <<'NIM'
+import sersir, packed
+type Model* {.serde(skipPrivate).} = object
+  number*: int
+  secret {.included.}: int
+var w: PackedWriter
+discard encode(w, Model(number: 1, secret: 2))
+NIM
+
+# S03b: §06 direct client field read & constructor rejection even when included
+reject clientDirectRead "undeclared field: 'secret' for type WithIncluded" <<'NIM'
+import privacybridge
+let m = makeIncluded()
+discard m.secret
+NIM
+reject clientDirectCtor "undeclared field: 'secret' for type WithIncluded" <<'NIM'
+import privacybridge
+discard WithIncluded(number: 7, secret: 5)
+NIM
+
+# S03b: A54 (foreign specialization registration direct & via alias)
+reject foreignBoxSpecDirect 'sersir: cannot register foreign type OwnedBox outside its declaring module' <<'NIM'
+import sersir
+from privacyowner import OwnedBox
+deriveSerde(OwnedBox[int])
+NIM
+reject foreignBoxSpecAlias 'sersir: cannot register alias IntBox; declare serialization on OwnedBox' <<'NIM'
+import sersir
+from privacyowner import OwnedBox
+type IntBox = OwnedBox[int]
+deriveSerde(IntBox)
+NIM
+reject foreignUnmarkedBoxSpec 'sersir: cannot register foreign type UnmarkedBox outside its declaring module' <<'NIM'
+import sersir
+from privacyowner import UnmarkedBox
+deriveSerde(UnmarkedBox[int])
+NIM
+reject foreignRefBoxAlias 'sersir: cannot register foreign type OwnedBox outside its declaring module' <<'NIM'
+import sersir
+from privacyowner import OwnedBox
+type RefBox = ref OwnedBox[int]
+deriveSerde(RefBox)
+NIM
+
+# S03b: A56 (exported ref object, generic ref object, active generic when, case branches)
+reject a56PublicRef 'sersir: private field PublicRefBad.secret on public boundary requires an explicit owner policy' <<'NIM'
+import sersir, packed
+import privacybridge
+var r = reader(@[1'u8, 2])
+discard decode(r, PublicRefBad)
+NIM
+reject a56PublicRefBox 'sersir: private field PublicRefBoxBad.secret on public boundary requires an explicit owner policy' <<'NIM'
+import sersir, packed
+import privacybridge
+var r = reader(@[1'u8, 2])
+discard decode(r, PublicRefBoxBad[int])
+NIM
+reject a56PublicWhenActive 'sersir: private field PublicWhenBox.intSecret on public boundary requires an explicit owner policy' <<'NIM'
+import sersir, packed
+import privacybridge
+var r = reader(@[1'u8, 2])
+discard decode(r, PublicWhenBox[int])
+NIM
+reject a56CaseBranch 'sersir: private field PublicCase.branchSecret on public boundary requires an explicit owner policy' <<'NIM'
+import sersir, packed
+type PublicCase* {.serde.} = object
+  case flag*: bool
+  of true: branchSecret: int
+  else: discard
+var w: PackedWriter
+discard encode(w, PublicCase(flag: false))
+NIM
+reject a56SumBranch 'sersir: private field PublicSum.secret on public boundary requires an explicit owner policy' <<'NIM'
+import sersir, packed
+type PublicSum* {.serde.} = object
+  case
+  of A: secret: int
+  of B: ok*: int
+var w: PackedWriter
+discard encode(w, PublicSum.B(ok: 1))
+NIM
+reject a56OwnerPublicRef 'sersir: private field PublicRef.secret on public boundary requires an explicit owner policy' <<'NIM'
+import sersir, packed
+type PublicRef* {.serde.} = ref object
+  id*: int
+  secret: int
+var w: PackedWriter
+discard encode(w, PublicRef(id: 1, secret: 2))
+NIM
+reject a56OwnerPublicBox 'sersir: private field PublicBox.secret on public boundary requires an explicit owner policy' <<'NIM'
+import sersir, packed
+type PublicBox*[T] {.serde.} = object
+  item*: T
+  secret: int
+var w: PackedWriter
+discard encode(w, PublicBox[int](item: 1, secret: 2))
+NIM
+reject a56OwnerPublicRefBox 'sersir: private field PublicRefBox.secret on public boundary requires an explicit owner policy' <<'NIM'
+import sersir, packed
+type PublicRefBox*[T] {.serde.} = ref object
+  item*: T
+  secret: int
+var w: PackedWriter
+discard encode(w, PublicRefBox[int](item: 1, secret: 2))
+NIM
+reject a56OwnerPublicWhenActive 'sersir: private field PublicWhenBox.intSecret on public boundary requires an explicit owner policy' <<'NIM'
+import sersir, packed
+type PublicWhenBox*[T] {.serde.} = object
+  item*: T
+  when T is int:
+    intSecret: int
+  else:
+    otherSecret {.skipped.}: string
+var w: PackedWriter
+discard encode(w, PublicWhenBox[int](item: 1, intSecret: 2))
+NIM
+
+# S03b: A57 (D2+ public boundary propagation: private base, alias, direct/seq/Opt/flatten, both orders, external client)
+reject a57PrivateBase 'sersir: private field BareBaseNoPolicy.cache on public boundary requires an explicit owner policy' <<'NIM'
+import sersir, packed
+import privacybridge
+var r = reader(@[1'u8, 97, 2])
+discard decode(r, ChildOfBareBase)
+NIM
+reject a57PrivateBaseInOwner 'sersir: private field Base.cache on public boundary requires an explicit owner policy' <<'NIM'
+import sersir, packed
+type
+  Base = object of RootObj
+    cache: string
+  PublicChild* {.serde(skipPrivate).} = object of Base
+    id*: int
+var w: PackedWriter
+discard encode(w, PublicChild(cache: "x", id: 1))
+NIM
+reject a57EnvelopeDirect 'sersir: private field Hidden.cache on public boundary (reached via EnvelopeBadDirect.h)' <<'NIM'
+import sersir, packed
+import privacybridge
+runLocalHidden()
+var r = reader(@[1'u8, 1, 97])
+discard decode(r, EnvelopeBadDirect)
+NIM
+reject a57EnvelopeSeq 'sersir: private field Hidden.cache on public boundary (reached via EnvelopeBadSeq.items)' <<'NIM'
+import sersir, packed
+import privacybridge
+runLocalHidden()
+var r = reader(@[0'u8])
+discard decode(r, EnvelopeBadSeq)
+NIM
+reject a57EnvelopeOpt 'sersir: private field Hidden.cache on public boundary (reached via EnvelopeBadOpt.maybe)' <<'NIM'
+import sersir, packed
+import privacybridge
+runLocalHidden()
+var r = reader(@[0'u8])
+discard decode(r, EnvelopeBadOpt)
+NIM
+reject a57PublicAliasExternal 'sersir: private field Hidden.cache on public boundary requires an explicit owner policy' <<'NIM'
+import sersir, packed
+import privacybridge
+runLocalHidden()
+var w: PackedWriter
+discard encode(w, makePublicAliasOfHidden())
+NIM
+reject a57OrderLocalThenEnvelope 'sersir: private field Hidden.cache on public boundary (reached via Envelope.items)' <<'NIM'
+import sersir, packed
+type
+  Hidden {.serde.} = object
+    id*: int
+    cache: string
+  Envelope* {.serde(skipPrivate).} = object
+    items*: seq[Hidden]
+var w: PackedWriter
+discard encode(w, Hidden(id: 1, cache: "local"))
+discard encode(w, Envelope(items: @[Hidden(id: 2, cache: "pub")]))
+NIM
+reject a57OrderEnvelopeThenLocal 'sersir: private field Hidden.cache on public boundary (reached via Envelope.items)' <<'NIM'
+import sersir, packed
+type
+  Hidden {.serde.} = object
+    id*: int
+    cache: string
+  Envelope* {.serde(skipPrivate).} = object
+    items*: seq[Hidden]
+var w: PackedWriter
+discard encode(w, Envelope(items: @[Hidden(id: 2, cache: "pub")]))
+discard encode(w, Hidden(id: 1, cache: "local"))
+NIM
+reject a57RepeatedGenericSpec 'sersir: private field Hidden.cache on public boundary (reached via PublicBox.item)' <<'NIM'
+import sersir, packed
+type
+  Hidden {.serde.} = object
+    id*: int
+    cache: string
+  LocalBox[T] {.serde.} = object
+    item*: T
+  PublicBox*[T] {.serde.} = object
+    item*: T
+var w: PackedWriter
+discard encode(w, LocalBox[Hidden](item: Hidden(id: 1, cache: "local")))
+discard encode(w, PublicBox[Hidden](item: Hidden(id: 2, cache: "pub")))
+NIM
+reject a57FlattenHidden 'sersir: private field Envelope.flat.cache (owner Hidden) on public boundary requires an explicit owner policy' <<'NIM'
+import sersir, packed
+type
+  Hidden = object
+    id*: int
+    cache: string
+  Envelope* {.serde(skipPrivate).} = object
+    flat* {.flatten.}: Hidden
+var w: PackedWriter
+discard encode(w, Envelope(flat: Hidden(id: 1, cache: "x")))
+NIM
+reject a57PublicAliasExternalDecode 'sersir: private field Hidden.cache on public boundary requires an explicit owner policy' <<'NIM'
+import sersir, packed
+import privacybridge
+runLocalHidden()
+var r = reader(@[1'u8, 1, 97])
+discard decode(r, PublicAliasOfHidden)
+NIM
+reject a57PublicAliasExternalBeforeLocal 'sersir: private field Hidden.cache on public boundary requires an explicit owner policy' <<'NIM'
+import sersir, packed
+import privacybridge
+var w: PackedWriter
+discard encode(w, makePublicAliasOfHidden())
+runLocalHidden()
+NIM
+reject a57OrderOwnerDirectLocalFirst 'sersir: private field Hidden.cache on public boundary (reached via Envelope.direct)' <<'NIM'
+import sersir, packed
+type
+  Hidden {.serde.} = object
+    id*: int
+    cache: string
+  Envelope* {.serde(skipPrivate).} = object
+    direct*: Hidden
+var w: PackedWriter
+discard encode(w, Hidden(id: 1, cache: "local"))
+discard encode(w, Envelope(direct: Hidden(id: 2, cache: "pub")))
+NIM
+reject a57OrderOwnerDirectEnvelopeFirst 'sersir: private field Hidden.cache on public boundary (reached via Envelope.direct)' <<'NIM'
+import sersir, packed
+type
+  Hidden {.serde.} = object
+    id*: int
+    cache: string
+  Envelope* {.serde(skipPrivate).} = object
+    direct*: Hidden
+var w: PackedWriter
+discard encode(w, Envelope(direct: Hidden(id: 2, cache: "pub")))
+discard encode(w, Hidden(id: 1, cache: "local"))
+NIM
+reject a57OrderOwnerOptLocalFirst 'sersir: private field Hidden.cache on public boundary (reached via Envelope.maybe)' <<'NIM'
+import std/opt
+import sersir, packed
+type
+  Hidden {.serde.} = object
+    id*: int
+    cache: string
+  Envelope* {.serde(skipPrivate).} = object
+    maybe*: Opt[Hidden]
+var w: PackedWriter
+discard encode(w, Hidden(id: 1, cache: "local"))
+discard encode(w, Envelope(maybe: some(Hidden(id: 2, cache: "pub"))))
+NIM
+reject a57OrderOwnerOptEnvelopeFirst 'sersir: private field Hidden.cache on public boundary (reached via Envelope.maybe)' <<'NIM'
+import std/opt
+import sersir, packed
+type
+  Hidden {.serde.} = object
+    id*: int
+    cache: string
+  Envelope* {.serde(skipPrivate).} = object
+    maybe*: Opt[Hidden]
+var w: PackedWriter
+discard encode(w, Envelope(maybe: some(Hidden(id: 2, cache: "pub"))))
+discard encode(w, Hidden(id: 1, cache: "local"))
+NIM
+reject a57OneWaySkipStillPublishes 'sersir: private field Hidden.cache on public boundary (reached via Envelope.hidden)' <<'NIM'
+import sersir, named
+type
+  Hidden {.serde.} = object
+    id*: int
+    cache: string
+  Envelope* {.serde.} = object
+    id*: int
+    hidden* {.skipSerializing.}: Hidden
+var r = script(@["id"], @[1])
+discard decode(r, Envelope)
+NIM
+reject a57TwoHopChain 'sersir: private field Hidden.cache on public boundary (reached via Envelope.items -> Middle.maybe)' <<'NIM'
+import std/opt
+import sersir, packed
+type
+  Hidden {.serde.} = object
+    id*: int
+    cache: string
+  Middle {.serde.} = object
+    maybe*: Opt[Hidden]
+  Envelope* {.serde.} = object
+    items*: seq[Middle]
+var w: PackedWriter
+discard encode(w, Hidden(id: 1, cache: "local"))
+discard encode(w, Envelope(items: @[Middle(maybe: some(Hidden(id: 2, cache: "pub")))]))
 NIM

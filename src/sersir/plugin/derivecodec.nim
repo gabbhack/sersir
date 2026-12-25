@@ -108,11 +108,17 @@ proc registerModels(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} 
           owner = named.asTypeDecl
         if owner.registrationAlias(source):
           owner.checkAlias(origin, refs > 0)
+          if owner.body.kind == Symbol or owner.body.typeKind == AtT or source.innerObject:
+            bad(model, "cannot register alias " & spelling(owner.name) & "; declare serialization on " &
+                typeDisplayName(source))
           # Registering a narrowed alias as a family would cover unrelated arguments.
           if refs > 0 and decl.isGeneric:
             bad(model, "generic ref alias " & spelling(model) & "; register a concrete specialization")
       if target.body.typeKind != ObjectT:
         bad(model, "expected an object or ref object: " & spelling(model))
+      if input.info.filePath == "" or input.info.filePath != source.name.info.filePath:
+        bad(model, "cannot register foreign type " & typeDisplayName(source) &
+            " outside its declaring module; declare serialization on the owner type, or use a local wrapper or custom codec")
       var hierarchy = @[target]
       var base = target.recordBase
       var baseSeen = seen
@@ -148,9 +154,12 @@ proc registerModels(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} 
           let via = if h.name.symId == target.name.symId: aliasName else: targetName
           h.requireRecord(defs, "deserialize", via)
       if writing and source.markedRegistration(refs, origin, "serialize"):
-        bad(model, "duplicate serialize registration for " & spelling(model))
+        bad(model, "duplicate serialize registration for " & typeDisplayName(source))
       if reading and source.markedRegistration(refs, origin, "deserialize"):
-        bad(model, "duplicate deserialize registration for " & spelling(model))
+        bad(model, "duplicate deserialize registration for " & typeDisplayName(source))
+      if refs == ord(source.innerObject) and source.hasOwnerMarker(origin):
+        bad(model, "duplicate owner registration for " & typeDisplayName(source) &
+            "; use a single marker on the declaration")
       result.register(entry.typ, input.info, decl, target, source, refs, writing, reading)
 
 proc requestGeneric(decl: TypeDecl; defs: NifCursor; missing: var seq[SymId]): NifCursor =
@@ -228,6 +237,124 @@ proc requestFields(node, defs, generic: NifCursor; origin: string; visited, chil
   if node.typeKind == ObjectT or node.stmtKind in {CaseS, StmtsS} or node.otherKind in {OfU, ElseU}:
     for child in node.children: requestFields(child, defs, generic, origin, visited, childVisited, missing)
 
+proc requestBoundaryType(typ, defs: NifCursor; origin, direction: string;
+                         visited, flatVisited, missing: var seq[SymId];
+                         boundaryVisited: var seq[BoundaryKey])
+
+proc requestBoundaryFields(node, defs, generic: NifCursor; origin, direction: string;
+                           visited, flatVisited, missing: var seq[SymId];
+                           boundaryVisited: var seq[BoundaryKey]) =
+  if node.otherKind in {FldU, GfldU}:
+    let f = node.asLocal
+    if f.flattened(generic, origin):
+      var arg = f.typ
+      var seenFlat: seq[SymId] = @[]
+      while arg.kind == Symbol and arg.symId notin seenFlat:
+        seenFlat.add arg.symId
+        let n = findDecl(defs, arg.symId)
+        if not n.hasMore:
+          if arg.symId notin missing: missing.add arg.symId
+          break
+        if n.stmtKind != TypeS: break
+        let decl = n.asTypeDecl
+        let head = decl.requestGeneric(defs, missing)
+        if decl.body.kind == Symbol:
+          arg = decl.body
+          continue
+        if decl.body.typeKind == ObjectT:
+          requestBoundaryFields(decl.body, defs, head, origin, direction, visited, flatVisited, missing, boundaryVisited)
+          arg = decl.recordBase
+        else: break
+    else:
+      requestBoundaryType(f.typ, defs, origin, direction, visited, flatVisited, missing, boundaryVisited)
+  elif node.typeKind == ObjectT or node.stmtKind in {CaseS, StmtsS} or node.otherKind in {OfU, ElseU}:
+    for child in node.children:
+      requestBoundaryFields(child, defs, generic, origin, direction, visited, flatVisited, missing, boundaryVisited)
+
+proc requestBoundaryType(typ, defs: NifCursor; origin, direction: string;
+                         visited, flatVisited, missing: var seq[SymId];
+                         boundaryVisited: var seq[BoundaryKey]) =
+  if typ.typeKind == ArrayT:
+    requestBoundaryType(typ.firstChild, defs, origin, direction, visited, flatVisited, missing, boundaryVisited)
+    return
+  if typ.typeKind == TupleT:
+    for child in typ.children:
+      if child.otherKind in {FldU, GfldU}:
+        requestBoundaryType(child.asLocal.typ, defs, origin, direction, visited, flatVisited, missing, boundaryVisited)
+      elif child.kind == TagLit and child.tagText == "kv":
+        var v = child.firstChild
+        skip v
+        if v.hasMore:
+          requestBoundaryType(v, defs, origin, direction, visited, flatVisited, missing, boundaryVisited)
+      else:
+        requestBoundaryType(child, defs, origin, direction, visited, flatVisited, missing, boundaryVisited)
+    return
+  var arg = typ
+  var refs = 0
+  var seenAliases: seq[SymId] = @[]
+  while arg.kind != DotToken:
+    if arg.typeKind == RefT:
+      inc refs
+      arg = arg.firstChild
+      continue
+    if arg.kind != Symbol or arg.symId in seenAliases: return
+    seenAliases.add arg.symId
+    let n = findDecl(defs, arg.symId)
+    if not n.hasMore:
+      if arg.symId notin missing: missing.add arg.symId
+      return
+    if n.stmtKind != TypeS: return
+    let decl = n.asTypeDecl
+    let head = decl.requestGeneric(defs, missing)
+    if decl.body.kind == Symbol or decl.body.typeKind == RefT:
+      arg = decl.body
+      continue
+    if decl.isBoundaryContainer:
+      var elem = decl.genericHead
+      skip elem
+      while elem.hasMore:
+        requestBoundaryType(elem, defs, origin, direction, visited, flatVisited, missing, boundaryVisited)
+        skip elem
+      return
+    if decl.body.typeKind != ObjectT: return
+    if not decl.markedRegistration(refs, origin, direction): return
+    let key: BoundaryKey = (sym: decl.name.symId, refs: refs)
+    if key in boundaryVisited: return
+    boundaryVisited.add key
+    var cur = decl
+    var curHead = head
+    var seenBases: seq[SymId] = @[decl.name.symId]
+    var childSeen: seq[SymId] = @[]
+    while true:
+      if not cur.badStorage(defs).hasMore:
+        requestFields(cur.body, defs, curHead, origin, flatVisited, childSeen, missing)
+        requestBoundaryFields(cur.body, defs, curHead, origin, direction, visited, flatVisited, missing, boundaryVisited)
+      var baseArg = cur.recordBase
+      if baseArg.typeKind == RefT: baseArg = baseArg.firstChild
+      if baseArg.kind != Symbol or baseArg.symId in seenBases: break
+      seenBases.add baseArg.symId
+      let bn = findDecl(defs, baseArg.symId)
+      if not bn.hasMore:
+        if baseArg.symId notin missing: missing.add baseArg.symId
+        break
+      if bn.stmtKind != TypeS: break
+      var bdecl = bn.asTypeDecl
+      while bdecl.body.kind == Symbol or bdecl.body.typeKind == RefT:
+        var nextSym = bdecl.body
+        if nextSym.typeKind == RefT: nextSym = nextSym.firstChild
+        if nextSym.kind != Symbol or nextSym.symId in seenBases: break
+        seenBases.add nextSym.symId
+        let nn = findDecl(defs, nextSym.symId)
+        if not nn.hasMore:
+          if nextSym.symId notin missing: missing.add nextSym.symId
+          return
+        if nn.stmtKind != TypeS: return
+        bdecl = nn.asTypeDecl
+      if bdecl.body.typeKind != ObjectT: break
+      cur = bdecl
+      curHead = cur.requestGeneric(defs, missing)
+    return
+
 proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   let op = pluginName(input)
   if op == "ssHasMarker": return hasMarker(input)
@@ -261,6 +388,7 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   var seen, visited, childVisited, missing: seq[SymId] = @[]
   var arg = model
   var refs = 0
+  var outerExported = false
   while arg.kind != DotToken:
     if arg.typeKind == RefT:
       if hierarchy.len == 0: inc refs
@@ -275,6 +403,16 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
     if isTypevarDecl(n): return deferExpansion()
     let decl = n.asTypeDecl
     if decl.body.typeKind == RefT or decl.body.kind == Symbol:
+      var targetSym = decl.body
+      if targetSym.typeKind == RefT:
+        targetSym = targetSym.firstChild
+        if targetSym.typeKind == AtT: targetSym = targetSym.firstChild
+      let isRefObj = decl.body.typeKind == RefT and targetSym.kind == Symbol and
+        targetSym.symId.symBasename == decl.name.symId.symBasename & ".Obj"
+      if not isRefObj:
+        decl.checkAlias(origin, decl.body.typeKind == RefT)
+      discard decl.requestGeneric(defs, missing)
+      if hierarchy.len == 0 and decl.isExportedDecl(defs): outerExported = true
       arg = decl.body
       continue
     if hierarchy.len == 0:
@@ -287,10 +425,11 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
       # Only explicit overloads supply a site. Never authorize a body based
       # on structural concept satisfaction alone.
       if not dump and anchor.kind == StrLit and anchor.stringValue == "" and not marked:
-        bad(model, "missing " & direction & " registration for " & spelling(decl.name))
+        bad(model, "missing " & direction & " registration for " & typeDisplayName(decl))
     if decl.body.typeKind != ObjectT: bad(arg, "expected an object or ref object")
     hierarchy.add decl
     let head = decl.requestGeneric(defs, missing)
+    if hierarchy.len == 1 and decl.isExportedDecl(defs): outerExported = true
     if not decl.badStorage(defs).hasMore:
       requestFields(decl.body, defs, head, origin, visited, childVisited, missing)
     arg = decl.recordBase
@@ -300,7 +439,7 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
     let mode = hierarchy[0].declaredMode(origin)
     let hintText = if anchor.kind == StrLit: anchor.stringValue else: ""
     let hints = parseHints(hintText, anchor)
-    let schema = analyze(model, defs, hierarchy, origin, direction, "", mode)
+    let schema = analyze(model, defs, hierarchy, origin, direction, "", mode, outerExported, refs)
     let compiled = buildPlan(schema, hints)
     result = createTree()
     result.addStrLit dumpPlan(compiled, not hints.semanticOnly)
@@ -324,16 +463,25 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
     skip anchor
     if anchor.kind != StrLit: bad(anchor, "expected plan strategy hints")
     hints = parseHints(anchor.stringValue, anchor)
-  let schema = analyze(model, defs, hierarchy, origin, direction, site, mode)
-  let compiled = buildPlan(schema, hints)
-  let path = schema.forwarding(hierarchy[0].name.symId, refs, defs, origin, direction, missing)
-  if missing.len != 0: return needTypes(missing)
-  result = createTree()
   # The compiler owns the CodecSite[T] instance in the specializing
   # module. Reuse its module suffix; no import-name lookup is needed.
   skip anchor
   if anchor.kind != Symbol: bad(input, "expected instantiation module")
   let client = moduleId(anchor.symText)
+  let publicBoundary = outerExported or (client != hierarchy[0].sourceModule)
+  if publicBoundary:
+    var bVisited: seq[BoundaryKey] = @[(sym: hierarchy[0].name.symId, refs: refs)]
+    var bSeen: seq[SymId] = @[]
+    for decl in hierarchy:
+      let head = decl.requestGeneric(defs, missing)
+      if not decl.badStorage(defs).hasMore:
+        requestBoundaryFields(decl.body, defs, head, origin, direction, bSeen, visited, missing, bVisited)
+    if missing.len != 0: return needTypes(missing)
+  let schema = analyze(model, defs, hierarchy, origin, direction, site, mode, publicBoundary, refs)
+  let compiled = buildPlan(schema, hints)
+  let path = schema.forwarding(hierarchy[0].name.symId, refs, defs, origin, direction, missing)
+  if missing.len != 0: return needTypes(missing)
+  result = createTree()
   skip anchor
   let operands = anchor
   # Splice the original symbols, not a runtime pair. In particular, reading

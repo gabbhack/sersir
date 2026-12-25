@@ -1,7 +1,6 @@
 import checkcalls, std/assertions
 import sersir, named, packed
 from conditionalowner import Header, Row, Wrapper
-deriveSerde(Row)
 
 # Different annotations on each specialization. Only the active arm owns keys.
 var plain = script(@["reserved"], @[71])
