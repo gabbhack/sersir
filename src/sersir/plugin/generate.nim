@@ -288,7 +288,7 @@ proc writeValue(c: var Code; m: Layout; f: Field; indent: int) =
     c.line(indent, call)
 
 proc fieldKey(c: var Code; indent: int; index, key: string) =
-  c.line(indent, "when typeof(ssWriter) is StaticField:")
+  c.line(indent, "when not defined(sersirNoStaticField) and (typeof(ssWriter) is StaticField):")
   c.line(indent + 2, "ssWriter.writeStaticField(RecordPosition(" & index & "), " & key & ")")
   c.line(indent, "else:")
   c.line(indent + 2, "ssWriter.writeField(RecordPosition(" & index & "), " & key & ")")
@@ -479,13 +479,13 @@ proc emitKeyTable(c: var Code; m: Layout): int =
 proc emitKey(c: var Code; m: Layout; count, spellings: int; canSkip: bool) =
   let n = if m.tagPrefix: "ssCount" else: $count
   let names = if spellings != 0: "ssNames" else: "EmptyNames"
-  let expected = if spellings != 0: "ssExpected" else: "spellingHint(-1)"
+  let expected = if spellings != 0: "(when defined(sersirNoKeyHint): spellingHint(-1) else: ssExpected)" else: "spellingHint(-1)"
   let lookup = if spellings != 0: "ssLookup" else: "EmptyPlan"
-  let skipExpr = if canSkip: "typeof(ssReader) is Skippable" else: "false"
+  let skipExpr = if canSkip: "(not defined(sersirNoEarlySkip)) and (typeof(ssReader) is Skippable)" else: "false"
   c.line(4, "var ssSlot = -1")
   c.line(4, "var ssPath = \"\"")
   c.line(4, "when typeof(ssReader) is NamedDeserializer:")
-  c.line(6, "when typeof(ssReader) is MatchedFields:")
+  c.line(6, "when not defined(sersirNoMatchedFields) and (typeof(ssReader) is MatchedFields):")
   c.line(8, "const ssCanSkip = " & skipExpr)
   c.line(8, "case ssReader.nextMatchedField(RecordPosition(ssIndex), " & names & ", " & expected & ", " & lookup & ", ssCanSkip)")
   c.line(8, "of MatchEnd(): break")
@@ -500,7 +500,7 @@ proc emitKey(c: var Code; m: Layout; count, spellings: int; canSkip: bool) =
   if spellings != 0:
     c.line(10, "let ssMatch = checkedSpelling(ssId, " & $spellings & ")")
     c.line(10, "ssSlot = ssSlots[ssMatch]")
-    c.line(10, "ssExpected = spellingHint(ssOrder[ssSlot])")
+    c.line(10, "when not defined(sersirNoKeyHint): ssExpected = spellingHint(ssOrder[ssSlot])")
     c.line(10, "ssPath = ssNames[ssMatch]")
   else:
     c.line(10, "discard checkedSpelling(ssId, 0)")
