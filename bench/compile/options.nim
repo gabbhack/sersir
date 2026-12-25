@@ -8,8 +8,8 @@ type Options* = object
 const
   Roots = "sersir sersir-json sersir-msgpack "
   Refs = Roots & "base-ref core-ref json-ref msgpack-ref base-json-ref base-msgpack-ref "
-  Switches = "paired cc-o0 compare-allocations check-only layouts"
-  Lists = "cases backends fixtures managers phase case cols"
+  Switches = "paired cc-o0 compare-allocations check-only layouts flattenable"
+  Lists = "cases backends fixtures managers phase case cols models"
 
 proc parse*(args: Strings): Options {.raises.} =
   require args.len > 0, "Expected a study command"
@@ -34,6 +34,9 @@ proc parse*(args: Strings): Options {.raises.} =
   of "gcc-probe":
     allowed = Roots
     limit = 0
+  of "variants":
+    allowed = Refs & "models backends jobs reps flattenable"
+    limit = 1
   of "test": limit = 0
   else: fail("Unknown study command: " & result.action)
   var i = 1
