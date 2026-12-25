@@ -59,6 +59,9 @@ encodings are legal. Reader and writer fixtures may differ.
 - Native maps and bytes have independent `checkMapWriter` / `checkMapReader`
   and `checkBytesWriter` / `checkBytesReader` checks. `checkNumbers` requires
   full-width signed and unsigned integers and both float widths.
+- For self-describing `KindReader` adapters add `checkKindReader` and
+  `checkKindSkip`, plus `checkKindBytes` and `checkKindExtension` when the
+  format distinguishes native binary or extension values.
 
 Selected checks never silently skip an unavailable capability. See the
 [named and positional tests](../tests/tconformance.nim) and [map framing](../tests/tmaps.nim).
