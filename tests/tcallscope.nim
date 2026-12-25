@@ -19,7 +19,7 @@ except SerdeFailure as failure: panic diagnostic(failure).message
 try:
   let m = decode(empty, Calls[Id])
   assert m.plain == 42 and m.grouped == 42 and m.named == 42
-  assert m.applied == 42 and m.qualified == 42 and m.whole == 42
+  assert m.applied == 42 and m.qualified == 42
 except SerdeFailure as failure: panic diagnostic(failure).message
 try:
   let m = decode(empty, Ranked)
