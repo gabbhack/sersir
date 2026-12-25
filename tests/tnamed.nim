@@ -55,10 +55,10 @@ import sersir/keys
 const sorted = ["", "a", "aaa", "aba", "λ", "я"]
 for i in 0 ..< sorted.len:
   case matchField(sorted[i], sorted)
-  of KnownHit(ix): assert int(ix) == i
+  of MatchHit(ix): assert int(ix) == i
   else: assert false
 case matchField("not in table", sorted)
-of KnownUnknown(key): assert key == "not in table"
+of MatchUnknown(key): assert key == "not in table"
 else: assert false
 
 # A named-only format must never coerce a numeric key to a string.

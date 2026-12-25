@@ -16,9 +16,17 @@ func convertValue*[A, B](op: proc (value: A): B): proc (value: A): B =
 
 func convertValue*[A, B](op: proc (value: sink A): B): proc (value: sink A): B = op
 
-func requireNamed*[A](adapter: var A) {.raises: SerdeFailure.} =
-  ## Generated codecs use this guard before a shape-changing operation.
-  when A isnot NamedFields: reject(unsupportedValue, "this schema needs a named record format")
+proc requireNamedWriter*[S](adapter: var S) {.inline.} =
+  ## Compile-time guard for schemas that require a named record writer.
+  checkWriteMode(S)
+  when S isnot NamedSerializer:
+    {.error: "sersir: this schema requires a named record format".}
+
+proc requireNamedReader*[D](adapter: var D) {.inline.} =
+  ## Compile-time guard for schemas that require a named record reader.
+  checkReadMode(D)
+  when D isnot NamedDeserializer:
+    {.error: "sersir: this schema requires a named record format".}
 
 proc absentOnly*[D: Deserializer; T](d: var D; t: typedesc[Opt[T]]): Opt[T] {.raises: SerdeFailure.} =
   if d.readPresence(): reject(unsupportedValue, "recursive transparent option cannot make progress")
@@ -89,12 +97,11 @@ proc takeField*[T](slot: sink FieldSlot[T]; key: string): T {.raises: SerdeFailu
   else:
     atPath(key): reject(missingField, "missing required field")
 
-# Keep the literal visible to adapters that precompute the wire key.
-type StaticField* = concept
-  proc writeStaticField(s: var Self; index: RecordPosition; key: static[string]) {.raises: SerdeFailure.}
+proc closeVariant*[S: NamedSerializer](s: var S) {.raises: SerdeFailure.} =
+  s.endRecord()
 
-proc closeVariant*[S: Serializer](s: var S) {.raises: SerdeFailure.} =
-  when S is NamedFields: s.endRecord()
+proc closeVariant*[S: PositionalSerializer](s: var S) {.raises: SerdeFailure.} =
+  discard
 
 # Keep tag matching and validation outside the caller's overload sets.
 func namedTag(key: string; names: openArray[string]): int {.raises: SerdeFailure.} =
@@ -111,24 +118,26 @@ proc extraTag(name, key: string) {.raises: SerdeFailure, noreturn.} =
     if name == key: reject(duplicateField, "duplicate constructor")
     reject(invalidValue, "multiple constructors")
 
-proc readVariant*[D: Deserializer](d: var D; names: openArray[string]): int {.raises: SerdeFailure.} =
-  when D is NamedFields:
-    d.openRecord()
-    case d.nextField(RecordPosition(0), 1)
-    of ByName(key):
-      atPath(key): result = namedTag(key, names)
-    else: reject(missingField, "expected constructor name")
-  else: result = ordinalTag(d.readInt(), names)
+proc readVariant*[D: NamedDeserializer](d: var D; names: openArray[string]): int {.raises: SerdeFailure.} =
+  d.openRecord()
+  case d.nextField(RecordPosition(0), 1)
+  of ByName(key):
+    atPath(key): result = namedTag(key, names)
+  of NameEnd(): reject(missingField, "expected constructor name")
 
-proc finishVariant*[D: Deserializer](d: var D; name: string) {.raises: SerdeFailure.} =
-  when D is NamedFields:
-    case d.nextField(RecordPosition(1), 1)
-    of NoField(): d.closeRecord()
-    of ByName(key): extraTag(name, key)
-    else: reject(invalidValue, "unexpected constructor index")
+proc readVariant*[D: PositionalDeserializer](d: var D; names: openArray[string]): int {.raises: SerdeFailure.} =
+  result = ordinalTag(d.readInt(), names)
+
+proc finishVariant*[D: NamedDeserializer](d: var D; name: string) {.raises: SerdeFailure.} =
+  case d.nextField(RecordPosition(1), 1)
+  of NameEnd(): d.closeRecord()
+  of ByName(key): extraTag(name, key)
+
+proc finishVariant*[D: PositionalDeserializer](d: var D; name: string) {.raises: SerdeFailure.} =
+  discard
 
 # A named tag selects the codec before any payload value can be consumed.
-proc expectKey(field: FieldKey; expected, previous: string) {.raises: SerdeFailure.} =
+proc expectKey(field: NamedField; expected, previous: string) {.raises: SerdeFailure.} =
   case field
   of ByName(key):
     if key == expected: return
@@ -136,26 +145,24 @@ proc expectKey(field: FieldKey; expected, previous: string) {.raises: SerdeFailu
       if previous == "": reject(invalidValue, "expected the tag first")
       if key == previous: reject(duplicateField, "duplicate tag")
       reject(unknownField, "expected the content key")
-  of NoField(): missing(expected)
-  of ByIndex(i): reject(invalidValue, "expected a named field")
+  of NameEnd(): missing(expected)
 
-proc readTag*[D: Deserializer](d: var D; tag: string; names: openArray[string]): int {.raises: SerdeFailure.} =
+proc readTag*[D: NamedDeserializer](d: var D; tag: string; names: openArray[string]): int {.raises: SerdeFailure.} =
   d.openRecord()
   expectKey(d.nextField(RecordPosition(0), 0), tag, "")
   atPath(tag): result = namedTag(d.readString(), names)
 
-proc readContent*[D: Deserializer](d: var D; tag, content: string) {.raises: SerdeFailure.} =
+proc readContent*[D: NamedDeserializer](d: var D; tag, content: string) {.raises: SerdeFailure.} =
   expectKey(d.nextField(RecordPosition(1), 2), content, tag)
 
-proc checkEnd(field: FieldKey; tag, content: string) {.raises: SerdeFailure.} =
+proc checkEnd(field: NamedField; tag, content: string) {.raises: SerdeFailure.} =
   case field
-  of NoField(): discard
+  of NameEnd(): discard
   of ByName(key):
     atPath(key):
       if key == tag or key == content: reject(duplicateField, "duplicate envelope field")
       reject(unknownField, "unexpected envelope field")
-  of ByIndex(i): reject(invalidValue, "expected a named field")
 
-proc finishContent*[D: Deserializer](d: var D; tag, content: string) {.raises: SerdeFailure.} =
+proc finishContent*[D: NamedDeserializer](d: var D; tag, content: string) {.raises: SerdeFailure.} =
   checkEnd(d.nextField(RecordPosition(2), 2), tag, content)
   d.closeRecord()

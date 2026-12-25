@@ -1,16 +1,22 @@
-## Protocol 3 is the contract between model codecs and format adapters.
+## Protocol 4 is the contract between model codecs and format adapters.
 ## Import `sersir/protocol` for the concepts, limits and diagnostics without
 ## the model generator. Check the version when importing an adapter:
 ##
 ## ```nim
 ## import sersir/protocol
-## when SersirProtocolVersion != 3:
-##   {.error: "This adapter requires Sersir Protocol 3".}
+## when SersirProtocolVersion != 4:
+##   {.error: "This adapter requires Sersir Protocol 4".}
 ## ```
+##
+## Every adapter declares exactly one static record mode via `recordMode`:
+## `NamedLayout` (with `nextField -> NamedField`) or `PositionalLayout`
+## (with `nextField -> PositionalField`). Base `Deserializer` stays
+## non-parametric and covers scalars, presence, sequences and record framing.
 ##
 ## Use `serialize` and `deserialize` for one child. Only a complete message
 ## calls `finishWrite` or `finishRead`. Required framing hooks never consume
-## children. An optional planned reader can explicitly report a skipped value.
+## children. An optional `nextMatchedField` accelerator can match known names
+## and explicitly report an early-skipped unknown value when permitted.
 ## Adapters own syntax, storage, cursor state and resource accounting.
 ##
 ## ## Optional capabilities
@@ -19,10 +25,9 @@
 ##
 ## | Operation | If absent |
 ## |---|---|
-## | `namedFields` | Use positional records and ordinal constructor tags. |
 ## | `writeStaticField` | Emit a schema literal with `writeField`. |
-## | `nextPlannedField` | Try `nextKnownField`; see [key matching](keys.html). |
-## | `nextKnownField` | Match named keys returned by `nextField`. |
+## | `nextMatchedField` | Match named keys returned by `nextField`; see [key matching](keys.html). |
+## | `peekKind` | Self-describing lookahead (`KindReader`) is unavailable. |
 ## | `skipValue` | Reject a required skip with `unsupportedValue`. |
 ## | `readUInt`, `writeUInt` | Use checked nonnegative `int64`. |
 ## | `readFloat`, `writeFloat` | Reject floats with `unsupportedValue`. |
@@ -42,28 +47,30 @@ template framedPresence*() {.pragma.}
   ## transparent options: the same token would be read again.
 
 const
-  SersirProtocolVersion* = 3
+  SersirProtocolVersion* = 4
     ## Source contract for model and adapter authors. Not a wire marker.
 
 type
+  NamedLayout* = object
+    ## Static record mode marker for named-field formats (JSON, MessagePack).
+  PositionalLayout* = object
+    ## Static record mode marker for positional formats (Postcard).
+
   SpellingId* = distinct int ## Index into sorted names, not a record slot.
+  KeyPlanEntry* = distinct int ## Opaque compile-time key lookup entry; pass unmodified to `matchKey`.
   SpellingHint* = object
     case found*: bool
     of true: id*: SpellingId
     else: discard
-  PlanMatch* = object
-    case
-    of PlanEnd: discard
-    of PlanSkipped: discard
-    of PlanUnknown: name*: string
-    of PlanHit: spelling*: SpellingId
 
-  KnownKey* = object
-    ## Unlike a planned lookup this operation never consumes a value.
+  MatchedField* = object
+    ## Result of the single optional named-field accelerator `nextMatchedField`.
+    ## `MatchSkipped` is only legal when the plan enables early skipping.
     case
-    of KnownEnd: discard
-    of KnownUnknown: name*: string
-    of KnownHit: spelling*: SpellingId
+    of MatchEnd: discard
+    of MatchSkipped: discard
+    of MatchUnknown: name*: string
+    of MatchHit: spelling*: SpellingId
 
   RecordPosition* = distinct int ## Event ordinal within one record, not a sorted spelling ID.
   ElementPosition* = distinct int ## Zero-based sequence event.
@@ -74,18 +81,27 @@ type
     of UnknownCount: discard
     of ExactCount: length*: int
 
-  FieldKey* = object
-    ## `nextField` returns an owned key, a positional slot, or the end.
-    ## Sorted spelling IDs belong to `KnownKey` / `PlanMatch`, never here.
+  NamedField* = object
+    ## `nextField` result for a `NamedDeserializer`.
     case
-    of NoField: discard
+    of NameEnd: discard
     of ByName: name*: string
+
+  PositionalField* = object
+    ## `nextField` result for a `PositionalDeserializer`.
+    case
+    of IndexEnd: discard
     of ByIndex: index*: RecordPosition
+
+  ValueKind* = enum
+    ## Lookahead value class reported by self-describing `KindReader` adapters.
+    vkNull, vkBool, vkNumber, vkString, vkBytes, vkArray, vkObject, vkExtension
 
   Serializer* = ## Write one scalar, presence flag or balanced container.
     ## Write one child for a present option, none for absence. Counts are exact.
     ## Call `writeElement` or `writeField` before each child, starting at index
-    ## zero.
+    ## zero. Declare exactly one `recordMode` returning `NamedLayout` or
+    ## `PositionalLayout`.
     concept
       proc writeBool(s: var Self; x: bool) {.raises: SerdeFailure.}
       proc writeInt(s: var Self; x: int64) {.raises: SerdeFailure.}
@@ -98,6 +114,14 @@ type
       proc writeField(s: var Self; index: RecordPosition; name: string) {.raises: SerdeFailure.}
       proc endRecord(s: var Self) {.raises: SerdeFailure.}
 
+  NamedSerializer* = ## Serializer whose records carry field names.
+    concept of Serializer
+      proc recordMode(s: Self): NamedLayout
+
+  PositionalSerializer* = ## Serializer whose records carry positional fields.
+    concept of Serializer
+      proc recordMode(s: Self): PositionalLayout
+
   Encoder*[Output] = ## Finish one complete message.
     ## The adapter chooses `Output`, such as `string`, `seq[byte]` or the number
     ## of bytes written to a stream.
@@ -106,10 +130,8 @@ type
 
   Deserializer* = ## Read one scalar, presence flag or balanced container.
     ## A present option has exactly one child. `openSeq` returns the exact count
-    ## or `UnknownCount()`. Never trust a count as an allocation size. Named readers
-    ## ignore the supplied record width; positional readers use the active width.
-    ## Probe `nextElement` or `nextField` once past the last child, then close the
-    ## container to validate its terminator. This applies to empty containers too.
+    ## or `UnknownCount()`. Never trust a count as an allocation size.
+    ## Record field iteration lives on `NamedDeserializer` / `PositionalDeserializer`.
     concept
       proc readBool(d: var Self): bool {.raises: SerdeFailure.}
       proc readInt(d: var Self): int64 {.raises: SerdeFailure.}
@@ -119,8 +141,25 @@ type
       proc nextElement(d: var Self; index: ElementPosition; count: ContainerSize): bool {.raises: SerdeFailure.}
       proc closeSeq(d: var Self) {.raises: SerdeFailure.}
       proc openRecord(d: var Self) {.raises: SerdeFailure.}
-      proc nextField(d: var Self; index: RecordPosition; count: int): FieldKey {.raises: SerdeFailure.}
       proc closeRecord(d: var Self) {.raises: SerdeFailure.}
+
+  NamedDeserializer* = ## Deserializer for named-field records.
+    ## Ignores `count`. Probe `nextField` once past the last field, then call
+    ## `closeRecord` once, including for empty records.
+    concept of Deserializer
+      proc recordMode(d: Self): NamedLayout
+      proc nextField(d: var Self; index: RecordPosition; count: int): NamedField {.raises: SerdeFailure.}
+
+  PositionalDeserializer* = ## Deserializer for positional records.
+    ## Validates the active width `count` before the first value. Probe
+    ## `nextField` once past the last field, then call `closeRecord` once.
+    concept of Deserializer
+      proc recordMode(d: Self): PositionalLayout
+      proc nextField(d: var Self; index: RecordPosition; count: int): PositionalField {.raises: SerdeFailure.}
+
+  KindReader* = ## Optional lookahead capability for self-describing formats.
+    concept of Deserializer
+      proc peekKind(d: var Self): ValueKind {.raises: SerdeFailure.}
 
   Decoder* = ## Validate the tail after one value.
     ## Report `trailingData` rather than silently accepting another message.

@@ -23,7 +23,7 @@ type
     intPos: int
     strPos: int
 
-template namedFields*(w: WriteOnly): bool = true
+func recordMode*(w: WriteOnly): NamedLayout = NamedLayout()
 proc writeBool*(w: var WriteOnly; v: bool) = w.ints.add ord(v)
 proc writeInt*(w: var WriteOnly; v: int64) = w.ints.add v
 proc writeString*(w: var WriteOnly; v: string) = w.strs.add v
@@ -36,7 +36,7 @@ proc writeField*(w: var WriteOnly; index: RecordPosition; name: string) = w.keys
 proc endRecord*(w: var WriteOnly) = discard
 proc finishWrite*(w: var WriteOnly): seq[string] = result = w.keys
 
-template namedFields*(r: ReadOnly): bool = true
+func recordMode*(r: ReadOnly): NamedLayout = NamedLayout()
 proc readBool*(r: var ReadOnly): bool {.raises: SerdeFailure.} =
   if r.intPos >= r.ints.len: reject(wrongType, "expected bool")
   result = r.ints[r.intPos] != 0
@@ -54,8 +54,8 @@ proc openSeq*(r: var ReadOnly): ContainerSize = ExactCount(length: r.ints.len - 
 proc nextElement*(r: var ReadOnly; index: ElementPosition; count: ContainerSize): bool = r.intPos < r.ints.len
 proc closeSeq*(r: var ReadOnly) = discard
 proc openRecord*(r: var ReadOnly) = discard
-proc nextField*(r: var ReadOnly; index: RecordPosition; count: int): FieldKey =
-  if r.pos >= r.keys.len: return NoField()
+proc nextField*(r: var ReadOnly; index: RecordPosition; count: int): NamedField =
+  if r.pos >= r.keys.len: return NameEnd()
   result = ByName(name: r.keys[r.pos])
   inc r.pos
 proc closeRecord*(r: var ReadOnly) = discard
@@ -259,7 +259,7 @@ type
     ints: seq[int64]
     tpos, kpos, ipos: int
 
-template namedFields*(r: TypedReader): bool = true
+func recordMode*(r: TypedReader): NamedLayout = NamedLayout()
 proc readBool*(r: var TypedReader): bool {.raises: SerdeFailure.} = reject(wrongType, "expected bool")
 proc readInt*(r: var TypedReader): int64 {.raises: SerdeFailure.} =
   if r.tpos >= r.tokens.len or r.tokens[r.tpos] != kInt: reject(wrongType, "expected int")
@@ -274,9 +274,9 @@ proc closeSeq*(r: var TypedReader) = discard
 proc openRecord*(r: var TypedReader) {.raises: SerdeFailure.} =
   if r.tpos >= r.tokens.len or r.tokens[r.tpos] != kRecStart: reject(wrongType, "expected record")
   inc r.tpos
-proc nextField*(r: var TypedReader; index: RecordPosition; count: int): FieldKey =
-  if r.tpos < r.tokens.len and r.tokens[r.tpos] == kRecEnd: return NoField()
-  if r.kpos >= r.keys.len: return NoField()
+proc nextField*(r: var TypedReader; index: RecordPosition; count: int): NamedField =
+  if r.tpos < r.tokens.len and r.tokens[r.tpos] == kRecEnd: return NameEnd()
+  if r.kpos >= r.keys.len: return NameEnd()
   result = ByName(name: r.keys[r.kpos])
   inc r.kpos
 proc closeRecord*(r: var TypedReader) {.raises: SerdeFailure.} =

@@ -88,8 +88,8 @@ except SerdeFailure as failure:
 - **Internal and adjacent** layouts require the tag **first**. Its value
   is the styled constructor name. The reader rejects an earlier key before
   consuming its value. Use an [explicit selector](#case-objects-case-kind-k)
-  for an unordered internal tag. The new options require `namedFields`
-  and reject positional formats with `unsupportedValue`.
+  for an unordered internal tag. The new options require `NamedLayout`
+  and reject positional formats at specialization time.
 - With both kinds of `case` in one object, put the native sum first.
   Nimony `e5cbbd77` checks only the first `case` for named constructors.
 - Use distinct, nonempty string literals for `tag` and `content`. Naming

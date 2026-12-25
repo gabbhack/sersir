@@ -36,7 +36,7 @@ type
     kpos: int
     vpos: int
 
-template namedFields*(w: NullWriter): bool = true
+func recordMode*(w: NullWriter): NamedLayout = NamedLayout()
 proc writeBool*(w: var NullWriter; v: bool) =
   w.pendingSome = false
   w.vals.add Val(kind: vkBool, b: v)
@@ -61,7 +61,7 @@ proc writeField*(w: var NullWriter; index: RecordPosition; name: string) = w.key
 proc endRecord*(w: var NullWriter) = discard
 proc finishWrite*(w: var NullWriter): seq[string] = w.keys
 
-template namedFields*(r: NullReader): bool = true
+func recordMode*(r: NullReader): NamedLayout = NamedLayout()
 proc readBool*(r: var NullReader): bool {.raises: SerdeFailure.} =
   if r.vpos >= r.vals.len or r.vals[r.vpos].kind != vkBool: reject(wrongType, "expected bool")
   result = r.vals[r.vpos].b
@@ -84,8 +84,8 @@ proc openSeq*(r: var NullReader): ContainerSize = ExactCount(length: 0)
 proc nextElement*(r: var NullReader; index: ElementPosition; count: ContainerSize): bool = false
 proc closeSeq*(r: var NullReader) = discard
 proc openRecord*(r: var NullReader) = discard
-proc nextField*(r: var NullReader; index: RecordPosition; count: int): FieldKey =
-  if r.kpos >= r.keys.len: return NoField()
+proc nextField*(r: var NullReader; index: RecordPosition; count: int): NamedField =
+  if r.kpos >= r.keys.len: return NameEnd()
   result = ByName(name: r.keys[r.kpos])
   inc r.kpos
 proc closeRecord*(r: var NullReader) = discard
@@ -403,12 +403,6 @@ proc testOmitNone() =
   let eWrong = rejected(decode(dWrong, OmitOpt))
   assert eWrong.kind == wrongType and eWrong.path == "/age"
 
-  # Positional layout rejected for omitNone (both write and read)
-  var pw = PackedWriter()
-  assert rejected(encode(pw, OmitOpt(id: 1, age: some(25)))).kind == unsupportedValue
-  var pr = reader([1'u8, 1, 25])
-  assert rejected(decode(pr, OmitOpt)).kind == unsupportedValue
-
   # A62: omitNone on Opt[Opt[int]]
   var wnNone = NullWriter()
   assert must(encode(wnNone, OmitNestedOpt(age: none[Opt[int]]()))) == @[]
@@ -530,6 +524,7 @@ type
     vals: seq[int64]
     pos: int
 
+func recordMode*(r: ShortPosReader): PositionalLayout = PositionalLayout()
 proc readBool*(r: var ShortPosReader): bool {.raises: SerdeFailure.} = r.readInt() != 0
 proc readInt*(r: var ShortPosReader): int64 {.raises: SerdeFailure.} =
   if r.pos >= r.vals.len: reject(invalidSyntax, "eof")
@@ -541,8 +536,8 @@ proc openSeq*(r: var ShortPosReader): ContainerSize = ExactCount(length: 0)
 proc nextElement*(r: var ShortPosReader; index: ElementPosition; count: ContainerSize): bool = false
 proc closeSeq*(r: var ShortPosReader) = discard
 proc openRecord*(r: var ShortPosReader) = discard
-proc nextField*(r: var ShortPosReader; index: RecordPosition; count: int): FieldKey =
-  if r.pos >= r.vals.len: return NoField()
+proc nextField*(r: var ShortPosReader; index: RecordPosition; count: int): PositionalField =
+  if r.pos >= r.vals.len: return IndexEnd()
   result = ByIndex(index: index)
 proc closeRecord*(r: var ShortPosReader) = discard
 proc finishRead*(r: var ShortPosReader) = discard

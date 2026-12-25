@@ -3,7 +3,7 @@ import sersir, sersir/maps, std/[assertions, tables]
 from dispatchadapter import PackedWriter, PackedReader, reader, Named, KeyWriter, script
 from operationmodel import failure
 
-when declared(writeSequence) or declared(requireNamed) or declared(writeSchemaField):
+when declared(writeSequence) or declared(requireNamedWriter) or declared(requireNamedReader) or declared(writeSchemaField):
   {.error: "the adapter decoys must not be imported".}
 
 var writer: PackedWriter
@@ -66,10 +66,6 @@ var r = reader([0'u8])
 case must(decode(r, Registered))
 of Start(): discard
 of Stop(): panic "changed explicit variant"
-var w: PackedWriter
-failure(rejected(encode(w, NamedOnlyOut(b: 42))), unsupportedValue, "")
-var d = reader([42'u8])
-failure(rejected(decode(d, NamedOnlyIn)), unsupportedValue, "")
 var namedInput = script(@["extra", "b"], @[9, 42])
 let row = must(decode(namedInput, NamedOnlyIn))
 assert row.a == 7 and row.b == 42 and namedInput.skipped == 1

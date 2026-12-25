@@ -1,7 +1,9 @@
 import sersir
 
 when declared(selfConversion) or declared(convertValue) or declared(tag) or declared(content) or declared(closed) or
-    declared(emptySlot) or declared(filled) or declared(present) or declared(takeField) or declared(requireNamed) or
+    declared(emptySlot) or declared(filled) or declared(present) or declared(takeField) or declared(
+        requireNamedWriter) or
+    declared(requireNamedReader) or declared(checkWriteMode) or declared(checkReadMode) or
         declared(ignoreValue) or declared(openVariant) or declared(closeVariant) or
     declared(readVariant) or declared(finishVariant) or declared(writeTag) or declared(readTag) or
     declared(readContent) or declared(finishContent) or declared(ssWriteBody) or declared(ssReadBody) or
