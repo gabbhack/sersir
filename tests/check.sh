@@ -1218,3 +1218,126 @@ func project(x: Id): Opt[Id] = some(x)
 var w: PackedWriter
 discard encode(w, Id(n: 1))
 NIM
+
+# S02 (A06): duplicate enum string representations must reject the entire default mapping
+# before first operation (root without derive, write-only, field, collection, selector, holey, alias).
+reject enumDupRootWrite 'sersir: duplicate enum string representation "item" on BadEnum (dupA, dupB); define an explicit enum codec' <<'NIM'
+import sersir, packed
+type BadEnum = enum
+  ok = "ok"
+  dupA = "item"
+  dupB = "item"
+var w: PackedWriter
+discard encode(w, ok)
+NIM
+reject enumDupRootRead 'sersir: duplicate enum string representation "item" on BadEnum (dupA, dupB); define an explicit enum codec' <<'NIM'
+import sersir, packed
+type BadEnum = enum
+  ok = "ok"
+  dupA = "item"
+  dupB = "item"
+var r = reader([])
+discard decode(r, BadEnum)
+NIM
+reject enumDupFieldWrite 'sersir: duplicate enum string representation "item" on BadEnum (first, second); define an explicit enum codec' <<'NIM'
+import sersir, packed
+type
+  BadEnum = enum
+    first = "item"
+    second = "item"
+  Row {.serialize.} = object
+    tag: BadEnum
+var w: PackedWriter
+discard encode(w, Row(tag: first))
+NIM
+reject enumDupFieldRead 'sersir: duplicate enum string representation "item" on BadEnum (first, second); define an explicit enum codec' <<'NIM'
+import sersir, packed
+type
+  BadEnum = enum
+    first = "item"
+    second = "item"
+  Row {.serde.} = object
+    tag: BadEnum
+var r = reader([])
+discard decode(r, Row)
+NIM
+reject enumDupCollectionWrite 'sersir: duplicate enum string representation "item" on BadEnum (first, second); define an explicit enum codec' <<'NIM'
+import sersir, packed
+type BadEnum = enum
+  first = "item"
+  second = "item"
+var w: PackedWriter
+discard encode(w, @[first])
+NIM
+reject enumDupCollectionRead 'sersir: duplicate enum string representation "item" on BadEnum (first, second); define an explicit enum codec' <<'NIM'
+import sersir, packed
+type BadEnum = enum
+  first = "item"
+  second = "item"
+var r = reader([])
+discard decode(r, seq[BadEnum])
+NIM
+reject enumDupSelectorWrite 'sersir: duplicate enum string representation "item" on BadEnum (first, second); define an explicit enum codec' <<'NIM'
+import sersir, packed
+type
+  BadEnum = enum
+    first = "item"
+    second = "item"
+  Tagged {.serde.} = object
+    case kind: BadEnum
+    of first: a: int
+    of second: b: int
+var w: PackedWriter
+discard encode(w, Tagged(kind: first, a: 1))
+NIM
+reject enumDupSelectorRead 'sersir: duplicate enum string representation "item" on BadEnum (first, second); define an explicit enum codec' <<'NIM'
+import sersir, packed
+type
+  BadEnum = enum
+    first = "item"
+    second = "item"
+  Tagged {.serde.} = object
+    case kind: BadEnum
+    of first: a: int
+    of second: b: int
+var r = reader([])
+discard decode(r, Tagged)
+NIM
+reject enumDupImplicitVsExplicit 'sersir: duplicate enum string representation "beta" on Sneaky (alpha, beta); define an explicit enum codec' <<'NIM'
+import sersir, packed
+type Sneaky = enum
+  alpha = "beta"
+  beta
+var w: PackedWriter
+discard encode(w, alpha)
+NIM
+reject enumDupHoley 'sersir: duplicate enum string representation "item" on BadHoley (a, b); define an explicit enum codec' <<'NIM'
+import sersir, packed
+type BadHoley = enum
+  a = (1, "item")
+  b = (5, "item")
+var w: PackedWriter
+discard encode(w, a)
+NIM
+reject enumDupCustomDollar 'sersir: duplicate enum string representation "item" on BadDollar (a, b); define an explicit enum codec' <<'NIM'
+import sersir, packed
+type BadDollar = enum
+  a = "item"
+  b = "item"
+func `$`(x: BadDollar): string =
+  case x
+  of a: "one"
+  of b: "two"
+var w: PackedWriter
+discard encode(w, a)
+NIM
+reject enumDupAlias 'sersir: duplicate enum string representation "item" on BadEnum (a, b); define an explicit enum codec' <<'NIM'
+import sersir, packed
+type
+  BadEnum = enum
+    a = "item"
+    b = "item"
+  BadAlias = BadEnum
+var r = reader([])
+discard decode(r, BadAlias)
+NIM
