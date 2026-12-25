@@ -38,4 +38,4 @@ assert ma.fromQualGen == 11 and ma.optAge.isSome and ma.optAge.get(0) == 25 and 
 assert ma.owned.id == 77 and ma.owned.tag == "fresh" and ownedCalls == 1
 
 when ForeignMarker is Serializable[PackedWriter]: {.error: "foreign marker misidentified".}
-when ForeignField is Serializable[PackedWriter]: {.error: "foreign field misidentified".}
+when ForeignField is Deserializable[PackedReader]: {.error: "foreign field misidentified".}
