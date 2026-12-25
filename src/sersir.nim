@@ -6,12 +6,12 @@
 ## import sersir
 ##
 ## type User {.serde(renameAll(SnakeCase), denyUnknownFields, skipPrivate).} = object
-##   firstName* {.aliases("name", SnakeCase).}: string
+##   firstName* {.aliases("name").}: string
 ##   token: string
 ## ```
 ##
-## In named formats this writes `first_name`, accepts `firstName`, `name`
-## and `first_name`, rejects unknown keys and never writes `token`.
+## In named formats this writes `first_name`, accepts `first_name` and `name`,
+## rejects unknown keys and never writes `token`.
 ##
 ## | Need | On the type | After declaration or import |
 ## |---|---|---|

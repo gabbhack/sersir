@@ -563,12 +563,50 @@ type
     text: string
     num: int
 
+  PosVariant {.serde.} = object
+    case active: bool
+    of true:
+      val {.defaultWith(makePosDef).}: int
+      maybe: Opt[int]
+      text: string
+    of false:
+      offVal {.defaultWith(makePosDef).}: int
+
 proc testA106() =
   # Wrong positional width (1 instead of 2) is NEVER masked by defaultWith on b
   posDefCalls = 0
   var sr = ShortPosReader(vals: @[10'i64])
   let e = rejected(decode(sr, PosWithDefault))
   assert e.kind == invalidValue and posDefCalls == 0
+
+  # Positional variant: wrong width (short on active=true: 1 payload instead of 3)
+  # is NEVER masked by defaultWith (0 calls).
+  posDefCalls = 0
+  var svShort = ShortPosReader(vals: @[1'i64, 5])
+  let evShort = rejected(decode(svShort, PosVariant))
+  assert evShort.kind == invalidValue and posDefCalls == 0
+
+  # Positional variant: extra/inactive trailing index on active=false (2 payloads instead of 1)
+  # is rejected before any default runs.
+  posDefCalls = 0
+  var svExtra = ShortPosReader(vals: @[0'i64, 9, 10])
+  let evExtra = rejected(decode(svExtra, PosVariant))
+  assert evExtra.kind == unknownField and posDefCalls == 0
+
+  # Positional variant: active=true with zero/none/"" and active=false with 0 all roundtrip as data.
+  var pwv1 = PackedWriter()
+  let vTrue = PosVariant(active: true, val: 0, maybe: none[int](), text: "")
+  let bTrue = must(encode(pwv1, vTrue))
+  var prv1 = reader(bTrue)
+  let gTrue = must(decode(prv1, PosVariant))
+  assert gTrue.active and gTrue.val == 0 and gTrue.maybe.isNone and gTrue.text == ""
+
+  var pwv2 = PackedWriter()
+  let vFalse = PosVariant(active: false, offVal: 0)
+  let bFalse = must(encode(pwv2, vFalse))
+  var prv2 = reader(bFalse)
+  let gFalse = must(decode(prv2, PosVariant))
+  assert not gFalse.active and gFalse.offVal == 0
 
   # All zero/false/none/"" values survive positional roundtrip as data
   var pw = PackedWriter()
