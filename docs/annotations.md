@@ -29,6 +29,68 @@ Validation runs when a codec is instantiated. Test both directions for each
 adapter you ship. See [field tests](../tests/tderive.nim) and
 [registration tests](../tests/tregistration.nim).
 
+## Paired vs directional declarations (S19 contract)
+
+See [Paired schema boundary](design.md#paired-schema-boundary-s19) for the full
+normative specification and proof boundary. Under the 1.0 contract, the owner
+marker selects whether a model defines one paired schema or a single direction:
+
+| Declaration | Mode | Permitted options |
+|---|---|---|
+| `{.serde(...).}` | Paired (read + write) | Symmetric schema options only: canonical names, `aliases`, `skipped`, `skipPrivate`, `omitNone`, `defaultValue` / `defaultWith`, `transparent` (one shared participant), `with(C)`, `via(W)`, `validate`. |
+| `{.serialize(...).}` | Write only | Write-side options, including directional `renameSerialize`, `skipSerializing`, `skipPrivateSerializing`, and `skipSerializeIf(predicate)`. No reader required. |
+| `{.deserialize(...).}` | Read only | Read-side options, including directional `renameDeserialize`, `skipDeserializing`, and `skipPrivateDeserializing`, plus incomplete projections. No writer required. |
+
+- **Forbidden in `{.serde(...).}`:** `renameSerialize`, `renameDeserialize`,
+  `skipSerializing`, `skipDeserializing`, `skipPrivateSerializing`,
+  `skipPrivateDeserializing`, and `skipSerializeIf`. `skipSerializeIf(pred)`
+  evaluates `pred(value): bool` once on write and does not define how a missing
+  field is restored on read.
+- **Separate contracts:** If one business value needs two asymmetric wire
+  contracts, declare separate directional types or explicit codecs instead of
+  placing two markers on one type.
+- **Local PAIR vs manual overloads:** Sersir checks library-described
+  directions jointly on declarations (without instantiating the unused
+  direction) and rejects explicitly one-way nested models (e.g., a
+  `{.deserialize.}` child inside a `{.serde.}` parent or `seq[Child]`). By
+  contrast, ordinary manual `serialize` / `deserialize` overloads are checked
+  only for signature and effects; Sersir does not globally prove that arbitrary
+  manual overloads are inverses (a mismatched manual writer/reader fails at
+  runtime with e.g. `wrongType`, counterexample A52).
+
+Allowed vs rejected patterns under the 1.0 PAIR contract:
+
+```text
+# Allowed: paired model with symmetric key, explicit default, or omitNone
+type User {.serde(renameAll(SnakeCase)).} = object
+  userId* {.aliases("id").}: int
+  nickname* {.omitNone.}: Opt[string]
+
+# Allowed: write-only model with conditional omission
+type Outgoing {.serialize.} = object
+  note* {.skipSerializeIf(isEmpty).}: string
+
+# Rejected (S09 / A01): paired model with skipSerializeIf
+type BadPair {.serde.} = object
+  note* {.skipSerializeIf(isEmpty).}: string
+
+# Rejected (S09 / A51): paired parent containing explicitly one-way child
+type Child {.deserialize.} = object
+  id*: int
+type BadParent {.serde.} = object
+  child*: Child
+```
+
+- **D1 (`Opt[T]` presence):** `Opt[T]` describes a nullable value, not an
+  optional key. Under 1.0 (implemented in S20), an ordinary `age: Opt[int]`
+  field requires the `"age"` key (`{}` fails with `missingField`, explicit
+  `null`/`nil` decodes `none`, and encoding `none` emits `"age": null`). Use
+  `omitNone` (for ordinary named `Opt` fields only) or an explicit default to
+  allow an absent key.
+- **Verification ownership:** S19 defines these rules; **S09** implements and
+  verifies local PAIR checks (**A01–A04, A51–A53**) and **S20** implements and
+  verifies `MissingPolicy` and D1 `Opt[T]` behavior (**A43–A44**).
+
 ## Transparent wrappers and flat records
 
 ```nim
