@@ -1,7 +1,7 @@
 ## Compile-time execution plan built from a validated Schema.
 ## Separates semantic field policies from lookup, storage and construction heuristics.
 {.feature: "staticContracts".}
-import plugins, schema
+import plugins, schema, cost
 import std/strutils
 
 type
@@ -40,7 +40,7 @@ type
     id*: LayoutId
     ctorName*, wire*: string
     namedOnly*, transparent*, tagPrefix*, fixedWrite*: bool
-    writeWidth*, readCount*: int
+    writeWidth*, readCount*, recordCount*, rowCtors*, partCtors*: int
     dispatch*: SlotDispatch
     construct*: ConstructMode
     fields*: Pool[FieldId, FieldPlan]
@@ -99,6 +99,12 @@ proc scalarKey*(t: NifCursor): string =
     if bits.hasMore: return ""
 
 proc canShareChoices(m: Layout; forced: bool): bool =
+  var hasChildChoice = false
+  for choice in m.choices:
+    if choice.owner != RootRecord:
+      hasChildChoice = true
+      break
+  if hasChildChoice: return true
   if m.choices.len < 2: return false
   var combinations = 1
   for choice in m.choices:
@@ -155,6 +161,7 @@ proc buildLayoutPlan(id: LayoutId; m: Layout; hints: PlanHints): LayoutPlan {.ra
       if canBatch(m, forced = false): BatchConstruct
       elif canShareChoices(m, forced = false): SharedChoiceConstruct
       else: DirectConstruct
+  let est = estimateRecord(buildRecordSpec(m, RootRecord))
   let ctorName = if m.ctor.hasMore: spelling(m.ctor) else: ""
   result = LayoutPlan(
     id: id,
@@ -166,6 +173,9 @@ proc buildLayoutPlan(id: LayoutId; m: Layout; hints: PlanHints): LayoutPlan {.ra
     fixedWrite: fixedWrite,
     writeWidth: writeWidth,
     readCount: readCount,
+    recordCount: m.records.len,
+    rowCtors: est.row,
+    partCtors: est.parts,
     dispatch: dispatch,
     construct: construct
   )
@@ -296,7 +306,9 @@ proc dumpPlan*(plan: SchemaPlan; includeExecution = true): string =
     if includeExecution:
       header.add " dispatch=" & dispatchText(lp.dispatch) &
           " construct=" & constructText(lp.construct) &
-          " groups=" & $lp.groups.len
+          " groups=" & $lp.groups.len &
+          " records=" & $lp.recordCount &
+          " ctors=" & $lp.rowCtors & "+" & $lp.partCtors
     lines.add header
     for fp in lp.fields:
       var line = "  field=" & $fp.id & " label=" & fp.label & " owner=" & fp.owner &

@@ -51,6 +51,7 @@ type
     owner*, source*, label*: string
     tagging*: TagLayout
     transparent*: bool
+    flattenable*: bool
     flatten: bool
     generic, instance: NifCursor
     depth*: int
@@ -78,6 +79,8 @@ type
     labels*: seq[NifCursor]
     empty*: bool
   Choice* = object
+    owner*: RecordId
+    parentGate*: GateId
     arms*: seq[Arm]
     case native*: bool
     of true: discard
@@ -336,7 +339,8 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
     if key in used: invalid(p, "duplicate pragma " & key)
     used.add key
     let typeOnly = key in ["skipPrivate", "skipPrivateSerializing", "skipPrivateDeserializing",
-                           "renameAll", "onUnknownKeys", "denyUnknownFields", "transparent", "tag", "content"]
+                           "renameAll", "onUnknownKeys", "denyUnknownFields", "transparent", "flattenable",
+                           "tag", "content"]
     let fieldOnly = key in ["flatten", "renamed", "renameSerialize", "renameDeserialize", "aliases",
                             "skipped", "included", "omitNone", "skipSerializing", "skipDeserializing",
                             "skipSerializeIf",
@@ -369,8 +373,9 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
           bad(p, key & " is write-only and not allowed in read-only schema " & label)
     if not shared and typeOnly != onType: invalid(p, "misplaced pragma " & key)
     case key
-    of "transparent", "flatten", "skipped", "included", "omitNone", "skipSerializing", "skipDeserializing", "untagged",
-       "skipPrivate", "skipPrivateSerializing", "skipPrivateDeserializing", "denyUnknownFields":
+    of "transparent", "flattenable", "flatten", "skipped", "included", "omitNone", "skipSerializing",
+       "skipDeserializing", "untagged", "skipPrivate", "skipPrivateSerializing", "skipPrivateDeserializing",
+       "denyUnknownFields":
       if args.len != 0: invalid(p, key & " takes no arguments")
     of "fromWire", "tryFrom":
       if args.len != 2: invalid(p, key & " requires a wire type and a conversion")
@@ -390,6 +395,7 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
       if result.output.enabled: invalid(p, "conflicting write conversions")
       result.output = WriteConversion(enabled: true, hook: arg(0), fallible: key == "tryInto")
     of "transparent": result.transparent = true
+    of "flattenable": result.flattenable = true
     of "tag", "content":
       if arg(0).kind != StrLit or arg(0).stringValue == "": invalid(p, key & " requires a nonempty string literal")
       if key == "tag": tagName = arg(0).stringValue
@@ -453,11 +459,19 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
   if result.output.enabled and (result.noWrite or result.writer.hasMore or result.codec.hasMore):
     invalid(pragmas, "write conversion conflicts with write hook or skip")
   if onType and (result.input.enabled or result.output.enabled) and
-      (result.transparent or deny or report.hasMore or result.style != Unchanged or
+      (result.transparent or result.flattenable or deny or report.hasMore or result.style != Unchanged or
        result.privateRead or result.privateWrite or result.hasDefault or infer or tagName != ""):
     invalid(pragmas, "model conversions exclude record options")
   if result.transparent and (deny or report.hasMore or result.style != Unchanged):
     invalid(pragmas, "transparent has no keys; remove record naming and unknown-key options")
+  if result.flattenable and result.transparent:
+    invalid(pragmas, "flattenable conflicts with transparent")
+  if result.flattenable and (deny or report.hasMore):
+    invalid(pragmas, "flattenable cannot declare its own unknown-key policy")
+  if result.flattenable and result.validator.hasMore:
+    invalid(pragmas, "flattenable cannot declare a model validator")
+  if result.flattenable and (tagName != "" or contentName != ""):
+    invalid(pragmas, "flattenable supports only untagged native sums (remove tag/content)")
   if deny and report.hasMore:
     bad(pragmas, "conflicting annotations on " & name & ": denyUnknownFields cannot be combined with onUnknownKeys")
   if deny: result.extras = UnknownPolicy(kind: RejectExtras)
@@ -609,7 +623,9 @@ proc parts(ctx: Context; hierarchy: seq[TypeDecl]; enforce = true): seq[Part] {.
     opts.depth = i
     # The registering module can see its own ancestors' private fields.
     # An external ancestor must opt in itself for the requested direction.
-    if owner == ctx.registration or decl.marked(ctx.origin, ctx.direction): opts.owner = owner
+    if owner == ctx.registration or decl.marked(ctx.origin, ctx.direction) or
+        decl.hasMarker(ctx.origin, "flattenable"):
+      opts.owner = owner
     result.add Part(owner: opts, body: decl.body)
 
 proc isOptType(typ, declarations: NifCursor): bool =
@@ -632,6 +648,9 @@ proc isOptType(typ, declarations: NifCursor): bool =
 
 proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: GateId;
               role: FieldRole; parent = RootRecord) {.raises: SchemaError.}
+proc addItem(m: var Layout; ctx: Context; owner: Options;
+             n: NifCursor; gate: GateId; payload: bool; parent = RootRecord) {.raises: SchemaError.}
+proc native(n: NifCursor): bool
 
 proc sourceName*(decl: TypeDecl): string {.raises: SchemaError.} =
   result = spelling(decl.name)
@@ -732,10 +751,46 @@ proc expandRecord(m: var Layout; ctx: Context; field: sink Field) {.raises: Sche
   let parent = m.records.nextId
   m.records[field.parent].members.add NestedRecord(recordIndex: parent)
   let gate = field.gate
+  let fieldTyp = field.decl.typ
   m.records.add Record(field: ensureMove(field))
   let parts = ctx.parts(hierarchy)
   if parts.len == 0: bad(loc, "empty flatten hierarchy")
-  if ctx.mode == PairedMode and hierarchy.len > 0:
+  if isOptType(fieldTyp, ctx.declarations):
+    bad(loc, "cannot flatten an optional or variant record on " & label)
+  template child: Options = parts[parts.len-1].owner
+  for part in parts:
+    if part.owner.validator.hasMore: bad(loc, "cannot flatten a validated model on " & label)
+    if part.owner.extras.kind != IgnoreExtras:
+      bad(loc, "cannot flatten a model with its own unknown-key policy on " & label)
+    if part.owner.input.enabled or part.owner.output.enabled:
+      bad(loc, "cannot flatten a converted model on " & label)
+    if part.owner.transparent: bad(loc, "cannot flatten a transparent wrapper on " & label)
+    if part.owner.codec.hasMore or part.owner.writer.hasMore or part.owner.reader.hasMore:
+      bad(loc, "cannot flatten a model with a whole-value codec on " & label)
+  var hasNativeSum = false
+  var seenExplicitCase = false
+  for part in parts:
+    var item = part.body.firstChild
+    skip item
+    while item.hasMore:
+      if native(item):
+        if hasNativeSum: bad(item, "multiple native sum sections")
+        if seenExplicitCase:
+          bad(item, "put the native sum before explicit case sections on " & label)
+        hasNativeSum = true
+      elif item.stmtKind == CaseS:
+        seenExplicitCase = true
+      skip item
+  if hasNativeSum and child.tagging.kind != InferTag:
+    let childName = if hierarchy.len > 0: hierarchy[0].sourceName else: label
+    let style =
+      case child.tagging.kind
+      of InternalTag: "internally tagged"
+      of AdjacentTag: "adjacently tagged"
+      of ExternalTag, InferTag: "externally tagged"
+    bad(loc, "cannot flatten " & style & " native sum " & childName & " at " & label &
+        "; Sersir 1.0 supports flattening only untagged native sums (use an ordinary nested field instead)")
+  if hierarchy.len > 0:
     let childDecl = hierarchy[0]
     var hasSerde = childDecl.hasMarker(ctx.origin, "serde")
     var hasWrite = childDecl.hasMarker(ctx.origin, "serialize")
@@ -750,20 +805,23 @@ proc expandRecord(m: var Layout; ctx: Context; field: sink Field) {.raises: Sche
     if not hasSerde and (hasWrite xor hasRead):
       let kind = if hasRead: "read-only" else: "write-only"
       let childName = childDecl.sourceName
-      bad(loc, "paired schema cannot flatten " & kind & " model " & childName & " at " & label &
-          "; mark " & childName & " with {.serde.} or use a directional parent")
-  template child: Options = parts[parts.len-1].owner
-  for part in parts:
-    if part.owner.validator.hasMore: bad(loc, "cannot flatten a validated model on " & label)
-  if child.input.enabled or child.output.enabled:
-    bad(loc, "cannot flatten a converted model on " & label)
-  if child.transparent: bad(loc, "cannot flatten a transparent wrapper on " & label)
+      if ctx.mode == PairedMode:
+        bad(loc, "paired schema cannot flatten " & kind & " model " & childName & " at " & label &
+            "; mark " & childName & " with {.serde.} or use a directional parent")
+      if (ctx.mode == ReadOnlyMode and hasWrite) or (ctx.mode == WriteOnlyMode and hasRead):
+        bad(loc, "cannot flatten " & kind & " model " & childName & " at " & label)
+    if not child.flattenable:
+      let childName = childDecl.sourceName
+      bad(loc, "cannot flatten " & childName & " at " & label &
+          "; mark " & childName & " with flattenable")
   for part in parts:
     var item = part.body.firstChild
     skip item
     while item.hasMore:
-      if item.stmtKind == CaseS: bad(loc, "cannot flatten an optional or variant record on " & label)
-      m.addField(ctx, part.owner, item, gate, Ordinary, parent = parent)
+      if native(item):
+        m.addCase(ctx, part.owner, item, gate, native = true, parent = parent)
+      else:
+        m.addItem(ctx, part.owner, item, gate, false, parent = parent)
       skip item
 
 proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: GateId;
@@ -899,21 +957,18 @@ proc isUntaggedSelector(typ, declarations: NifCursor): bool =
     else: return false
   result = cur.typeKind == BoolT
 
-proc addItem(m: var Layout; ctx: Context; owner: Options;
-             n: NifCursor; gate: GateId; payload: bool) {.raises: SchemaError.}
-
 proc addCase(m: var Layout; ctx: Context; owner: Options;
-             n: NifCursor; gate: GateId; native = false) {.raises: SchemaError.} =
+             n: NifCursor; gate: GateId; native = false; parent = RootRecord) {.raises: SchemaError.} =
   var part = n.firstChild
   if part.otherKind != FldU or part.asLocal.name.kind == DotToken:
     bad(n, "native sum case must be at object level")
   let idx = m.choices.nextId
   let tag = m.fields.nextId
   if native:
-    m.choices.add Choice(native: true)
+    m.choices.add Choice(owner: parent, parentGate: gate, native: true)
   else:
-    m.addField(ctx, owner, part, gate, Discriminator)
-    m.choices.add Choice(native: false, tag: tag)
+    m.addField(ctx, owner, part, gate, Discriminator, parent = parent)
+    m.choices.add Choice(owner: parent, parentGate: gate, native: false, tag: tag)
   let inferred = native or m.fields[tag].opts.untagged
   let label = if native: owner.label else: m.fields[tag].opts.label
   if not native and m.fields[tag].opts.untagged:
@@ -936,7 +991,7 @@ proc addCase(m: var Layout; ctx: Context; owner: Options;
     if inferred and arm.labels.len != 1: bad(part, "untagged needs one selector per branch on " & label)
     let first = m.fields.len
     let firstRecord = m.records.len
-    m.addItem(ctx, owner, body, arm.id, native)
+    m.addItem(ctx, owner, body, arm.id, native, parent = parent)
     if inferred:
       var anchored = false
       arm.empty = m.fields.len == first and m.records.len == firstRecord
@@ -953,12 +1008,12 @@ proc addCase(m: var Layout; ctx: Context; owner: Options;
   if emptyCount > 1: bad(n, "untagged has multiple empty branches on " & label)
 
 proc addItem(m: var Layout; ctx: Context; owner: Options;
-             n: NifCursor; gate: GateId; payload: bool) {.raises: SchemaError.} =
+             n: NifCursor; gate: GateId; payload: bool; parent = RootRecord) {.raises: SchemaError.} =
   if n.otherKind in {FldU, GfldU}:
-    m.addField(ctx, owner, n, gate, if payload: Payload else: Ordinary)
+    m.addField(ctx, owner, n, gate, (if payload: Payload else: Ordinary), parent = parent)
   elif n.stmtKind == StmtsS:
-    for item in n.children: m.addItem(ctx, owner, item, gate, payload)
-  elif n.stmtKind == CaseS and not payload: m.addCase(ctx, owner, n, gate)
+    for item in n.children: m.addItem(ctx, owner, item, gate, payload, parent = parent)
+  elif n.stmtKind == CaseS and not payload: m.addCase(ctx, owner, n, gate, parent = parent)
   elif n.kind != TagLit or n.tagText != "nil": bad(n, "expected a field or case")
 
 proc native(n: NifCursor): bool =
@@ -992,6 +1047,26 @@ proc checkConverted(body: NifCursor; opts: Options) {.raises: SchemaError.} =
   elif body.typeKind == ObjectT or body.stmtKind in {CaseS, StmtsS} or body.otherKind in {OfU, ElseU}:
     for child in body.children: checkConverted(child, opts)
 
+proc buildRecordSpec*(shape: Layout; r: RecordId): RecordSpec =
+  let rGate = if r == RootRecord: Shared else: shape.records[r].field.gate
+  var specs: seq[ChoiceSpec] = @[]
+  for choice in shape.choices:
+    if choice.owner != r: continue
+    let pGate = if choice.parentGate == rGate: 0 else: int(choice.parentGate)
+    var armGates: seq[int] = @[]
+    var armLabels: seq[int] = @[]
+    for arm in choice.arms:
+      armGates.add int(arm.id)
+      armLabels.add(if choice.native: 1 else: arm.labels.len)
+    specs.add ChoiceSpec(parentGate: pGate, armGates: armGates, armLabels: armLabels)
+  var children: seq[RecordSpec] = @[]
+  for member in shape.records[r].members:
+    case member
+    of NestedRecord(childId):
+      children.add buildRecordSpec(shape, childId)
+    of LeafField(_): discard
+  let name = if r == RootRecord: "Row" else: shape.records[r].field.name
+  RecordSpec(name: name, choices: specs, children: children)
 proc analyzeImpl(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
                  origin, direction, site: string; mode: SchemaMode; publicBoundary: bool; boundaryPath: string;
                  rootRefs: int; visited: var seq[BoundaryKey]): Schema {.raises: SchemaError.}
@@ -1279,16 +1354,7 @@ proc analyzeImpl(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
         checkNestedPair(f.decl.typ, f.decl.name, declarations, origin, rootName, f.opts.label, seen)
   for shape in result.layouts:
     if shape.choices.len > 0:
-      var specs: seq[ChoiceSpec] = @[]
-      for choice in shape.choices:
-        let parentGate = if choice.native: 0 else: int(shape.fields[choice.tag].gate)
-        var armGates: seq[int] = @[]
-        var armLabels: seq[int] = @[]
-        for arm in choice.arms:
-          armGates.add int(arm.id)
-          armLabels.add(if choice.native: 1 else: arm.labels.len)
-        specs.add ChoiceSpec(parentGate: parentGate, armGates: armGates, armLabels: armLabels)
-      let est = estimateChoices(specs)
+      let est = estimateRecord(buildRecordSpec(shape, RootRecord))
       if est.exceeds:
         bad(hierarchy[0].name,
           "variant constructor expansion exceeds limit (" & $est.limit & ") on " & result.name &
