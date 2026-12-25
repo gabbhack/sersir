@@ -1386,7 +1386,6 @@ type
 var r = reader([])
 discard decode(r, BadAlias)
 NIM
-
 # S09 (A01, A02, A03, A04, A51, A53): local PAIR validation & directional boundaries.
 reject pairSkipSerializeIf 'sersir: skipSerializeIf is not allowed in paired schema Row.n; use {.serialize.} for a write-only model' <<'NIM'
 import sersir, named
@@ -2098,7 +2097,6 @@ var w: PackedWriter
 discard encode(w, Hidden(id: 1, cache: "local"))
 discard encode(w, Envelope(items: @[Middle(maybe: some(Hidden(id: 2, cache: "pub")))]))
 NIM
-
 # S10: A72 (narrowed defaultValue grammar & defaultWith restrictions with source location & hint)
 reject a72DefaultInfix 'a72DefaultInfix.nim(5, 23) Error: sersir: unsupported defaultValue expression on Row.n; use a literal, named constant, or enum member, or extract a zero-argument function and use defaultWith(...)' <<'NIM'
 import sersir, named
@@ -2886,4 +2884,59 @@ type Bad {.serde(tag("k"), content("k")).} = object
   of B: discard
 var r = script(@[], @[])
 discard decode(r, Bad)
+NIM
+reject kindReaderMissingPositional 'Recipient does not match constraint T' <<'NIM'
+import sersir, packed
+type Recipient = object
+  case
+  of ChatNumber: number: int64
+  of Channel: username: string
+proc deserialize*[D: KindReader](d: var D; t: typedesc[Recipient]): Recipient {.raises: SerdeFailure.} =
+  case d.peekKind()
+  of vkNumber: result = Recipient.ChatNumber(number: deserialize(d, int64))
+  of vkString: result = Recipient.Channel(username: deserialize(d, string))
+  else: reject(wrongType, "expected chat ID or username")
+var d = reader([])
+discard decode(d, Recipient)
+NIM
+reject kindReaderMissingPositionalDirect 'does not match constraint KindReader' <<'NIM'
+import sersir, packed
+type Recipient = object
+  case
+  of ChatNumber: number: int64
+  of Channel: username: string
+proc deserialize*[D: KindReader](d: var D; t: typedesc[Recipient]): Recipient {.raises: SerdeFailure.} =
+  case d.peekKind()
+  of vkNumber: result = Recipient.ChatNumber(number: deserialize(d, int64))
+  of vkString: result = Recipient.Channel(username: deserialize(d, string))
+  else: reject(wrongType, "expected chat ID or username")
+var d = reader([])
+discard deserialize(d, Recipient)
+NIM
+reject kindReaderMissingNamed 'does not match constraint KindReader' <<'NIM'
+import sersir
+type MiniNoPeek = object
+func recordMode(d: MiniNoPeek): NamedLayout = NamedLayout()
+proc readBool(d: var MiniNoPeek): bool = false
+proc readInt(d: var MiniNoPeek): int64 = 0
+proc readString(d: var MiniNoPeek): string = ""
+proc readPresence(d: var MiniNoPeek): bool = false
+proc openSeq(d: var MiniNoPeek): ContainerSize = UnknownCount()
+proc nextElement(d: var MiniNoPeek; index: ElementPosition; count: ContainerSize): bool = false
+proc closeSeq(d: var MiniNoPeek) = discard
+proc openRecord(d: var MiniNoPeek) = discard
+proc nextField(d: var MiniNoPeek; index: RecordPosition; count: int): NamedField = NameEnd()
+proc closeRecord(d: var MiniNoPeek) = discard
+proc finishRead(d: var MiniNoPeek) = discard
+type Recipient = object
+  case
+  of ChatNumber: number: int64
+  of Channel: username: string
+proc deserialize*[D: KindReader](d: var D; t: typedesc[Recipient]): Recipient {.raises: SerdeFailure.} =
+  case d.peekKind()
+  of vkNumber: result = Recipient.ChatNumber(number: deserialize(d, int64))
+  of vkString: result = Recipient.Channel(username: deserialize(d, string))
+  else: reject(wrongType, "expected chat ID or username")
+var d: MiniNoPeek
+discard deserialize(d, Recipient)
 NIM
