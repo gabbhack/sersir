@@ -109,7 +109,7 @@ proc canShareChoices(m: Layout; forced: bool): bool =
       combinations *= labels
   if not forced and combinations < 8: return false
   for f in m.fields:
-    if f.opts.depth > 1 or (f.role != Discriminator and f.opts.noRead): return false
+    if f.opts.depth > 1: return false
   result = true
 
 proc canBatch(m: Layout; forced: bool): bool =
@@ -136,7 +136,7 @@ proc buildLayoutPlan(id: LayoutId; m: Layout; hints: PlanHints): LayoutPlan {.ra
   for f in m.fields:
     if not f.opts.noWrite:
       inc writeWidth
-      if f.opts.predicate.hasMore: fixedWrite = false
+      if f.opts.predicate.hasMore or f.opts.missing.kind == RestoreNone: fixedWrite = false
     if not f.opts.noRead: inc readCount
   let dispatch =
     case hints.dispatch
@@ -172,7 +172,7 @@ proc buildLayoutPlan(id: LayoutId; m: Layout; hints: PlanHints): LayoutPlan {.ra
   for i, f in m.fields:
     let storage = if f.opts.noRead: FieldStorage(kind: IgnoredFlag) else: FieldStorage(kind: LocalSlot)
     let pathSource =
-      if f.inputs.len > 1 and (f.opts.validator.hasMore or f.gate != Shared): DynamicSpelling
+      if f.inputs.len > 1 and (f.opts.validator.hasMore or f.gate != Shared or f.opts.noRead): DynamicSpelling
       else: CanonicalPath
     let canonical = if f.inputs.len > 0: f.inputs[0] else: f.name
     result.fields.add FieldPlan(
@@ -184,7 +184,7 @@ proc buildLayoutPlan(id: LayoutId; m: Layout; hints: PlanHints): LayoutPlan {.ra
       role: f.role,
       writeActive: not f.opts.noWrite,
       writeKey: f.output,
-      writeConditional: f.opts.predicate.hasMore,
+      writeConditional: f.opts.predicate.hasMore or f.opts.missing.kind == RestoreNone,
       readActive: not f.opts.noRead,
       canonicalKey: canonical,
       inputs: f.inputs,
@@ -267,6 +267,7 @@ func missingText(m: MissingKind): string =
   of ImplicitDefault: "implicit"
   of ExplicitDefault: "explicit"
   of DefaultFactory: "factory"
+  of RestoreNone: "omitNone"
 
 func roleText(r: FieldRole): string =
   case r

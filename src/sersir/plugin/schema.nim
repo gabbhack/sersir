@@ -14,7 +14,7 @@ type
   NameStyle = enum
     Unchanged, CamelCase, CobolCase, KebabCase, PascalCase, PathCase, SnakeCase, PlainCase, TrainCase, UpperSnakeCase
   MissingKind* = enum
-    Required, ImplicitDefault, ExplicitDefault, DefaultFactory
+    Required, ImplicitDefault, ExplicitDefault, DefaultFactory, RestoreNone
   MissingPolicy* = object
     case kind*: MissingKind
     of ExplicitDefault: expression*: NifCursor
@@ -136,6 +136,14 @@ func tag*(opts: Options): string =
 func content*(opts: Options): string =
   if opts.tagging.kind == AdjacentTag: result = opts.tagging.content
   else: result = ""
+
+proc formatLoc(info: LineInfo): string =
+  let pos = info.lineCol
+  let path = info.filePath
+  let sep = max(path.rfind('/'), path.rfind('\\'))
+  let base = if sep >= 0: path[sep + 1 .. ^1] else: path
+  if base.len > 0: base & "(" & $pos.line & ", " & $(pos.col + 1) & ")"
+  else: "(" & $pos.line & ", " & $(pos.col + 1) & ")"
 
 proc bad*(n: NifCursor; msg: string) {.raises: SchemaError, noreturn.} =
   raise SchemaError(msg: "sersir: " & msg, where: n.info)
@@ -330,7 +338,8 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
     let typeOnly = key in ["skipPrivate", "skipPrivateSerializing", "skipPrivateDeserializing",
                            "renameAll", "onUnknownKeys", "denyUnknownFields", "transparent", "tag", "content"]
     let fieldOnly = key in ["flatten", "renamed", "renameSerialize", "renameDeserialize", "aliases",
-                            "skipped", "included", "skipSerializing", "skipDeserializing", "skipSerializeIf",
+                            "skipped", "included", "omitNone", "skipSerializing", "skipDeserializing",
+                            "skipSerializeIf",
                             "serializeWith", "deserializeWith", "deserWith"]
     let shared = key in ["defaultValue", "defaultWith", "untagged", "validate", "fromWire", "tryFrom", "into", "tryInto"]
     if not (typeOnly or fieldOnly or shared):
@@ -360,7 +369,7 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
           bad(p, key & " is write-only and not allowed in read-only schema " & label)
     if not shared and typeOnly != onType: invalid(p, "misplaced pragma " & key)
     case key
-    of "transparent", "flatten", "skipped", "included", "skipSerializing", "skipDeserializing", "untagged",
+    of "transparent", "flatten", "skipped", "included", "omitNone", "skipSerializing", "skipDeserializing", "untagged",
        "skipPrivate", "skipPrivateSerializing", "skipPrivateDeserializing", "denyUnknownFields":
       if args.len != 0: invalid(p, key & " takes no arguments")
     of "fromWire", "tryFrom":
@@ -418,12 +427,19 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
     of "denyUnknownFields": deny = true
     of "onUnknownKeys": report = arg(0)
     of "defaultValue":
-      if result.missing.kind != Required: invalid(p, "defaultValue conflicts with defaultWith")
+      if result.missing.kind == DefaultFactory: invalid(p, "defaultValue conflicts with defaultWith")
+      if result.missing.kind == RestoreNone: invalid(p, "defaultValue conflicts with omitNone")
       if args.len == 1: result.missing = MissingPolicy(kind: ExplicitDefault, expression: arg(0))
       else: result.missing = MissingPolicy(kind: ImplicitDefault)
     of "defaultWith":
-      if result.missing.kind != Required: invalid(p, "defaultWith conflicts with defaultValue")
+      if result.missing.kind in {ImplicitDefault, ExplicitDefault}:
+        invalid(p, "defaultWith conflicts with defaultValue")
+      if result.missing.kind == RestoreNone: invalid(p, "defaultWith conflicts with omitNone")
       result.missing = MissingPolicy(kind: DefaultFactory, factory: arg(0))
+    of "omitNone":
+      if result.missing.kind in {ImplicitDefault, ExplicitDefault, DefaultFactory}:
+        invalid(p, "omitNone conflicts with defaultValue or defaultWith")
+      result.missing = MissingPolicy(kind: RestoreNone)
     of "untagged":
       if not onType and nodes.len != 1: invalid(p, "untagged excludes other tag annotations")
       infer = true
@@ -449,10 +465,10 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
   if infer: result.tagging = TagLayout(kind: InferTag)
   elif contentName != "": result.tagging = TagLayout(kind: AdjacentTag, tag: tagName, content: contentName)
   elif tagName != "": result.tagging = TagLayout(kind: InternalTag, internal: tagName)
-  if result.renameRead and result.aliases.len != 0:
-    invalid(pragmas, "aliases conflicts with renameDeserialize or renamed")
   if result.flatten and (nodes.len > 2 or (nodes.len == 2 and not result.included)):
     invalid(pragmas, "flatten excludes other field annotations")
+  if result.missing.kind == RestoreNone and (result.noWrite or result.noRead or result.predicate.hasMore):
+    invalid(pragmas, "omitNone conflicts with skip annotations")
   if result.codec.hasMore and (result.writer.hasMore or result.reader.hasMore):
     invalid(pragmas, "deserWith conflicts with directional hooks")
   if checkMode and mode == PairedMode:
@@ -560,8 +576,8 @@ type
   Context = object
     declarations: NifCursor
     origin, direction, registration, boundaryPath: string
-    publicBoundary: bool
     mode: SchemaMode
+    publicBoundary: bool
 
 proc `=copy`(dest: var Context; src: Context) {.error.}
 proc `=dup`(src: Context): Context {.error.}
@@ -595,6 +611,24 @@ proc parts(ctx: Context; hierarchy: seq[TypeDecl]; enforce = true): seq[Part] {.
     # An external ancestor must opt in itself for the requested direction.
     if owner == ctx.registration or decl.marked(ctx.origin, ctx.direction): opts.owner = owner
     result.add Part(owner: opts, body: decl.body)
+
+proc isOptType(typ, declarations: NifCursor): bool =
+  var optTree = createTree()
+  optTree.bindSym "Opt"
+  let optSym = snapshot(optTree).symId
+  var cur = typ
+  var seen: seq[SymId] = @[]
+  while cur.kind == Symbol and cur.symId notin seen:
+    seen.add cur.symId
+    let node = findTypeDecl(declarations, cur.symId)
+    if not node.hasMore: return false
+    let decl = node.asTypeDecl
+    if decl.genericHead.hasMore and decl.genericHead.symId == optSym: return true
+    if decl.body.kind == Symbol:
+      cur = decl.body
+      continue
+    return false
+  result = false
 
 proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: GateId;
               role: FieldRole; parent = RootRecord) {.raises: SchemaError.}
@@ -780,35 +814,41 @@ proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: G
   if discriminator and not o.untagged and (o.noWrite or o.noRead or o.predicate.hasMore):
     bad(n, "cannot skip a discriminator; use untagged on " & o.label)
   if m.transparent:
-    if o.flatten or o.renameWrite or o.renameRead or o.aliases.len != 0 or o.predicate.hasMore:
-      bad(n, "transparent has no field keys; remove flatten, renaming, aliases or skipSerializeIf on " & o.label)
+    if o.flatten or o.renameWrite or o.renameRead or o.aliases.len != 0 or o.predicate.hasMore or
+        o.missing.kind == RestoreNone:
+      bad(n, "transparent has no field keys; remove flatten, renaming, aliases, omitNone or skipSerializeIf on " & o.label)
     if o.hasDefault and not o.noRead:
       bad(n, "transparent input is never missing; defaultValue requires an excluded field on " & o.label)
+  if o.missing.kind == RestoreNone:
+    if discriminator: bad(n, "omitNone cannot be used on a discriminator on " & o.label)
+    if not isOptType(decl.typ, ctx.declarations):
+      bad(n, "omitNone requires an Opt[T] field on " & o.label)
   if not o.hasDefault and not discriminator and not o.flatten:
     o.missing = owner.missing
   let normal = restyle(name, owner.style)
   let output = if o.renameWrite: o.writeName else: normal
-  var inputs: seq[string] = @[]
-  if o.aliases.len != 0:
-    inputs.add name
-    for a in o.aliases:
-      if a notin inputs: inputs.add a
-  else: inputs.add(if o.renameRead: o.readName else: normal)
+  let canonical = if o.renameRead: o.readName else: normal
+  var inputs: seq[string] = @[canonical]
+  for a in o.aliases:
+    if a notin inputs: inputs.add a
   if not o.flatten and not m.transparent:
     if ctx.mode == PairedMode:
       if o.noWrite != o.noRead:
         bad(n, "paired schema requires matching read/write participation on " & o.label)
       if not o.noWrite and output notin inputs:
         bad(n, "paired schema output key \"" & output & "\" on " & o.label &
-            " is not accepted on read; include the output name in aliases or use directional models")
+            " is not accepted on read; use directional models for asymmetric keys")
     for other in m.fields:
-      template conflict: string = " (first field: " & other.opts.label & "; conflicting field: " & o.label & ")"
-      if not other.opts.noWrite and not o.noWrite and output == other.output:
+      template conflict: string =
+        " (first field: " & other.opts.label & "; conflicting field: " & o.label & ") [" &
+        formatLoc(other.decl.name.info) & " vs " & formatLoc(decl.name.info) & "]"
+      if ctx.mode != ReadOnlyMode and not other.opts.noWrite and not o.noWrite and output == other.output:
         bad(n, "duplicate write name: " & output & conflict)
-      for key in inputs:
-        if key in other.inputs: bad(n, "duplicate read name: " & key & conflict)
+      if ctx.mode != WriteOnlyMode:
+        for key in inputs:
+          if key in other.inputs: bad(n, "duplicate read name: " & key & conflict)
   let flatten = o.flatten
-  let named = o.noRead != o.noWrite or o.predicate.hasMore
+  let named = o.noRead != o.noWrite or o.predicate.hasMore or o.missing.kind == RestoreNone
   let field = Field(name: name, decl: decl, opts: o, inputs: inputs, output: output,
     gate: gate, role: role, parent: parent)
   if flatten:
@@ -887,7 +927,8 @@ proc addCase(m: var Layout; ctx: Context; owner: Options;
         if f.opts.noRead and f.opts.noWrite: continue
         arm.empty = false
         if f.gate == arm.id and not f.opts.noRead and not f.opts.noWrite and
-            not f.opts.predicate.hasMore and f.output in f.inputs: anchored = true
+            not f.opts.predicate.hasMore and f.opts.missing.kind != RestoreNone and f.output in f.inputs:
+          anchored = true
       if not arm.empty and not anchored: bad(part, "untagged branch needs a stable visible key on " & label)
       if arm.empty: inc emptyCount
     m.choices[idx].arms.add arm
@@ -1126,7 +1167,7 @@ proc analyzeImpl(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
   result = Schema(model: model, location: hierarchy[0].name.info, name: typeDisplayName(hierarchy[0]), mode: mode,
       refs: rootRefs)
   let ctx = Context(declarations: declarations, origin: origin, direction: direction, registration: registration,
-    boundaryPath: boundaryPath, publicBoundary: publicBoundary, mode: mode)
+    mode: mode, publicBoundary: publicBoundary, boundaryPath: boundaryPath)
   let parts = ctx.parts(hierarchy)
   if parts.len == 0: bad(model, "empty model layout")
   result.opts = parts[parts.len-1].owner
@@ -1198,7 +1239,8 @@ proc analyzeImpl(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
         if result.opts.tagging.kind == InternalTag:
           for f in branch.fields:
             if tag in f.inputs or (not f.opts.noWrite and tag == f.output):
-              bad(f.decl.name, "internal tag conflicts with field " & f.opts.label & ": " & tag)
+              bad(f.decl.name, "internal tag conflicts with field " & f.opts.label & ": " & tag &
+                  " [" & formatLoc(result.location) & " vs " & formatLoc(f.decl.name.info) & "]")
         for prev in result.layouts:
           if prev.wire == branch.wire: bad(ctor, "duplicate constructor name: " & branch.wire & " on " & result.name &
               " (" & spelling(prev.ctor) & ", " & spelling(ctor) & ")")
