@@ -849,15 +849,177 @@ type Row {.serde.} = object
 var d = reader([])
 discard decode(d, Row)
 NIM
-reject flattenUnion 'flatten requires independent fields' <<'NIM'
+reject flattenUnion 'flatten cannot structurally traverse union Overlay via Row.part; write a manual whole-value projection' <<'NIM'
 import sersir, packed
 type
   Overlay {.union.} = object
-    x, y: int
+    a, b: int
   Row {.serde.} = object
     part {.flatten.}: Overlay
 var d = reader([])
 discard decode(d, Row)
+NIM
+reject flattenUnionWrite 'flatten cannot structurally traverse union Overlay via Row.part; write a manual whole-value projection' <<'NIM'
+import sersir, packed
+type
+  Overlay {.union.} = object
+    a, b: int
+  Row {.serde.} = object
+    part {.flatten.}: Overlay
+var w: PackedWriter
+discard encode(w, Row())
+NIM
+reject flattenUnionAlias 'flatten cannot structurally traverse union Overlay via Row.part; write a manual whole-value projection' <<'NIM'
+import sersir, packed
+type
+  Overlay {.union.} = object
+    a, b: int
+  Alias = Overlay
+  Row {.serde.} = object
+    part {.flatten.}: Alias
+var d = reader([])
+discard decode(d, Row)
+NIM
+reject unionWrite '(3, 13) Error: sersir: serialize cannot structurally traverse union Overlay; write a manual whole-value projection' <<'NIM'
+import sersir, named
+type
+  Overlay {.union, serde.} = object
+    a, b: int
+var w: KeyWriter
+discard encode(w, Overlay(a: 2))
+NIM
+reject unionRead '(3, 13) Error: sersir: deserialize cannot structurally traverse union Overlay; write a manual whole-value projection' <<'NIM'
+import sersir, named
+type
+  Overlay {.union, serde.} = object
+    a, b: int
+var d = script(@[], @[])
+discard decode(d, Overlay)
+NIM
+reject unionPragmaOrder 'deserialize cannot structurally traverse union Overlay; write a manual whole-value projection' <<'NIM'
+import sersir, named
+type
+  Overlay {.serde, union.} = object
+    a, b: int
+var d = script(@[], @[])
+discard decode(d, Overlay)
+NIM
+reject unionDeriveWrite 'serialize cannot structurally traverse union Overlay; write a manual whole-value projection' <<'NIM'
+import sersir
+type
+  Overlay {.union.} = object
+    a, b: int
+deriveSerialize(Overlay)
+NIM
+reject unionDeriveRead 'deserialize cannot structurally traverse union Overlay; write a manual whole-value projection' <<'NIM'
+import sersir
+type
+  Overlay {.union.} = object
+    a, b: int
+deriveDeserialize(Overlay)
+NIM
+reject unionDeriveAliasWrite 'serialize cannot structurally traverse union Overlay via Alias; write a manual whole-value projection' <<'NIM'
+import sersir
+type
+  Overlay {.union.} = object
+    a, b: int
+  Alias = Overlay
+deriveSerialize(Alias)
+NIM
+reject unionDeriveAliasRead 'deserialize cannot structurally traverse union Overlay via Alias; write a manual whole-value projection' <<'NIM'
+import sersir
+type
+  Overlay {.union.} = object
+    a, b: int
+  Alias = Overlay
+deriveDeserialize(Alias)
+NIM
+reject unionAliasWrite 'serialize cannot structurally traverse union Overlay; write a manual whole-value projection' <<'NIM'
+import sersir, named
+type
+  Overlay {.union, serde.} = object
+    a, b: int
+  Alias = Overlay
+var w: KeyWriter
+var x: Alias = Overlay(a: 2)
+discard encode(w, x)
+NIM
+reject unionAliasRead 'deserialize cannot structurally traverse union Overlay; write a manual whole-value projection' <<'NIM'
+import sersir, named
+type
+  Overlay {.union, serde.} = object
+    a, b: int
+  Alias = Overlay
+var d = script(@[], @[])
+discard decode(d, Alias)
+NIM
+reject unionRefObjectWrite 'serialize cannot structurally traverse union RefOverlay; write a manual whole-value projection' <<'NIM'
+import sersir, named
+type
+  RefOverlay {.union, serde.} = ref object
+    a, b: int
+var w: KeyWriter
+discard encode(w, RefOverlay(a: 2))
+NIM
+reject unionRefObjectRead 'deserialize cannot structurally traverse union RefOverlay; write a manual whole-value projection' <<'NIM'
+import sersir, named
+type
+  RefOverlay {.union, serde.} = ref object
+    a, b: int
+var d = script(@[], @[])
+discard decode(d, RefOverlay)
+NIM
+reject unionRefAliasWrite 'serialize cannot structurally traverse union Overlay via RefLink; write a manual whole-value projection' <<'NIM'
+import sersir
+type
+  Overlay {.union.} = object
+    a, b: int
+  RefLink = ref Overlay
+deriveSerialize(RefLink)
+NIM
+reject unionRefAliasRead 'deserialize cannot structurally traverse union Overlay via RefLink; write a manual whole-value projection' <<'NIM'
+import sersir
+type
+  Overlay {.union.} = object
+    a, b: int
+  RefLink = ref Overlay
+deriveDeserialize(RefLink)
+NIM
+reject unionInheritedWrite 'serialize cannot structurally traverse union BaseUnion via Child; write a manual whole-value projection' <<'NIM'
+import sersir, named
+type
+  BaseUnion {.union.} = object of RootObj
+    a, b: int
+  Child {.serde.} = object of BaseUnion
+    c: int
+var w: KeyWriter
+discard encode(w, Child(c: 1))
+NIM
+reject unionInheritedRead 'deserialize cannot structurally traverse union BaseUnion via Child; write a manual whole-value projection' <<'NIM'
+import sersir, named
+type
+  BaseUnion {.union.} = object of RootObj
+    a, b: int
+  Child {.serde.} = object of BaseUnion
+    c: int
+var d = script(@[], @[])
+discard decode(d, Child)
+NIM
+reject unionGenericWrite 'serialize cannot structurally traverse union GenUnion; write a manual whole-value projection' <<'NIM'
+import sersir, named
+type
+  GenUnion[T] {.union, serde.} = object
+    a, b: T
+var w: KeyWriter
+discard encode(w, GenUnion[int](a: 2))
+NIM
+reject unionGenericRead 'deserialize cannot structurally traverse union GenUnion; write a manual whole-value projection' <<'NIM'
+import sersir, named
+type
+  GenUnion[T] {.union, serde.} = object
+    a, b: T
+var d = script(@[], @[])
+discard decode(d, GenUnion[int])
 NIM
 reject selfWrapper 'transparent cannot forward to itself' <<'NIM'
 import sersir, packed
@@ -886,7 +1048,7 @@ proc write(x: Chain[int]) {.raises: SerdeFailure.} =
   var w = default(PackedWriter)
   discard encode(w, x)
 NIM
-reject outerUnion 'flatten requires independent fields' <<'NIM'
+reject outerUnion 'deserialize cannot structurally traverse union Row; write a manual whole-value projection' <<'NIM'
 import sersir, packed
 type
   Header = object
