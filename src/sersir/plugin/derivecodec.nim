@@ -112,8 +112,40 @@ proc registerModels(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} 
             bad(model, "generic ref alias " & spelling(model) & "; register a concrete specialization")
       if target.body.typeKind != ObjectT:
         bad(model, "expected an object or ref object: " & spelling(model))
+      var hierarchy = @[target]
+      var base = target.recordBase
+      var baseSeen = seen
+      while base.kind != DotToken:
+        if base.kind != Symbol: bad(base, "expected a nominal base type")
+        if base.symId in baseSeen: bad(base, "cyclic base type")
+        baseSeen.add base.symId
+        let next = findTypeDecl(defs, base.symId)
+        if not next.hasMore: return needTypes(base.symId)
+        let baseDecl = next.asTypeDecl
+        if baseDecl.body.kind == Symbol or baseDecl.body.typeKind == RefT:
+          base = baseDecl.body
+          if base.typeKind == RefT: base = base.firstChild
+          continue
+        if baseDecl.body.typeKind != ObjectT: break
+        if baseDecl.genericHead.hasMore and not findTypeDecl(defs, baseDecl.genericHead.symId).hasMore:
+          return needTypes(baseDecl.genericHead.symId)
+        hierarchy.add baseDecl
+        base = baseDecl.recordBase
       let writing = op != "deriveDeserialize"
       let reading = op != "deriveSerialize"
+      let targetName = target.sourceName
+      let opts = options(source.pragmas, targetName, origin, true)
+      let aliasName = if entry.head.kind == Symbol: spelling(entry.head) else: spelling(model)
+      if writing and not opts.output.enabled:
+        if decl.name.symId != target.name.symId: decl.requireRecord(defs, "serialize", aliasName)
+        for h in hierarchy:
+          let via = if h.name.symId == target.name.symId: aliasName else: targetName
+          h.requireRecord(defs, "serialize", via)
+      if reading and not opts.input.enabled:
+        if decl.name.symId != target.name.symId: decl.requireRecord(defs, "deserialize", aliasName)
+        for h in hierarchy:
+          let via = if h.name.symId == target.name.symId: aliasName else: targetName
+          h.requireRecord(defs, "deserialize", via)
       if writing and source.markedRegistration(refs, origin, "serialize"):
         bad(model, "duplicate serialize registration for " & spelling(model))
       if reading and source.markedRegistration(refs, origin, "deserialize"):
@@ -215,7 +247,8 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
     if decl.body.typeKind != ObjectT: bad(arg, "expected an object or ref object")
     hierarchy.add decl
     let head = decl.requestGeneric(defs, missing)
-    requestFields(decl.body, defs, head, origin, visited, missing)
+    if not decl.badStorage(defs).hasMore:
+      requestFields(decl.body, defs, head, origin, visited, missing)
     arg = decl.recordBase
   if missing.len != 0: return needTypes(missing)
   if anchor.kind != StrLit: bad(input, "expected registration site")
