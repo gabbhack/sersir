@@ -5,7 +5,7 @@ proc readId*[D: Deserializer](d: var D): int {.raises: SerdeFailure.} = deserial
 func omitted*(n: int): bool = n == 0
 func init*[T](): T = T(7)
 func fallback*(): int = 8
-proc report*(name, key: string) {.raises: SerdeFailure.} = reject(unknownField, name & key)
+proc report*(key: string) {.raises: SerdeFailure.} = reject(unknownField, "owner:" & key)
 type Offset* = object
 type GenericOffset*[T] = object
 proc serialize*[S: Serializer](c: typedesc[Offset]; v: int; s: var S) {.raises: SerdeFailure.} = writeId(v, s)

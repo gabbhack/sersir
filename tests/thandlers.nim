@@ -9,7 +9,7 @@ proc readId[D: Deserializer](d: var D): int = 99
 func omitted(n: int): bool = false
 func init[T](): T = T(99)
 func fallback(): int = 99
-proc report(name, key: string) = assert false
+proc report(key: string) = assert false
 type Offset = object
 
 # Explicit witnesses must not dispatch to broader client overloads.

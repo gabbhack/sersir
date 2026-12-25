@@ -260,7 +260,7 @@ discard encode(writer, Item(id: 1))
 NIM
 reject conflictingPolicy 'denyUnknownFields cannot be combined with onUnknownKeys' <<'NIM'
 import sersir, packed
-proc report(model, key: string) = discard
+proc report(key: string) = discard
 type Item {.serde(denyUnknownFields, onUnknownKeys(report)).} = object
   id: int
 var input = reader(@[])
@@ -335,9 +335,9 @@ type User {.serde.} = object
 var r = reader(@[])
 discard decode(r, User)
 NIM
-reject badUnknown 'cb("User",' <<'NIM'
+reject badUnknown 'too few arguments' <<'NIM'
 import sersir, packed
-proc cb(key: string) = discard
+proc cb(model, key: string) = discard
 type User {.serde(onUnknownKeys(cb)).} = object
   id: int
 var r = reader(@[])
@@ -2695,4 +2695,29 @@ type Item {.serde.} = object
   of false: discard
 var r = script(@[], @[])
 discard decode(r, Item)
+NIM
+# S07 (A36): onUnknownKeys takes strictly report(key: string) and cannot combine with denyUnknownFields or transparent.
+reject s07TwoArgCallbackOnRef 'too few arguments' <<'NIM'
+import sersir, named
+proc cb(model, key: string) = discard
+type Node {.serde(onUnknownKeys(cb)).} = ref object
+  id: int
+var r = script(@[], @[])
+discard decode(r, Node)
+NIM
+reject s07DenyAndCallbackRef 'denyUnknownFields cannot be combined with onUnknownKeys' <<'NIM'
+import sersir, named
+proc cb(key: string) = discard
+type Node {.serde(denyUnknownFields, onUnknownKeys(cb)).} = ref object
+  id: int
+var r = script(@[], @[])
+discard decode(r, Node)
+NIM
+reject s07CallbackOnTransparent 'transparent has no keys; remove record naming and unknown-key options on Wrap' <<'NIM'
+import sersir, named
+proc cb(key: string) = discard
+type Wrap {.serde(transparent, onUnknownKeys(cb)).} = object
+  id: int
+var r = script(@[], @[])
+discard decode(r, Wrap)
 NIM

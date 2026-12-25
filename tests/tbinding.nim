@@ -37,7 +37,7 @@ assert must(encode(boxKeys, BoxOut[int, 4](field: box.field, size: box.size))) =
 # Exercise local private specializations and all directional hooks.
 proc put[T](v: T; w: var PackedWriter) {.untyped, raises: SerdeFailure.} = serialize(w, v + 3)
 proc take[T](d: var PackedReader): T {.untyped, raises: SerdeFailure.} = deserialize(d, T) - 3
-proc report[T](name, key: string) {.raises: SerdeFailure.} = reject(unknownField, name & key)
+proc report[T](key: string) {.raises: SerdeFailure.} = reject(unknownField, "policy:" & key)
 type
   Directional {.serde.} = object
     n {.serializeWith(put[int]), deserializeWith(take[int]).}: int
