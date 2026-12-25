@@ -1,9 +1,12 @@
 # Models and wire layouts
 
-Define ordinary Nimony types. Import `sersir` wherever you register or use
-models. Mark your own types or register existing ones explicitly. Both
-support generic parameters, inheritance, sums and non-nil references. The
-following [Packed](../tests/packed.nim) example needs `--path:tests`.
+Define ordinary Nimony types. Import `sersir` wherever you declare or use
+models. Put a single grouped owner marker (`{.serde(...).}`,
+`{.serialize(...).}`, or `{.deserialize(...).}`) on each type declaration;
+it supports generic parameters, inheritance, sums and non-nil `ref object`
+models (passing `nil` without explicit optionality such as `Opt[T]` fails with
+`invalidValue`). The following [Packed](../tests/packed.nim) example needs
+`--path:tests`.
 
 ```nim
 import sersir
@@ -54,8 +57,9 @@ except SerdeFailure as e: panic diagnostic(e).message
 ### Choose a named sum layout
 
 For a native `case`, choose the representation on the type. The default
-stays external. Put `tag` and `content` inside the direction marker or
-`serdeOptions` so they never shadow adapter procedures. For round trips,
+stays external. Put `tag` and `content` inside the grouped owner marker
+(`{.serde(...).}`, `{.serialize(...).}`, or `{.deserialize(...).}`) so they
+never shadow adapter procedures. For round trips,
 each emitted field name must select its own field and branch on input.
 This table uses `renameAll(CamelCase)` throughout.
 
@@ -106,7 +110,7 @@ except SerdeFailure as failure:
   `/type`. A bad radius is at `/data/radius` for the adjacent layout and
   `/radius` for internal and untagged layouts.
 
-See the [layout tests](../tests/tsumlayouts.nim) for explicit registration,
+See the [layout tests](../tests/tsumlayouts.nim) for grouped owner markers,
 flattened payloads, defaults, aliases and malformed input.
 
 ## Case objects: `case kind: K`
@@ -152,8 +156,10 @@ The reader resolves selectors before computing the record width. For
   follow the **declaring** type. Collisions include inherited aliases.
   `denyUnknownFields` or `onUnknownKeys` belongs to the decoded type, not each ancestor.
 - Dispatch is static. No runtime subtype tag, identity table or cycle
-  detection. Use closed sums for polymorphism. Non-nil references encode
-  finite trees by value; use `Opt[T]` for absence. Do not pass cyclic graphs.
+  detection. Use closed sums for polymorphism. Finite non-nil `ref object`
+  values encode by value; serializing `nil` without explicit optionality (such
+  as `Opt[T]`) fails with `SerdeFailure(kind: invalidValue)` instead of
+  emitting an empty object or dereferencing `nil`. Do not pass cyclic graphs.
 
 ## Registration and visibility
 
@@ -164,10 +170,11 @@ The reader resolves selectors before computing the record width. For
   keep their own module owner and are ignored.
   - **Compiler erasure limit (Nimony 0.6.5):** Nimony drops custom type pragmas
     after the first (`{.foreignTag, serde.}` or
-    `{.foreignTag, renameAll(SnakeCase).}`) and resolves non-generic type
-    aliases (`Alias = Payload`) to their target before generic instantiation.
-    Sersir never applies an erased alias policy and cannot diagnose a pragma
-    removed by the compiler before plugins run; always put a single grouped
+    `{.foreignTag, renameAll(SnakeCase).}`) and resolves type aliases
+    (`Alias = Payload`, `BoxAlias[T] = Box[T]`) to their target before plugin
+    instantiation. Sersir never applies an erased alias policy (aliases of
+    unmarked types or `ref Target` remain unserializable, and aliases of marked
+    types retain the owner's schema unchanged); always put a single grouped
     Sersir marker as the only (or first) custom type pragma on the original
     declaration.
   External modules cannot register foreign types or generic specializations

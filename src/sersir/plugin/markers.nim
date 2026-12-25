@@ -1,6 +1,7 @@
 {.feature: "staticContracts".}
-## Use these pragmas through `import sersir`. Type options go inside one
-## marker on Nimony 0.6.5. Field pragmas can be combined independently.
+## Use these pragmas through `import sersir`. Declare one grouped owner marker
+## (`{.serde(...).}`, `{.serialize(...).}`, or `{.deserialize(...).}`) on the
+## type declaration. Field pragmas can be combined independently.
 ##
 ## Named readers skip unknown keys by default. Fields are required unless
 ## optional, excluded or defaulted. Repeating a known key, even via an alias
@@ -22,18 +23,14 @@ template serde*(options: varargs[typed]) {.pragma.}
   ## for an adjacent payload. Both require the tag first. Positional adapters
   ## use the zero-based constructor index and reject named-only layouts.
 
+# Keep zero-parameter signatures so these pragmas never shadow the 2-argument
+# `serialize(s, x)` / `deserialize(d, T)` codec procedures in call position;
+# Nimony still accepts grouped options in pragma position (`{.serialize(...).}`).
 template serialize*() {.pragma.}
   ## Generate only the writer for this model.
 
 template deserialize*() {.pragma.}
   ## Generate only the reader for this model.
-
-# Type options for explicit registration. Use one grouped pragma when a type
-# needs several options: Nimony 0.6.5 drops subsequent custom type pragmas.
-template serdeOptions*(options: varargs[typed]) {.pragma.}
-  ## Group type options without registering a codec.
-  ## Use with `deriveSerde`, `deriveSerialize` or `deriveDeserialize` after the
-  ## declaration.
 
 template transparent*() {.pragma.}
   ## Forward the only participating field without a wrapper.
@@ -182,4 +179,3 @@ template ssCheckBinding*(owner, label: static[string]; candidate: typed; head: v
 template ssCheckConst*[T](value: static[T]) = discard
 template ssBindExpr*(client: static[string]; body: untyped; names: typed; receivers: varargs[typed])
     {.plugin: "derivecodec".}
-template ssRegister*(op: static[string]; models: varargs[typed]) {.plugin: "derivecodec".}

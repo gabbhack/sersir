@@ -34,12 +34,10 @@ type
     operator* {.defaultWith(makeOperator[T]).}: int
     qualified* {.defaultWith((mixedowner.makePlain)[T]).}: int
     value* {.defaultWith(makeAbs).}: int
-  Registered*[T] = object
+  Registered*[T] {.serde.} = object
     value* {.defaultWith(makePlain[T]).}: int
     positional* {.defaultWith(makePositional).}: int
     named* {.defaultWith(makeNamed).}: int
     nested* {.defaultWith(makeNested).}: Opt[int]
     selected* {.defaultWith(makeSelected).}: Opt[int]
     lazy* {.defaultWith(makeLazy).}: int
-
-deriveSerde(Registered)

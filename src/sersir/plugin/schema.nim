@@ -108,6 +108,7 @@ type
     location*: LineInfo
     name*: string
     mode*: SchemaMode
+    refs*: int
     opts*: Options
     layouts*: Pool[LayoutId, Layout]
     participant*: FieldId
@@ -289,10 +290,14 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
   for p in pragmas.children:
     let key = annotation(p, origin)
     if key == "": continue
-    if key in ["serde", "serialize", "deserialize", "serdeOptions"]:
+    if key in ["serde", "serialize", "deserialize"]:
       if not onType: invalid(p, "expected a type annotation")
       if ownerMarker != "":
-        invalid(p, "duplicate owner marker " & key & " (already marked with " & ownerMarker & ")")
+        if key == ownerMarker:
+          invalid(p, "duplicate owner marker " & key)
+        else:
+          bad(p, "conflicting mode marker " & key & " on " & label &
+              "; use one of {.serde.}, {.serialize.}, or {.deserialize.}")
       ownerMarker = key
       var arg = p.firstChild
       skip arg
@@ -311,15 +316,25 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
       while a.hasMore:
         args.add a
         skip a
+    if head.kind == Symbol and moduleId(head.symText) != origin:
+      invalid(p, "unknown option " & spelling(head))
     let key = spelling(head)
-    if key in ["serde", "serialize", "deserialize", "serdeOptions"]:
-      if key == ownerMarker or key == "serdeOptions" or ownerMarker == "serdeOptions":
+    if key in ["serde", "serialize", "deserialize"]:
+      if key == ownerMarker:
         invalid(p, "duplicate owner marker " & key)
       else:
         bad(p, "conflicting mode marker " & key & " on " & label &
             "; use one of {.serde.}, {.serialize.}, or {.deserialize.}")
     if key in used: invalid(p, "duplicate pragma " & key)
     used.add key
+    let typeOnly = key in ["skipPrivate", "skipPrivateSerializing", "skipPrivateDeserializing",
+                           "renameAll", "onUnknownKeys", "denyUnknownFields", "transparent", "tag", "content"]
+    let fieldOnly = key in ["flatten", "renamed", "renameSerialize", "renameDeserialize", "aliases",
+                            "skipped", "included", "skipSerializing", "skipDeserializing", "skipSerializeIf",
+                            "serializeWith", "deserializeWith", "deserWith"]
+    let shared = key in ["defaultValue", "defaultWith", "untagged", "validate", "fromWire", "tryFrom", "into", "tryInto"]
+    if not (typeOnly or fieldOnly or shared):
+      invalid(p, "unknown option " & key)
     if checkMode:
       case mode
       of PairedMode:
@@ -343,10 +358,7 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
         if key in ["renameSerialize", "skipSerializing", "skipPrivateSerializing",
             "skipSerializeIf", "serializeWith", "into", "tryInto"]:
           bad(p, key & " is write-only and not allowed in read-only schema " & label)
-    let needsType = key in ["skipPrivate", "skipPrivateSerializing", "skipPrivateDeserializing",
-                            "renameAll", "onUnknownKeys", "denyUnknownFields", "transparent", "tag", "content"]
-    if key notin ["defaultValue", "defaultWith", "untagged", "validate", "fromWire", "tryFrom", "into", "tryInto"] and
-        needsType != onType: invalid(p, "misplaced pragma " & key)
+    if not shared and typeOnly != onType: invalid(p, "misplaced pragma " & key)
     case key
     of "transparent", "flatten", "skipped", "included", "skipSerializing", "skipDeserializing", "untagged",
        "skipPrivate", "skipPrivateSerializing", "skipPrivateDeserializing", "denyUnknownFields":
@@ -457,10 +469,8 @@ proc checkAlias*(alias: TypeDecl; origin: string; isRef: bool) {.raises: SchemaE
     let key = annotation(p, origin)
     if key != "":
       let kind = if isRef: "ref alias " else: "alias "
-      let reason = if key == "serdeOptions" and options(alias.pragmas, name, origin, true).transparent: "transparent"
-                   else: key
       let hint = if isRef: " or use a ref object" else: ""
-      bad(p, reason & " on " & kind & name & "; annotate the target object" & hint)
+      bad(p, key & " on " & kind & name & "; annotate the target object" & hint)
 
 proc fieldPragmas(body: NifCursor; name: NifCursor): NifCursor =
   result = default(NifCursor)
@@ -755,7 +765,7 @@ proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: G
       if parent != RootRecord:
         bad(m.records[parent].field.decl.name, "cannot flatten private field " & o.label &
             "; use an accessible value record, not opaque storage")
-      bad(n, "private field " & o.label & "; register the model in its declaring module or export the field")
+      bad(n, "private field " & o.label & "; declare serialization on the owner type or export the field")
   o.depth = owner.depth
   if (o.input.enabled and o.noRead) or (o.output.enabled and o.noWrite):
     bad(n, "conversion on excluded field " & o.label)
@@ -926,7 +936,7 @@ proc checkConverted(body: NifCursor; opts: Options) {.raises: SchemaError.} =
 
 proc analyzeImpl(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
                  origin, direction, site: string; mode: SchemaMode; publicBoundary: bool; boundaryPath: string;
-                 visited: var seq[BoundaryKey]): Schema {.raises: SchemaError.}
+                 rootRefs: int; visited: var seq[BoundaryKey]): Schema {.raises: SchemaError.}
 
 proc walkBoundaryType(typ: NifCursor; ctx: Context; path: string; visited: var seq[
     BoundaryKey]) {.raises: SchemaError.} =
@@ -995,7 +1005,8 @@ proc walkBoundaryType(typ: NifCursor; ctx: Context; path: string; visited: var s
       childHierarchy.add baseDecl
       baseArg = baseDecl.recordBase
     let childMode = decl.declaredMode(ctx.origin)
-    discard analyzeImpl(typ, ctx.declarations, childHierarchy, ctx.origin, ctx.direction, "", childMode, true, path, visited)
+    discard analyzeImpl(typ, ctx.declarations, childHierarchy, ctx.origin, ctx.direction, "", childMode, true, path,
+        refs, visited)
     return
 
 proc checkPublicBoundary(schema: Schema; ctx: Context; visited: var seq[BoundaryKey]) {.raises: SchemaError.} =
@@ -1007,6 +1018,50 @@ proc checkPublicBoundary(schema: Schema; ctx: Context; visited: var seq[Boundary
         if f.opts.noWrite or f.opts.output.enabled or f.opts.writer.hasMore or f.opts.codec.hasMore: continue
       let nextPath = if ctx.boundaryPath == "": f.opts.label else: ctx.boundaryPath & " -> " & f.opts.label
       walkBoundaryType(f.decl.typ, ctx, nextPath, visited)
+
+proc checkFieldAliases(typ, declarations: NifCursor; origin: string; seen: var seq[SymId]) {.raises: SchemaError.} =
+  if typ.typeKind == RefT:
+    checkFieldAliases(typ.firstChild, declarations, origin, seen)
+    return
+  if typ.typeKind == ArrayT:
+    for child in typ.children: checkFieldAliases(child, declarations, origin, seen)
+    return
+  if typ.typeKind == TupleT:
+    for child in typ.children:
+      if child.otherKind in {FldU, GfldU}:
+        checkFieldAliases(child.asLocal.typ, declarations, origin, seen)
+      elif child.kind == TagLit and child.tagText == "kv":
+        var v = child.firstChild
+        skip v
+        if v.hasMore: checkFieldAliases(v, declarations, origin, seen)
+      else:
+        checkFieldAliases(child, declarations, origin, seen)
+    return
+  if typ.kind != Symbol or typ.symId in seen: return
+  seen.add typ.symId
+  let node = findTypeDecl(declarations, typ.symId)
+  if not node.hasMore: return
+  let decl = node.asTypeDecl
+  if decl.body.kind == Symbol or decl.body.typeKind == RefT:
+    var targetSym = decl.body
+    if targetSym.typeKind == RefT:
+      targetSym = targetSym.firstChild
+      if targetSym.typeKind == AtT: targetSym = targetSym.firstChild
+    let isRefObj = decl.body.typeKind == RefT and targetSym.kind == Symbol and
+      targetSym.symId.symBasename == decl.name.symId.symBasename & ".Obj"
+    if not isRefObj:
+      decl.checkAlias(origin, decl.body.typeKind == RefT)
+      if decl.genericHead.hasMore:
+        let head = findTypeDecl(declarations, decl.genericHead.symId)
+        if head.hasMore: head.asTypeDecl.checkAlias(origin, decl.body.typeKind == RefT)
+    checkFieldAliases(decl.body, declarations, origin, seen)
+    return
+  if decl.genericHead.hasMore and decl.genericHead.symId.symBasename in ["seq", "Opt", "Table"]:
+    var arg = decl.genericHead
+    skip arg
+    while arg.hasMore:
+      checkFieldAliases(arg, declarations, origin, seen)
+      skip arg
 
 proc checkNestedPair(typ, loc, declarations: NifCursor; origin, rootName, fieldLabel: string;
     seen: var seq[SymId]) {.raises: SchemaError.} =
@@ -1063,12 +1118,13 @@ proc checkNestedPair(typ, loc, declarations: NifCursor; origin, rootName, fieldL
 
 proc analyzeImpl(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
                  origin, direction, site: string; mode: SchemaMode; publicBoundary: bool; boundaryPath: string;
-                 visited: var seq[BoundaryKey]): Schema {.raises: SchemaError.} =
+                 rootRefs: int; visited: var seq[BoundaryKey]): Schema {.raises: SchemaError.} =
   # The compiler already instantiated each base, including constrained and
   # static parameters. Visit the base first to preserve positional order.
   if hierarchy.len == 0: bad(model, "empty model hierarchy")
   let registration = if site == "": hierarchy[0].sourceModule else: site
-  result = Schema(model: model, location: hierarchy[0].name.info, name: typeDisplayName(hierarchy[0]), mode: mode)
+  result = Schema(model: model, location: hierarchy[0].name.info, name: typeDisplayName(hierarchy[0]), mode: mode,
+      refs: rootRefs)
   let ctx = Context(declarations: declarations, origin: origin, direction: direction, registration: registration,
     boundaryPath: boundaryPath, publicBoundary: publicBoundary, mode: mode)
   let parts = ctx.parts(hierarchy)
@@ -1148,6 +1204,11 @@ proc analyzeImpl(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
               " (" & spelling(prev.ctor) & ", " & spelling(ctor) & ")")
         result.layouts.add branch
       skip arm
+  for shape in result.layouts:
+    for f in shape.fields:
+      if f.opts.noWrite and f.opts.noRead: continue
+      var seenAlias: seq[SymId] = @[]
+      checkFieldAliases(f.decl.typ, declarations, origin, seenAlias)
   if mode == PairedMode:
     for shape in result.layouts:
       for f in shape.fields:
@@ -1181,7 +1242,7 @@ proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
               rootRefs = 0): Schema {.raises: SchemaError.} =
   var visited: seq[BoundaryKey] = @[]
   if hierarchy.len != 0: visited.add (sym: hierarchy[0].name.symId, refs: rootRefs)
-  analyzeImpl(model, declarations, hierarchy, origin, direction, site, mode, publicBoundary, "", visited)
+  analyzeImpl(model, declarations, hierarchy, origin, direction, site, mode, publicBoundary, "", rootRefs, visited)
 
 type ForwardStep* = object
   ## Only the access path and the type participate in the recursion check.

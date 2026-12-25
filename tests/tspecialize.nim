@@ -10,12 +10,11 @@ type
   Box[N: static[int]] {.serde(defaultValue(N), onUnknownKeys(report[N])).} = object
     recordValue: int
     fieldValue {.defaultValue: N.}: int
-  ByParam[T] {.serdeOptions(defaultValue).} = object
+  ByParam[T] {.deserialize(defaultValue).} = object
     n: T
   Unshadowed[Amount: static[int]] {.serde(defaultValue(Amount)).} = object
     n: int
 
-deriveDeserialize(ByParam)
 var d = script(@[], @[])
 let box = must(decode(d, Box[4]))
 assert box.recordValue == 4 and box.fieldValue == 4

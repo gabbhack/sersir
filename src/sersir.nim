@@ -13,16 +13,18 @@
 ## In named formats this writes `first_name`, accepts `firstName`, `name`
 ## and `first_name`, rejects unknown keys and never writes `token`.
 ##
-## | Need | On the type | After declaration or import |
-## |---|---|---|
-## | Read and write | `{.serde.}` | `deriveSerde(User)` |
-## | Write only | `{.serialize.}` | `deriveSerialize(User)` |
-## | Read only | `{.deserialize.}` | `deriveDeserialize(User)` |
+## | Need | Grouped owner marker |
+## |---|---|
+## | Read and write | `{.serde(...).}` |
+## | Write only | `{.serialize(...).}` |
+## | Read only | `{.deserialize(...).}` |
 ##
-## Choose one form per direction. The compiler checks the schema when the
-## codec is first instantiated for an adapter. Test each direction you use.
+## Put one marker on the declaring type. For external types, attach a field
+## codec, define a local nominal wrapper, or write explicit `serialize` /
+## `deserialize` overloads. The compiler checks the schema when the codec is
+## first instantiated for an adapter. Test each direction you use.
 ##
-## - [Model annotations](sersir/plugin/markers.html) and [explicit registration](sersir/derive.html)
+## - [Model annotations](sersir/plugin/markers.html) and [model entry](sersir/derive.html)
 ## - [Message boundaries](sersir/core.html) and [error paths](sersir/errors.html)
 ## - [Standard codecs](sersir/codecs.html), [numbers](sersir/numbers.html) and [borrowing](sersir/borrow.html)
 ## - [Adapter protocol and decode limits](sersir/protocol.html)

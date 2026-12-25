@@ -1,28 +1,28 @@
 # Model annotations
 
-See [registration](../src/sersir.nim) and the [annotation reference](../src/sersir/plugin/markers.nim)
-for the complete API. Here are two equivalent ways to apply a naming style,
-reject unknown fields and omit private ones. Choose one per direction.
+See [model entry](../src/sersir.nim) and the [annotation reference](../src/sersir/plugin/markers.nim)
+for the complete API. Declare one grouped owner marker (`{.serde(...).}`,
+`{.serialize(...).}`, or `{.deserialize(...).}`) directly on the type
+declaration to apply a naming style, reject unknown fields, or omit private
+fields.
 
-Put record options inside the marker. With explicit registration use a
-single type option directly, or group several in `serdeOptions`. The latter
-sets policy only; it does not register a model. Nimony 0.6.5 can drop the
-second custom type pragma. Field pragmas remain independent, including
-those in the selected `when`, `elif` or `else` arm of a generic object.
-Use `name(arg)` or `name: arg` for one field argument.
+Put all type options inside that single grouped marker: Nimony 0.6.5 drops
+custom type pragmas after the first. Field pragmas remain independent,
+including those in the selected `when`, `elif` or `else` arm of a generic
+object. Use `name(arg)` or `name: arg` for one field argument. For external
+types you do not own, attach a field codec, wrap them in a local nominal type,
+or define explicit `serialize`/`deserialize` overloads.
 
 ```nim
 import sersir
 
 type
-  User {.serde(renameAll(SnakeCase), denyUnknownFields, skipPrivate).} = object
+  User* {.serde(renameAll(SnakeCase), denyUnknownFields, skipPrivate).} = object
     firstName* {.aliases("name", SnakeCase).}: string
     token: string
-  Entry {.serdeOptions(renameAll(SnakeCase), denyUnknownFields, skipPrivate).} = object
+  Entry* {.deserialize(renameAll(SnakeCase), denyUnknownFields, skipPrivate).} = object
     itemId*: int
     cache: string
-
-deriveSerde(Entry)
 ```
 
 Validation runs when a codec is instantiated. Test both directions for each
@@ -103,11 +103,10 @@ type
     cache {.skipped, defaultValue: 9.}: int
   Header = object
     id: Id[int]
-  Row = object
+  Row {.serde.} = object
     header {.flatten.}: Header
     count: int
 
-deriveSerde(Row)
 var input = reader([7'u8, 3])
 var output: PackedWriter
 try:
@@ -122,13 +121,12 @@ A named format sees `id` and `count`, in that order. There is no `header`
 key, `value` key, extra positional element or extra diagnostic path segment.
 An error in the ID is at `/id`, or at the root for a top-level `Id[int]`.
 
-**`transparent`** is a type option. Use `serde(transparent)`,
-`serialize(transparent)` or `deserialize(transparent)`. For explicit
-registration put `transparent` (or `serdeOptions(transparent)`) on the
-object or `ref object` and call the usual `derive*` routine. Use one custom
-type pragma. For `Alias = Payload` or `Link = ref Payload`, annotate
-`Payload`, not the alias. Only the reference needs a
-[separate registration](models.md#registration-and-visibility).
+**`transparent`** is a type option. Put it inside the grouped owner marker on
+the object or `ref object`: `{.serde(transparent).}`,
+`{.serialize(transparent).}`, or `{.deserialize(transparent).}`. Use one
+custom type pragma. For `Alias = Payload`, annotate `Payload`, not the alias;
+for a reference model, declare a nominal `ref object` with its own marker.
+See [ownership and visibility](models.md#registration-and-visibility).
 
 ```nim
 import sersir
@@ -333,9 +331,8 @@ type Answer {.serde(onUnknownKeys(strict)).} = object
 ## `untagged`
 
 For a [native sum](models.md#choose-a-named-sum-layout), put `untagged`
-on the type, e.g. `serde(untagged)`. Use `tag("type")` for an internal tag
-or `tag("type"), content("data")` for an adjacent one. The same options
-work inside `serdeOptions` with explicit registration.
+inside the grouped owner marker, e.g. `{.serde(untagged).}`. Use `tag("type")`
+for an internal tag or `tag("type"), content("data")` for an adjacent one.
 
 On an explicit `bool` or ordinal enum discriminator, omit the tag and infer
 one branch from its keys. `{"value":5}` selects `true`; `{"error":"no"}`

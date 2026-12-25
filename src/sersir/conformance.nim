@@ -46,16 +46,14 @@ template failure(test, call, expected: untyped; location = ""; exactPath = true)
     if e.message.len == 0: fail(test, "empty diagnostic")
 
 type
-  Sample = object
-    ok: bool
-    text: string
-    items: seq[Opt[int]]
-    empty: seq[int]
+  Sample {.serde.} = object
+    ok {.included.}: bool
+    text {.included.}: string
+    items {.included.}: seq[Opt[int]]
+    empty {.included.}: seq[int]
   Refusal = object
     marker: bool = false
   Framing = object
-
-deriveSerde(Sample)
 
 func sampleValue(): Sample =
   Sample(ok: true, text: "A\n", items: @[some(7), none[int](), some(11)], empty: @[])
@@ -148,19 +146,15 @@ template checkRoundTrips*(write, read: untyped) =
 
 # Opt-in profiles. Keep write and read checks independent wherever possible.
 type
-  Registered = object
-    a {.included.}: int
   Marked {.serde.} = object
     a {.included.}: int
-  Pair {.denyUnknownFields.} = object
+  Pair {.serde(denyUnknownFields).} = object
     a {.included.}: int
     b {.included.}: int
   Lookup = object
   LookupSkip = object
   AfterSkip = object
   MapProbe = object
-
-deriveSerde(Pair, Registered)
 
 template checkNamedReader*(read, reordered, duplicate, missing, unknown: untyped) =
   ## Supply `{b:2, a:1}`, `{a:1, a:2}`, `{a:1}` and `{"a/~":1}` in order.
@@ -239,13 +233,12 @@ proc deserialize*[D: NamedDeserializer and Skippable](d: var D; t: typedesc[
   result = AfterSkip()
 
 template checkSkip*(read, nested: untyped) =
-  ## Check that both registration forms skip one unknown child.
+  ## Check that both manual and marked decoders skip one unknown child.
   ## Supply `{extra: <nested child>, a:1}`. The following field must be intact.
   discard success("names/skip", read(nested, AfterSkip))
   block:
-    let registered: Registered = success("names/registered", read(nested, Registered))
     let marked: Marked = success("names/marked", read(nested, Marked))
-    if registered.a != 1 or marked.a != 1: fail("names/skip", "lost field after unknown child")
+    if marked.a != 1: fail("names/skip", "lost field after unknown child")
 
 template checkMapWriter*(write, expected: untyped) =
   ## Compare the native map containing only integer key `5` and value `[1, 2]`.

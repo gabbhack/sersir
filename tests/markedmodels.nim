@@ -26,7 +26,7 @@ proc make*(): UserOut = UserOut(userId: 7, visits: 9, password: 42)
 
 # Registration and instantiation are in different modules.
 type
-  Local* = object
+  Local* {.serde.} = object
     private {.included.}: int
   Base*[T] {.serde.} = object of RootObj
     inherited {.included.}: T
@@ -40,7 +40,6 @@ type
     child*: int
 
 proc first*(x: Base[int]): int = x.inherited
-deriveSerde(Local)
 
 proc writeShift*[S: Serializer](v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v + 1)
 proc readShift*[D: Deserializer](d: var D): int {.raises: SerdeFailure.} = deserialize(d, int) - 1
