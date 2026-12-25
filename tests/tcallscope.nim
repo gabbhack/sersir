@@ -38,6 +38,5 @@ except SerdeFailure as failure: panic diagnostic(failure).message
 var input = script(@["n"], @[3])
 let row = must(decode(input, ReadHooks[int]))
 assert row.n == 5
-template namedFields*(s: PackedWriter): bool = true
-var writer: PackedWriter
+var writer: KeyWriter
 assert must(encode(writer, WriteHooks[int](n: row.n))) == @[]

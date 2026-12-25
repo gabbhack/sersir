@@ -121,7 +121,10 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
     of "takeField": libraryCall("takeField")
     of "emptyOption": libraryCall("emptyOption")
     of "isSomeOption": libraryCall("isSomeOption")
-    of "requireNamed": libraryCall("requireNamed")
+    of "requireNamedWriter": libraryCall("requireNamedWriter")
+    of "requireNamedReader": libraryCall("requireNamedReader")
+    of "checkWriteMode": libraryCall("checkWriteMode")
+    of "checkReadMode": libraryCall("checkReadMode")
     of "ignoreValue": libraryCall("ignoreValue")
     of "closeVariant": libraryCall("closeVariant")
     of "readVariant": libraryCall("readVariant")
@@ -133,13 +136,19 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
     of "reject": libraryCall("reject")
     of "SerdeFailure": dest.bindSym "SerdeFailure"
     of "StaticField": dest.bindSym "StaticField"
-    of "NamedFields": dest.bindSym "NamedFields"
-    of "KnownFields": dest.bindSym "KnownFields"
+    of "NamedSerializer": dest.bindSym "NamedSerializer"
+    of "PositionalSerializer": dest.bindSym "PositionalSerializer"
+    of "NamedDeserializer": dest.bindSym "NamedDeserializer"
+    of "PositionalDeserializer": dest.bindSym "PositionalDeserializer"
+    of "Skippable": dest.bindSym "Skippable"
+    of "MatchedFields": dest.bindSym "MatchedFields"
+    of "KeyPlanEntry": dest.bindSym "KeyPlanEntry"
+    of "EmptyNames": dest.bindSym "EmptyNames"
+    of "EmptyPlan": dest.bindSym "EmptyPlan"
     of "spellingHint": libraryCall("spellingHint")
     of "RecordPosition": dest.bindSym "RecordPosition"
     of "position": libraryCall("position")
     of "checkedSpelling": libraryCall("checkedSpelling")
-    of "PlannedFields": dest.bindSym "PlannedFields"
     of "Serializer": dest.bindSym "Serializer"
     of "Deserializer": dest.bindSym "Deserializer"
     of "missingField": dest.bindSym "missingField"
@@ -296,13 +305,13 @@ proc writeTag(c: var Code; indent: int; tag, name: string) =
   c.line(indent + 2, "ssWriter.writeString(" & name & ")")
 
 proc openVariant(c: var Code; index: LayoutId; name: string) =
-  c.line(6, "when typeof(ssWriter) is NamedFields:")
+  c.line(6, "when typeof(ssWriter) is NamedSerializer:")
   c.line(8, "ssWriter.beginRecord(1)")
   c.fieldKey(8, "0", name)
   c.line(6, "else: ssWriter.writeInt(" & $index & "'i64)")
 
 proc writeRecord(c: var Code; m: Layout; lp: LayoutPlan; paired: bool; tag = "") =
-  if lp.namedOnly: c.line(2, "requireNamed(ssWriter)")
+  if lp.namedOnly: c.line(2, "requireNamedWriter(ssWriter)")
   for i in 0 ..< m.gates: c.line(2, "var " & gate(GateId(i+1)) & " = false")
   for choice in m.choices:
     if choice.native:
@@ -312,7 +321,7 @@ proc writeRecord(c: var Code; m: Layout; lp: LayoutPlan; paired: bool; tag = "")
     c.line(2, "if " & gate(tagField.gate) & ":")
     c.select(choice, c.access(m, tagField), 4)
     if lp.tagPrefix:
-      c.line(4, "when not (typeof(ssWriter) is NamedFields):")
+      c.line(4, "when typeof(ssWriter) is PositionalSerializer:")
       c.line(6, "atPath(" & c.literal(lp.fields[choice.tag].writeKey) & "):")
       c.writeValue(m, tagField, 8, paired)
   # Static layouts need neither a counting pass nor runtime inclusion flags.
@@ -337,7 +346,7 @@ proc writeRecord(c: var Code; m: Layout; lp: LayoutPlan; paired: bool; tag = "")
     template fp: FieldPlan = lp.fields[i]
     if not fp.writeActive: continue
     var includeIf = gate(fp.gate)
-    if lp.tagPrefix and fp.role == Discriminator: includeIf.add " and (typeof(ssWriter) is NamedFields)"
+    if lp.tagPrefix and fp.role == Discriminator: includeIf.add " and (typeof(ssWriter) is NamedSerializer)"
     if f.opts.predicate.hasMore:
       let pred = c.hook(f.opts.predicate, f.opts, "skipSerializeIf")
       let call = pred & "(" & c.access(m, f) & ")"
@@ -414,7 +423,7 @@ proc emitWriter(c: var Code; schema: Schema; plan: SchemaPlan; path: ForwardPath
   # by name and fails if a client imports the type without its constructors.
   # Guard every payload read with the exact branch declaring the field.
   let tagged = schema.opts.tagging.kind in {InternalTag, AdjacentTag}
-  if tagged: c.line(2, "requireNamed(ssWriter)")
+  if tagged: c.line(2, "requireNamedWriter(ssWriter)")
   c.line(2, "case ssObj")
   for index, m in schema.layouts:
     template lp: LayoutPlan = plan.layouts[index]
@@ -438,9 +447,9 @@ proc emitWriter(c: var Code; schema: Schema; plan: SchemaPlan; path: ForwardPath
 type Spelling = tuple[name: string, slot: FieldId]
 func compareNames(a, b: Spelling): int = cmp(a.name, b.name)
 
-func intTable(c: var Code; name: string; values: openArray[int]) =
+func planTable(c: var Code; name: string; values: openArray[int]) =
   var items: seq[string] = @[]
-  for x in values: items.add $x
+  for x in values: items.add "KeyPlanEntry(" & $x & ")"
   c.line(2, "const " & name & " = [" & items.join(", ") & "]")
 
 func plainIdentifier(key: string): bool =
@@ -477,71 +486,72 @@ proc emitKeyTable(c: var Code; lp: LayoutPlan): int =
   following.add "-1"
   c.line(2, "const ssOrder = [" & following.join(", ") & "]")
   c.line(2, "var ssExpected = spellingHint(" & order[FieldId(0)] & ")")
-  c.intTable("ssLookup", makePlan(names))
+  c.planTable("ssLookup", makePlan(names))
   result = entries.len
 
 proc emitKey(c: var Code; lp: LayoutPlan; spellings: int; canSkip: bool) =
   let count = lp.readCount
   let n = if lp.tagPrefix: "ssCount" else: $count
+  let names = if spellings != 0: "ssNames" else: "EmptyNames"
+  let expected = if spellings != 0: "ssExpected" else: "spellingHint(-1)"
+  let lookup = if spellings != 0: "ssLookup" else: "EmptyPlan"
+  let skipExpr = if canSkip: "typeof(ssReader) is Skippable" else: "false"
   c.line(4, "var ssSlot = -1")
   c.line(4, "var ssPath = \"\"")
+  c.line(4, "when typeof(ssReader) is NamedDeserializer:")
+  c.line(6, "when typeof(ssReader) is MatchedFields:")
+  c.line(8, "const ssCanSkip = " & skipExpr)
+  c.line(8, "case ssReader.nextMatchedField(RecordPosition(ssIndex), " & names & ", " & expected & ", " & lookup & ", ssCanSkip)")
+  c.line(8, "of MatchEnd(): break")
+  c.line(8, "of MatchSkipped():")
+  c.line(10, "when ssCanSkip:")
+  c.line(12, "inc ssIndex")
+  c.line(12, "continue")
+  c.line(10, "else:")
+  c.line(12, "reject(invalidValue, \"unexpected skipped field\")")
+  c.line(8, "of MatchUnknown(ssUnknown): ssPath = ssUnknown")
+  c.line(8, "of MatchHit(ssId):")
   if spellings != 0:
-    c.line(4, "when typeof(ssReader) is PlannedFields:")
-    c.line(6, "case ssReader.nextPlannedField(RecordPosition(ssIndex), ssNames, ssExpected, ssLookup, " & $canSkip & ")")
-    c.line(6, "of PlanEnd(): break")
-    c.line(6, "of PlanSkipped():")
-    if canSkip:
-      c.line(8, "inc ssIndex")
-      c.line(8, "continue")
-    else:
-      c.line(8, "reject(invalidValue, \"invalid schema key index\")")
-    c.line(6, "of PlanUnknown(ssUnknown): ssPath = ssUnknown")
-    c.line(6, "of PlanHit(ssId):")
-    c.line(8, "let ssMatch = checkedSpelling(ssId, " & $spellings & ")")
-    c.line(8, "ssSlot = ssSlots[ssMatch]")
-    c.line(8, "ssExpected = spellingHint(ssOrder[ssSlot])")
-    c.line(8, "ssPath = ssNames[ssMatch]")
-    c.line(4, "elif typeof(ssReader) is KnownFields:")
-    c.line(6, "case ssReader.nextKnownField(RecordPosition(ssIndex), ssNames)")
-    c.line(6, "of KnownEnd(): break")
-    c.line(6, "of KnownUnknown(ssUnknown): ssPath = ssUnknown")
-    c.line(6, "of KnownHit(ssId):")
-    c.line(8, "let ssMatch = checkedSpelling(ssId, " & $spellings & ")")
-    c.line(8, "ssSlot = ssSlots[ssMatch]")
-    c.line(8, "ssPath = ssNames[ssMatch]")
-    c.line(4, "else:")
-  c.indented(if spellings != 0: 2 else: 0):
-    c.line(4, "let ssKey = ssReader.nextField(RecordPosition(ssIndex), " & n & ")")
-    c.line(4, "case ssKey")
-    c.line(4, "of NoField(): break")
-    c.line(4, "of ByName(ssName):")
-    c.line(6, "ssPath = ssName")
-    if lp.fields.len != 0:
-      c.line(6, "case ssName")
-      for i, fp in lp.fields:
-        var names: seq[string] = @[]
-        for key in fp.inputs: names.add c.literal(key)
-        c.line(6, "of " & names.join(", ") & ": ssSlot = " & $i)
-      c.line(6, "else: discard")
-    c.line(4, "of ByIndex(ssPosition):")
-    if count == 0: c.line(6, "reject(unknownField, \"unexpected field index\")")
-    else:
-      c.line(6, "let ssNumber = position(ssPosition)")
-      if lp.tagPrefix:
-        c.line(6, "var ssOrdinal = ssNumber")
-        c.line(6, "when not (typeof(ssReader) is NamedFields):")
-        c.line(8, "if ssNumber < 0 or ssCount <= ssNumber: reject(unknownField, \"unknown field index\")")
-        c.line(8, "ssOrdinal = ssPositions[ssNumber]")
-        c.line(6, "case ssOrdinal")
-      else: c.line(6, "case ssNumber")
-      var index = 0
-      for i, fp in lp.fields:
-        if not fp.readActive: continue
-        c.line(6, "of " & $index & ":")
-        c.line(8, "ssSlot = " & $i)
-        c.line(8, "ssPath = " & c.literal(fp.canonicalKey))
-        inc index
-      c.line(6, "else: reject(unknownField, \"unknown field index\")")
+    c.line(10, "let ssMatch = checkedSpelling(ssId, " & $spellings & ")")
+    c.line(10, "ssSlot = ssSlots[ssMatch]")
+    c.line(10, "ssExpected = spellingHint(ssOrder[ssSlot])")
+    c.line(10, "ssPath = ssNames[ssMatch]")
+  else:
+    c.line(10, "discard checkedSpelling(ssId, 0)")
+  c.line(6, "else:")
+  c.line(8, "let ssKey = ssReader.nextField(RecordPosition(ssIndex), 0)")
+  c.line(8, "case ssKey")
+  c.line(8, "of NameEnd(): break")
+  c.line(8, "of ByName(ssName):")
+  c.line(10, "ssPath = ssName")
+  if lp.fields.len != 0:
+    c.line(10, "case ssName")
+    for i, fp in lp.fields:
+      var keyNames: seq[string] = @[]
+      for key in fp.inputs: keyNames.add c.literal(key)
+      c.line(10, "of " & keyNames.join(", ") & ": ssSlot = " & $i)
+    c.line(10, "else: discard")
+  c.line(4, "else:")
+  c.line(6, "let ssKey = ssReader.nextField(RecordPosition(ssIndex), " & n & ")")
+  c.line(6, "case ssKey")
+  c.line(6, "of IndexEnd(): break")
+  c.line(6, "of ByIndex(ssPosition):")
+  if count == 0: c.line(8, "reject(unknownField, \"unexpected field index\")")
+  else:
+    c.line(8, "let ssNumber = position(ssPosition)")
+    if lp.tagPrefix:
+      c.line(8, "if ssNumber < 0 or ssCount <= ssNumber: reject(unknownField, \"unknown field index\")")
+      c.line(8, "let ssOrdinal = ssPositions[ssNumber]")
+      c.line(8, "case ssOrdinal")
+    else: c.line(8, "case ssNumber")
+    var index = 0
+    for i, fp in lp.fields:
+      if not fp.readActive: continue
+      c.line(8, "of " & $index & ":")
+      c.line(10, "ssSlot = " & $i)
+      c.line(10, "ssPath = " & c.literal(fp.canonicalKey))
+      inc index
+    c.line(8, "else: reject(unknownField, \"unknown field index\")")
 
 func value(i: FieldId): string = "ssValue" & $i
 func seen(i: FieldId): string = "present(" & value(i) & ")"
@@ -581,7 +591,7 @@ proc readPrefix(c: var Code; m: Layout; lp: LayoutPlan) =
   # the payload. Prefix only the active selectors, in declaration order.
   let count = lp.readCount
   c.line(2, "var ssCount = " & $count)
-  c.line(2, "when not (typeof(ssReader) is NamedFields):")
+  c.line(2, "when typeof(ssReader) is PositionalDeserializer:")
   for i in 0 ..< m.gates: c.line(4, "var " & gate(GateId(i+1)) & " = false")
   for choice in m.choices:
     template f: Field = m.fields[choice.tag]
@@ -922,7 +932,7 @@ proc constructBatch(c: var Code; m: Layout; lp: LayoutPlan; model: string) =
   c.finish(m, lp, model, 2, fields, @[Shared], @[])
 
 proc readRecord(c: var Code; schema: Schema; m: Layout; lp: LayoutPlan; model: string) =
-  if lp.namedOnly: c.line(2, "requireNamed(ssReader)")
+  if lp.namedOnly: c.line(2, "requireNamedReader(ssReader)")
   for j, group in lp.groups:
     let typ = c.slot(m.fields[group[GroupOffset(0)]].decl.typ)
     # Do not let default(array) call client default(object) on a slot.
@@ -952,7 +962,7 @@ proc readRecord(c: var Code; schema: Schema; m: Layout; lp: LayoutPlan; model: s
   c.line(2, "ssReader.closeRecord()")
   if not lp.namedOnly:
     let expectedCount = if lp.tagPrefix: "ssCount" else: $lp.readCount
-    c.line(2, "when not (typeof(ssReader) is NamedFields):")
+    c.line(2, "when typeof(ssReader) is PositionalDeserializer:")
     c.line(4, "requireWidth(ssIndex, " & expectedCount & ")")
   case lp.construct
   of BatchConstruct: c.constructBatch(m, lp, model)
@@ -982,7 +992,7 @@ proc emitReader(c: var Code; schema: Schema; plan: SchemaPlan; path: ForwardPath
   let tag = c.literal(schema.opts.tag)
   let content = c.literal(schema.opts.content)
   if tagged:
-    c.line(2, "requireNamed(ssReader)")
+    c.line(2, "requireNamedReader(ssReader)")
     c.line(2, "case readTag(ssReader, " & tag & ", [" & names.join(", ") & "])")
   else: c.line(2, "case readVariant(ssReader, [" & names.join(", ") & "])")
   for index, m in schema.layouts:
@@ -1005,11 +1015,13 @@ proc generate*(dest: var NifBuilder; m: Schema; plan: SchemaPlan; writing: bool;
   code.locals[if writing: "ssWriter" else: "ssReader"] = adapter
   code.locals[if writing: "ssObj" else: "result"] = value
   if writing:
+    code.line(2, "checkWriteMode(typeof(ssWriter))")
     for opts in m.validators: code.validateValue(opts, "ssObj", 2)
     if plan.strategy == ConvertedNode:
       code.line(2, code.convertedOutput(m.opts, "ssObj", 2, true, plan.mode == PairedMode))
     else: code.emitWriter(m, plan, path)
   else:
+    code.line(2, "checkReadMode(typeof(ssReader))")
     if plan.strategy == ConvertedNode:
       code.line(2, "result = " & code.convertedInput(m.opts, true))
     else: code.emitReader(m, plan, path)

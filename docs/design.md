@@ -1,4 +1,4 @@
-# Sersir Protocol 3
+# Sersir Protocol 4
 
 A model overload reads or writes **one value**. An adapter owns syntax, cursor,
 framing, limits and storage. Generic calls resolve statically in Nimony. No
@@ -9,7 +9,7 @@ visitor hierarchy, format switch, global registry or compulsory allocation.
 See the [1.0 guide](release.md) for supported imports, ownership
 exceptions and wire compatibility.
 
-`SersirProtocolVersion` is the integer **3**. It versions the source contract,
+`SersirProtocolVersion` is the integer **4**. It versions the source contract,
 not the compiler, binary ABI, a package release or an encoded payload. Nothing
 inserts this number into messages. [Check the version](../src/sersir/protocol.nim)
 at adapter import, not just in tests. A type-only import can bring competing
@@ -20,8 +20,11 @@ keeps lookup on the value rather than reopening the name as a call.
 
 Within this version:
 
-- Keep the signatures and call order of the four base concepts, model
-  overloads, `FieldKey`, diagnostics and the complete-message boundary.
+- Keep the signatures and call order of the base concepts (`Serializer`,
+  `NamedSerializer`, `PositionalSerializer`, `Encoder`, `Deserializer`,
+  `NamedDeserializer`, `PositionalDeserializer`, `KindReader`, `Decoder`),
+  model overloads, `NamedField` / `PositionalField`, `MatchedField`,
+  diagnostics and the complete-message boundary.
 - Keep existing capability semantics. Add a capability only with an opt-in
   contract and an unchanged fallback for existing adapters. Do not silently
   reinterpret a method, change a path or add a required hook.
@@ -167,7 +170,7 @@ procedures beside the adapter type; use `raises: SerdeFailure` or a subset.
 | Scalar | `writeBool`, `writeInt(int64)`, `writeString` | `readBool`, `readInt`, `readString` |
 | `Opt[T]` | `writePresence(present)` then one child iff present | `readPresence()` then one child iff true |
 | Sequence | `beginSeq(count)`, `writeElement(i)` + child, `endSeq()` | `openSeq()` → count, `nextElement(i, count)` + child, `closeSeq()` |
-| Record | `beginRecord(count)`, `writeField(i, name)` + child, `endRecord()` | `openRecord()`, `nextField(i, count)` + child, `closeRecord()` |
+| Record | `recordMode -> NamedLayout` or `PositionalLayout`, `beginRecord(count)`, `writeField(i, name)` + child, `endRecord()` | `recordMode`, `openRecord()`, `nextField(i, count)` (`NamedField` / `PositionalField`) + child, `closeRecord()` |
 
 Write counts and record widths are `int`. Indices start at zero. Use
 `ElementPosition(i)` for sequences, `RecordPosition(i)` for fields (including
@@ -176,13 +179,14 @@ convert between domains. `openSeq` and `openMap` return `ContainerSize`:
 `ExactCount(length: n)` for a length prefix or `UnknownCount()` for a stream.
 Pass that size to `nextElement` or `nextKey` unchanged. The required `nextElement` and
 `nextField` operations consume framing, **never** the child.
-Return `false` or `NoField()` at end, including for empty containers. The
+Return `false`, `NameEnd()`, or `IndexEnd()` at end, including for empty containers. The
 caller probes once past the last child, then calls `close*` to validate the
 terminator. Never return a negative exact count. `exactSize(size)` rejects both
 negative and unknown sizes for readers requiring an exact count.
-Named records use `ByName`, not the caller's field count. Positional records
-use `ByIndex` and the active layout width. Never assume a count supplied by
-untrusted input is a safe allocation size.
+`NamedDeserializer` returns `NamedField` (`NameEnd()` / `ByName`) and ignores
+the caller's field count. `PositionalDeserializer` returns `PositionalField`
+(`IndexEnd()` / `ByIndex`) and validates the active layout width. Never assume
+a count supplied by untrusted input is a safe allocation size.
 
 Only complete messages require `Encoder[Output]` (`finishWrite(): Output`)
 or `Decoder` (`finishRead()` validates the tail). `encode` / `decode` return
@@ -216,61 +220,33 @@ Both children are ordinary values. Framing hooks never read or write a child.
 Indices count **pairs**, starting at zero. A named object key remains a string,
 even on adapters whose maps accept other types. See the [framing test](../tests/tmaps.nim).
 
-### Generated key dispatch
+### Generated key dispatch and optional accelerator
 
-Implement `nextKnownField` **only** on named readers. It receives the same
-index as `nextField` and a byte-sorted, unique `openArray[string]` of accepted
-spellings. Consume the key and separator once. Use `matchField(slice, names)`
-from `sersir/keys` or an equivalent lookup:
-
-- `KnownEnd()` ends the record.
-- `KnownHit(spelling: SpellingId(i))` indexes the sorted accepted names.
-  The generator checks bounds, maps aliases to one slot and preserves the
-  actual spelling for diagnostics. A skipped spelling bypasses `onUnknownKeys`.
-- `KnownUnknown(name: key)` carries an owned unknown name for diagnostics and hooks.
-
-No key borrow crosses a cursor mutation. Decoding an escaped name, handling
-an unknown name or building a dynamic map can still allocate. The portable
-fallback uses a generated string `case`. See [named fixtures](../tests/named.nim).
-
-### Optional schema plans
-
-For derived fields, including constructor, tag and content keys, the writer
-may implement `writeStaticField(index, key)` with a `static[string]` name.
-It must behave like `writeField` at that exact point, including failures.
-Only the name is static: a predicate or variant can change which key is
-first. Dynamic maps and manually written codecs still use their ordinary
-operations. No wire bytes are generated by Sersir.
-
-A named reader may implement `nextPlannedField(index, names, expected, plan,
-canSkip): PlanMatch` instead of `nextKnownField`. The arguments after
-`index` are the sorted `openArray[string]`, a `SpellingHint`,
-an opaque `openArray[int]` plan and a `bool`. The reader
+A named reader (`NamedDeserializer`) may implement a single optional
+accelerator, `nextMatchedField(index, names, expected, plan, canSkip): MatchedField`,
+alongside the required `nextField`. The arguments after `index` are the
+byte-sorted `openArray[string]` (empty for zero-field records), a `SpellingHint`,
+an opaque `openArray[KeyPlanEntry]` plan and a `bool` (`canSkip`). The reader
 must consume the same framing and charge the same budgets as `nextField`.
 Return one of:
 
-- `PlanHit(spelling: id)`. The generator checks the `SpellingId` before indexing.
-- `PlanEnd()` at the terminator, or `PlanUnknown(name: key)` with an owned
+- `MatchHit(spelling: id)`. The generator checks `SpellingId` bounds before
+  indexing, maps aliases to one slot and preserves the actual spelling for
+  diagnostics. Known skipped fields must still reach duplicate detection.
+- `MatchEnd()` at the terminator, or `MatchUnknown(name: key)` with an owned
   name and the value still unread.
-- Only if `canSkip`, `PlanSkipped()` after consuming an **unknown** key and
+- Only if `canSkip`, `MatchSkipped()` after consuming an **unknown** key and
   its complete value. Prepend the actual key if skipping the value fails.
-  The generator counts the item once. Strict schemas, unknown-key hooks and
-  internal tags never allow this shortcut. Known ignored fields must still
-  reach duplicate detection.
+  The generator counts the item once. Strict schemas, unknown-key hooks,
+  internal tags and non-skippable readers never set `canSkip`.
 
-If `expected.found`, `expected.id` is a spelling index for a
-possible next key consisting of ASCII letters, digits, dot, dash or underscore.
-Use it only after an exact wire comparison. A miss must work at the same
-cursor position. After any hit, even on an alias or after a skipped key,
-the hint resumes at the next slot in declaration order. Use
-`plannedIndex(key, names, plan)` from `sersir/keys` on the decoded bytes.
-It returns a `SpellingHint` with `found == false` on a miss.
-Treat `plan` as opaque: the plugin tries a length projection, then a bounded
-search for collision-free projections of the length and edge bytes. Hashing
-only selects a single candidate; full equality is mandatory. Limit the search
-to 512 spellings, 64 seeds per size and four slots per spelling. Fall back to
-linear matching up to eight names and binary search beyond that. This avoids
-per-schema code explosion and keeps work bounded even for long unknown keys.
+If `expected.found`, `expected.id` is a spelling index for a possible next key
+consisting of ASCII letters, digits, dot, dash or underscore. Use it only after
+an exact wire comparison. A miss must leave the cursor unchanged. Pass `names`
+and `plan` unmodified to `matchKey(key, names, plan)` from `sersir/keys`; the
+hashing algorithm remains internal to Sersir. No key borrow crosses a cursor
+mutation. For derived fields, a writer may also implement
+`writeStaticField(index, key)` with a `static[string]` name.
 
 ## Collections and streaming
 
@@ -279,7 +255,7 @@ per-schema code explosion and keeps work bounded even for long unknown keys.
   Reading these fixed products requires defaultable storage.
 - `import sersir/maps` adds `Table[K,V]` for `Keyable` keys with codecs.
   String keys prefer named records (`nextField` receives width zero until
-  `NoField`; paths use the actual key). Otherwise require native maps or
+  `NameEnd`; paths use the actual key). Otherwise require native maps or
   return `unsupportedValue`. Never stringify keys. Reject a duplicate after
   decoding its key, before reading its value. Native paths use `/i/key` and
   `/i/value`, not key representations. Table order is not canonical.

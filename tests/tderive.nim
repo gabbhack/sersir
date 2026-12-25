@@ -52,8 +52,6 @@ let encoded = must(encode(w, e))
 assert encoded == @[2'u8, 4, 2, 111, 107]
 var d = reader(encoded)
 assert must(decode(d, Event)) == e
-var unsupported = default(PackedWriter)
-assert rejected(encode(unsupported, u)).kind == unsupportedValue
 from nested import One
 var emptyWriter = default(PackedWriter)
 assert must(encode(emptyWriter, default(One))).len == 0

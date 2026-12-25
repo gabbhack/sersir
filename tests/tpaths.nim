@@ -52,7 +52,7 @@ proc takeNode(r: var TreeReader): Node {.raises: SerdeFailure.} =
   result = r.pending
   r.hasPending = false
 
-template namedFields*(r: TreeReader): bool = true
+func recordMode*(r: TreeReader): NamedLayout = NamedLayout()
 proc readBool*(r: var TreeReader): bool {.raises: SerdeFailure.} =
   let n = r.takeNode()
   if n.kind != nkBool: reject(wrongType, "expected bool")
@@ -84,10 +84,10 @@ proc openRecord*(r: var TreeReader) {.raises: SerdeFailure.} =
   let n = r.takeNode()
   if n.kind != nkRec: reject(wrongType, "expected record")
   r.stack.add Frame(node: n, pos: 0)
-proc nextField*(r: var TreeReader; index: RecordPosition; count: int): FieldKey =
+proc nextField*(r: var TreeReader; index: RecordPosition; count: int): NamedField =
   let top = r.stack.high
   let f = r.stack[top]
-  if f.pos >= f.node.keys.len: return NoField()
+  if f.pos >= f.node.keys.len: return NameEnd()
   let k = f.node.keys[f.pos]
   if f.pos < f.node.vals.len:
     r.pending = f.node.vals[f.pos]
@@ -100,7 +100,7 @@ proc closeRecord*(r: var TreeReader) = discard r.stack.pop()
 proc skipValue*(r: var TreeReader) {.raises: SerdeFailure.} = discard r.takeNode()
 proc finishRead*(r: var TreeReader) = discard
 
-template namedFields*(r: PlannedTreeReader): bool = true
+func recordMode*(r: PlannedTreeReader): NamedLayout = NamedLayout()
 proc readBool*(r: var PlannedTreeReader): bool {.raises: SerdeFailure.} = r.inner.readBool()
 proc readInt*(r: var PlannedTreeReader): int64 {.raises: SerdeFailure.} = r.inner.readInt()
 proc readString*(r: var PlannedTreeReader): string {.raises: SerdeFailure.} = r.inner.readString()
@@ -110,23 +110,22 @@ proc nextElement*(r: var PlannedTreeReader; index: ElementPosition; count: Conta
   r.inner.nextElement(index, count)
 proc closeSeq*(r: var PlannedTreeReader) = r.inner.closeSeq()
 proc openRecord*(r: var PlannedTreeReader) {.raises: SerdeFailure.} = r.inner.openRecord()
-proc nextField*(r: var PlannedTreeReader; index: RecordPosition; count: int): FieldKey =
+proc nextField*(r: var PlannedTreeReader; index: RecordPosition; count: int): NamedField =
   r.inner.nextField(index, count)
 proc closeRecord*(r: var PlannedTreeReader) = r.inner.closeRecord()
 proc skipValue*(r: var PlannedTreeReader) {.raises: SerdeFailure.} = r.inner.skipValue()
 proc finishRead*(r: var PlannedTreeReader) = r.inner.finishRead()
-proc nextPlannedField*(r: var PlannedTreeReader; index: RecordPosition; names: openArray[string];
-    expected: SpellingHint; plan: openArray[int]; canSkip: bool): PlanMatch {.raises: SerdeFailure.} =
+proc nextMatchedField*(r: var PlannedTreeReader; index: RecordPosition; names: openArray[string];
+    expected: SpellingHint; plan: openArray[KeyPlanEntry]; canSkip: bool): MatchedField {.raises: SerdeFailure.} =
   case r.inner.nextField(index, names.len)
-  of NoField(): return PlanEnd()
+  of NameEnd(): return MatchEnd()
   of ByName(key):
-    let m = plannedIndex(key, names, plan)
-    if m.found: return PlanHit(spelling: m.id)
+    let m = matchKey(key.toOpenArray(), names, plan)
+    if m.found: return MatchHit(spelling: m.id)
     if canSkip:
       atPath(key): r.inner.skipValue()
-      return PlanSkipped()
-    result = PlanUnknown(name: key)
-  of ByIndex(i): reject(invalidValue, "unexpected positional index")
+      return MatchSkipped()
+    result = MatchUnknown(name: key)
 
 template decodeTreeWith(d, T, hints: untyped): untyped {.untyped.} =
   block:
@@ -163,7 +162,7 @@ type
   PlainKeyWriter = object
     keys: seq[string]
 
-template namedFields*(w: PlainKeyWriter): bool = true
+func recordMode*(w: PlainKeyWriter): NamedLayout = NamedLayout()
 proc writeBool*(w: var PlainKeyWriter; v: bool) = discard
 proc writeInt*(w: var PlainKeyWriter; v: int64) = discard
 proc writeString*(w: var PlainKeyWriter; v: string) = discard

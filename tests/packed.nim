@@ -18,6 +18,9 @@ proc fromPackedBorrowed*[T: Deserializable[PackedReader]](data: openArray[byte];
   var d = reader(data)
   result = decodeBorrowed(data, d, T)
 
+func recordMode*(s: PackedWriter): PositionalLayout = PositionalLayout()
+func recordMode*(d: PackedReader): PositionalLayout = PositionalLayout()
+
 proc writeInt*(s: var PackedWriter; x: int64) {.raises: SerdeFailure.} =
   if x < 0 or x > 255: reject(outOfRange, "expected one byte")
   s.data.add byte(x)
@@ -82,9 +85,9 @@ proc nextElement*(d: var PackedReader; index: ElementPosition;
     count: ContainerSize): bool {.raises: SerdeFailure.} = int(index) < count.exactSize()
 proc closeSeq*(d: var PackedReader) = discard
 proc openRecord*(d: var PackedReader) = discard
-proc nextField*(d: var PackedReader; index: RecordPosition; count: int): FieldKey =
+proc nextField*(d: var PackedReader; index: RecordPosition; count: int): PositionalField =
   if int(index) < count: result = ByIndex(index: index)
-  else: result = NoField()
+  else: result = IndexEnd()
 proc closeRecord*(d: var PackedReader) = discard
 proc finishRead*(d: var PackedReader) {.raises: SerdeFailure.} =
   if d.pos != d.data.len: reject(trailingData, "unused bytes")

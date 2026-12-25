@@ -41,5 +41,3 @@ assert bad.kind == invalidValue and bad.path == "/0/channel" and bad.message == 
 let small = DecodeLimits(maxStringBytes: 1)
 let limited = rejected(fromPostcardBorrowed(wire, Reading[TextSpan], small))
 assert limited.kind == outOfRange and limited.path == "/label"
-assert rejected(toPostcard(Signal.Off())).kind == unsupportedValue
-assert rejected(fromPostcard([0'u8, 0], Signal)).kind == unsupportedValue
