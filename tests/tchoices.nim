@@ -57,7 +57,7 @@ proc unused(): int =
 type Multiple[T] {.deserialize.} = object
   case a {.deserializeWith: flag.}: bool
   of true: x {.renamed("a/b~").}: T
-  else: y {.aliases("old/~"), defaultValue: unused().}: int
+  else: y {.aliases("old/~"), defaultWith(unused).}: int
   case b {.deserializeWith: flag.}: bool
   of true: opt: Opt[T]
   else: discard

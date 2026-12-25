@@ -14,10 +14,11 @@ type
   NameStyle = enum
     Unchanged, CamelCase, CobolCase, KebabCase, PascalCase, PathCase, SnakeCase, PlainCase, TrainCase, UpperSnakeCase
   MissingKind* = enum
-    Required, ImplicitDefault, ExplicitDefault
+    Required, ImplicitDefault, ExplicitDefault, DefaultFactory
   MissingPolicy* = object
     case kind*: MissingKind
     of ExplicitDefault: expression*: NifCursor
+    of DefaultFactory: factory*: NifCursor
     else: discard
   UnknownKind* = enum
     IgnoreExtras, RejectExtras, ReportExtras
@@ -312,7 +313,7 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
         skip a
     let key = spelling(head)
     if key in ["serde", "serialize", "deserialize"]:
-      bad(p, "conflicting mode marker " & key & " on " & label &
+      bad(p, "duplicate owner marker " & key & " on " & label &
           "; use one of {.serde.}, {.serialize.}, or {.deserialize.}")
     if key == "serdeOptions":
       invalid(p, "duplicate owner marker " & key)
@@ -343,8 +344,8 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
           bad(p, key & " is write-only and not allowed in read-only schema " & label)
     let needsType = key in ["skipPrivate", "skipPrivateSerializing", "skipPrivateDeserializing",
                             "renameAll", "onUnknownKeys", "denyUnknownFields", "transparent", "tag", "content"]
-    if key notin ["defaultValue", "untagged", "validate", "fromWire", "tryFrom", "into", "tryInto"] and needsType !=
-        onType: invalid(p, "misplaced pragma " & key)
+    if key notin ["defaultValue", "defaultWith", "untagged", "validate", "fromWire", "tryFrom", "into", "tryInto"] and
+        needsType != onType: invalid(p, "misplaced pragma " & key)
     case key
     of "transparent", "flatten", "skipped", "included", "skipSerializing", "skipDeserializing", "untagged",
        "skipPrivate", "skipPrivateSerializing", "skipPrivateDeserializing", "denyUnknownFields":
@@ -404,8 +405,12 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
     of "denyUnknownFields": deny = true
     of "onUnknownKeys": report = arg(0)
     of "defaultValue":
+      if result.missing.kind != Required: invalid(p, "defaultValue conflicts with defaultWith")
       if args.len == 1: result.missing = MissingPolicy(kind: ExplicitDefault, expression: arg(0))
       else: result.missing = MissingPolicy(kind: ImplicitDefault)
+    of "defaultWith":
+      if result.missing.kind != Required: invalid(p, "defaultWith conflicts with defaultValue")
+      result.missing = MissingPolicy(kind: DefaultFactory, factory: arg(0))
     of "untagged":
       if not onType and nodes.len != 1: invalid(p, "untagged excludes other tag annotations")
       infer = true
@@ -524,6 +529,7 @@ proc specialize(opts: var Options; generic, instance: NifCursor) =
       tree.specialize(expr, parameters, instance)
       expr = snapshot(tree)
   if opts.missing.kind == ExplicitDefault: substitute(opts.missing.expression)
+  elif opts.missing.kind == DefaultFactory: substitute(opts.missing.factory)
   if opts.extras.kind == ReportExtras: substitute(opts.extras.callback)
   substitute(opts.writer)
   substitute(opts.reader)

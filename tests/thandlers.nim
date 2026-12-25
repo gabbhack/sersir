@@ -29,8 +29,9 @@ var input = reader([2'u8, 3])
 let pair = must(decode(input, Pair))
 assert pair.id == 1 and pair.other == 2
 
+func nextFallback(): int = int(fallback() + 1)
 type More {.serde.} = object
-  v {.defaultValue(int(fallback() + 1)).}: int
+  v {.defaultWith(nextFallback).}: int
 var none = script(@[], @[])
 assert must(decode(none, More)).v == 100
 

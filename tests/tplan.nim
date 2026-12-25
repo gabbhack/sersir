@@ -28,11 +28,11 @@ proc makeRight(): int =
 
 type
   FlatChild = object
-    leaf {.aliases("old_leaf"), defaultValue: makeRight().}: int
+    leaf {.aliases("old_leaf"), defaultWith(makeRight).}: int
 
   PlanModel {.serde(renameAll(SnakeCase)).} = object
     userId {.aliases("id", SnakeCase).}: int
-    leftVal {.defaultValue: makeLeft().}: int
+    leftVal {.defaultWith(makeLeft).}: int
     child {.flatten.}: FlatChild
     extra: int
 
@@ -143,15 +143,15 @@ proc nextDefault(): int =
 type
   FourFields {.serde.} = object
     f0: int
-    f1 {.defaultValue: nextDefault().}: int
+    f1 {.defaultWith(nextDefault).}: int
     f2: int
-    f3 {.defaultValue: nextDefault().}: int
+    f3 {.defaultWith(nextDefault).}: int
 
   FiveFields {.serde.} = object
     f0: int
-    f1 {.defaultValue: nextDefault().}: int
+    f1 {.defaultWith(nextDefault).}: int
     f2: int
-    f3 {.defaultValue: nextDefault().}: int
+    f3 {.defaultWith(nextDefault).}: int
     f4: int
 
   SevenScalars {.serde.} = object
@@ -164,12 +164,12 @@ type
 
   FifteenFields {.serde.} = object
     f0: int
-    f1 {.defaultValue: nextDefault().}: int
+    f1 {.defaultWith(nextDefault).}: int
     f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14: int
 
   SixteenFields {.serde.} = object
     f0: int
-    f1 {.defaultValue: nextDefault().}: int
+    f1 {.defaultWith(nextDefault).}: int
     f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15: int
 
 # Check automatic heuristic boundaries in plan dump.

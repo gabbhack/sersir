@@ -13,10 +13,10 @@ type
   Shift* = object
   Number* {.serde(transparent).} = object
     n* {.serializeWith(put), deserializeWith(get).}: int
-    cache* {.skipped, defaultValue: preset[9]().}: int
+    cache* {.skipped, defaultWith(preset[9]).}: int
   Head*[N: static[int]] {.serdeOptions(renameAll(SnakeCase)).} = object of RootObj
     userId* {.aliases("old", SnakeCase), deserWith(Shift).}: int
-    count* {.defaultValue: preset[N]().}: int
+    count* {.defaultWith(preset[N]).}: int
   Detail*[N: static[int]] {.serdeOptions(defaultValue(N)).} = object of Head[N]
     local {.included.}: int
     number* {.defaultValue.}: Number

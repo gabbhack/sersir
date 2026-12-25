@@ -111,10 +111,17 @@ template aliases*(names: varargs[typed]) {.pragma.}
 
 template defaultValue*(value: varargs[typed]) {.pragma.}
   ## Supply a default for a missing or excluded field.
-  ## A bare annotation uses `system.default(T)`. Arguments are expressions:
-  ## call a factory as `make[T]()` or `make()`. Field defaults override model
-  ## defaults. Never replaces an explicit null or malformed value. Without a
-  ## default, an absent `Opt` is `none`.
+  ## A bare annotation uses `system.default(T)`. With one argument, accepts a
+  ## literal, a named constant, or a simple enum member of a compatible type.
+  ## For computed values or factory calls, extract a zero-argument function and
+  ## use `defaultWith(make)`. Field defaults override model defaults and never
+  ## replace an explicit null or malformed value.
+
+template defaultWith*(factory: typed) {.pragma.}
+  ## Supply a missing or excluded field value by calling `factory()` once on restore.
+  ## Accepts a named zero-argument factory, optionally module-qualified and/or
+  ## specialized (for example `defaultWith(make)` or `defaultWith(m.make[T])`).
+  ## Mutually exclusive with `defaultValue`.
 
 template skipped*() {.pragma.}
   ## Never emit or load this field. Use its default on read.
@@ -172,6 +179,7 @@ template ssPlanDump*[T](model: typedesc[(T, )]; hints: static[string] = ""): str
 template ssHasMarker*(candidate: typed; marker: untyped): bool {.plugin: "derivecodec".}
 template ssCheckBinding*(owner, label: static[string]; candidate: typed; head: varargs[typed])
     {.plugin: "derivecodec".}
+template ssCheckConst*[T](value: static[T]) = discard
 template ssBindExpr*(client: static[string]; body: untyped; names: typed; receivers: varargs[typed])
     {.plugin: "derivecodec".}
 template ssRegister*(op: static[string]; models: varargs[typed]) {.plugin: "derivecodec".}

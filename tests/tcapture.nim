@@ -9,19 +9,20 @@ const
   ssAdapter = 30
   ssNif12 = 4
   ssWriter = 2
+  ssSum = ssType + ssAdapter + ssNif12 + ssWriter
 
-func take(v: array[1, int]): int = v[0]
-func take(v: array[1, string]): int =
-  if v[0] == "owner": 42 else: 0
+func takeSlots(): int = ssSlots[0]
+func takeNames(): int =
+  if ssNames[0] == "owner": 42 else: 0
 
 type
   BySlot {.deserialize.} = object
-    n {.defaultValue: take(ssSlots).}: int
+    n {.defaultWith(takeSlots).}: int
   ByKey = object
-    n {.defaultValue: take(ssNames).}: int
+    n {.defaultWith(takeNames).}: int
   Parameters {.deserialize.} = object
     n {.defaultValue: ssReader.}: int
-    m {.defaultValue: ssType + ssAdapter + ssNif12 + ssWriter.}: int
+    m {.defaultValue: ssSum.}: int
 
 deriveDeserialize(ByKey)
 var r = script(@[], @[])

@@ -25,11 +25,12 @@ inc counter
 same(counter, 2)
 same(ord(1 == 2), 1)
 same(system(0), 72)
+proc localDefaultInt(): int = default(int)
 type
   Local {.serde.} = object
-    a {.defaultValue: default(int).}: int
+    a {.defaultWith(localDefaultInt).}: int
   Explicit[T] = object
-    a {.defaultValue: default(int).}: int
+    a {.defaultWith(localDefaultInt).}: int
 deriveSerde(Explicit)
 var empty = script(@[], @[])
 same(must(decode(empty, Local)).a, 15)
