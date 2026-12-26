@@ -8,11 +8,11 @@ var
   perfect {.threadvar.}: int
   fallback {.threadvar.}: int
 
-proc nextPlannedField*(d: var Named; index: RecordPosition; names: openArray[string]; expected: SpellingHint;
-    plan: openArray[int]; canSkip: bool): PlanMatch {.raises: SerdeFailure.} =
+proc nextMatchedField*(d: var Named; index: RecordPosition; names: openArray[string]; expected: SpellingHint;
+    plan: openArray[KeyPlanEntry]; canSkip: bool): MatchedField {.raises: SerdeFailure.} =
   inc planned
   for i, name in names:
-    let match = plannedIndex(name, names, plan)
+    let match = matchKey(name, names, plan)
     assert match.found and int(match.id) == i
   if names.len == 16:
     assert plan.len > 1
@@ -21,22 +21,21 @@ proc nextPlannedField*(d: var Named; index: RecordPosition; names: openArray[str
     assert plan.len == 1
     inc fallback
   case d.nextField(index, names.len)
-  of NoField(): return PlanEnd()
+  of NameEnd(): return MatchEnd()
   of ByName(key):
     if key == "extra": assert expected.found and names[int(expected.id)] == "extra"
-    if key == "past": return PlanHit(spelling: SpellingId(names.len))
-    if key == "negative": return PlanHit(spelling: SpellingId(-4))
-    if key == "illegal": return PlanSkipped()
+    if key == "past": return MatchHit(spelling: SpellingId(names.len))
+    if key == "negative": return MatchHit(spelling: SpellingId(-4))
+    if key == "illegal": return MatchSkipped()
     if key == "expected":
       assert int(index) == 0 and expected.found and names[int(expected.id)] == "id"
-      return PlanHit(spelling: expected.id)
-    let match = plannedIndex(key, names, plan)
-    if match.found: return PlanHit(spelling: match.id)
+      return MatchHit(spelling: expected.id)
+    let match = matchKey(key, names, plan)
+    if match.found: return MatchHit(spelling: match.id)
     if canSkip:
       atPath(key): d.skipValue()
-      return PlanSkipped()
-    result = PlanUnknown(name: key)
-  else: panic "unexpected ordinal"
+      return MatchSkipped()
+    result = MatchUnknown(name: key)
 
 template writeStaticField*(w: var KeyWriter; index: RecordPosition; key: static[string]) {.untyped.} =
   const spelling = key
@@ -46,17 +45,20 @@ template writeStaticField*(w: var KeyWriter; index: RecordPosition; key: static[
 func zero(x: int): bool = x == 0
 
 type
-  Row {.serde.} = object
+  Row {.deserialize.} = object
     id {.aliases("old/~").}: int
-    extra {.skipSerializeIf(zero), defaultValue: 0.}: int
-  Conditional {.serde.} = object
+    extra {.defaultValue: 0.}: int
+  RowOut {.serialize.} = object
+    id: int
+    extra {.skipSerializeIf(zero).}: int
+  Conditional {.serialize.} = object
     first {.skipSerializeIf(zero).}: int
     required: int
   External {.serde.} = object
     case
     of First: id: int
     of Empty: discard
-  Internal {.serde(tag("type")).} = object
+  Internal {.serialize(tag("type")).} = object
     case
     of Second: id: int
     of Omitted: extra {.skipSerializeIf(zero).}: int
@@ -83,7 +85,7 @@ template checkKeys(value, expected: untyped) {.untyped.} =
     let keys = must(encode(output, value))
     assert keys == expected and emitted == keys.len
 
-checkKeys(Row(id: 1), @["id"])
+checkKeys(RowOut(id: 1), @["id"])
 checkKeys(Conditional(required: 2), @["required"])
 checkKeys(Conditional(first: 1, required: 2), @["first", "required"])
 checkKeys(First(id: 1), @["First", "id"])

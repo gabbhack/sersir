@@ -16,10 +16,9 @@ try:
   assert m.picked.get(0) == 1 and m.positional.get(0) == 1
 except SerdeFailure as failure: panic diagnostic(failure).message
 
-type Child = object of Base[bool]
+type Child {.deserialize.} = object of Base[bool]
   own {.defaultValue.}: bool
 
-deriveDeserialize(Child)
 try:
   let m = decode(empty, Child)
   assert not m.inherited and not m.specialized and not m.own

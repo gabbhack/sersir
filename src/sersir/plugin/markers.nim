@@ -1,6 +1,7 @@
 {.feature: "staticContracts".}
-## Use these pragmas through `import sersir`. Type options go inside one
-## marker on Nimony 0.6.5. Field pragmas can be combined independently.
+## Use these pragmas through `import sersir`. Declare one grouped owner marker
+## (`{.serde(...).}`, `{.serialize(...).}`, or `{.deserialize(...).}`) on the
+## type declaration. Field pragmas can be combined independently.
 ##
 ## Named readers skip unknown keys by default. Fields are required unless
 ## optional, excluded or defaulted. Repeating a known key, even via an alias
@@ -22,18 +23,14 @@ template serde*(options: varargs[typed]) {.pragma.}
   ## for an adjacent payload. Both require the tag first. Positional adapters
   ## use the zero-based constructor index and reject named-only layouts.
 
+# Keep zero-parameter signatures so these pragmas never shadow the 2-argument
+# `serialize(s, x)` / `deserialize(d, T)` codec procedures in call position;
+# Nimony still accepts grouped options in pragma position (`{.serialize(...).}`).
 template serialize*() {.pragma.}
   ## Generate only the writer for this model.
 
 template deserialize*() {.pragma.}
   ## Generate only the reader for this model.
-
-# Type options for explicit registration. Use one grouped pragma when a type
-# needs several options: Nimony 0.6.5 drops subsequent custom type pragmas.
-template serdeOptions*(options: varargs[typed]) {.pragma.}
-  ## Group type options without registering a codec.
-  ## Use with `deriveSerde`, `deriveSerialize` or `deriveDeserialize` after the
-  ## declaration.
 
 template transparent*() {.pragma.}
   ## Forward the only participating field without a wrapper.
@@ -60,9 +57,10 @@ template denyUnknownFields*() {.pragma.}
   ## Explicitly skipped fields are known. Do not combine with `onUnknownKeys`.
 
 template onUnknownKeys*(hook: typed) {.pragma.}
-  ## Call `hook(modelName, key)` before skipping each unknown value.
-  ## The model name is static, the key is a string. Return to skip or call
-  ## `reject` to fail. Skipping requires adapter support for `skipValue`.
+  ## Call `hook(key)` once before skipping each unknown value.
+  ## `key` is a runtime string; no model or compiler type name is passed.
+  ## Return to skip or call `reject` to fail without consuming the value.
+  ## Skipping requires adapter support for `skipValue`.
 
 # Field and model operations.
 template validate*(hook: typed) {.pragma.}
@@ -71,26 +69,27 @@ template validate*(hook: typed) {.pragma.}
   ## (including defaults) before the model. Writers check the model before
   ## emitted fields.
 
-template fromWire*(wire, hook: typed) {.pragma.}
-  ## Read a `wire` value and convert it with non-raising `hook(value)`.
-  ## Missing fields use model-typed defaults without conversion. Keep
-  ## conversions acyclic.
+template with*(codec: typed) {.pragma.}
+  ## Use explicit codec tag `C` for a field or whole model.
+  ## Calls `serialize(s, x, C)` on write and `deserialize(d, T, C): T` on read,
+  ## where the third argument is `typedesc[C]`.
 
-template tryFrom*(wire, hook: typed) {.pragma.}
-  ## Like `fromWire`, but the conversion can raise `SerdeFailure`.
-
-template into*(hook: typed) {.pragma.}
-  ## Write the result of non-raising `hook(value)` instead of the model or field.
-  ## Do not combine with another write codec for the same value.
-
-template tryInto*(hook: typed) {.pragma.}
-  ## Like `into`, but the projection can raise `SerdeFailure`.
+template via*(wire: typed) {.pragma.}
+  ## Convert a field or whole model through wire representation `W`.
+  ## Calls `toWire(x, W): W` before writing and `fromWire(w, T): T` after reading,
+  ## where the second argument is `typedesc`. Only the active direction is required.
 
 # Field annotations. defaultValue and untagged also apply to types.
 template flatten*() {.pragma.}
-  ## Insert a value record's fields into the parent in declaration order.
-  ## No wrapper key or path segment is added. Only the parent handles unknown
-  ## keys. Do not combine with other annotations on this field.
+  ## Insert a `flattenable` value record's fields into the parent in declaration
+  ## order. No wrapper key or path segment is added. Only the parent handles
+  ## unknown keys. Do not combine with other annotations on this field.
+
+template flattenable*() {.pragma.}
+  ## Opt a value record into structural export via `flatten`.
+  ## Only the declaring owner can grant `flattenable`. Exported leaves keep
+  ## their owner's naming, privacy, defaults, hooks and field validators;
+  ## unknown-key policies, whole conversions and model validators are excluded.
 
 template renamed*(name: typed) {.pragma.}
   ## Override both wire names with a string literal or naming style.
@@ -101,24 +100,39 @@ template renameSerialize*(name: typed) {.pragma.}
   ## output.
 
 template renameDeserialize*(name: typed) {.pragma.}
-  ## Override only the accepted name. Mutually exclusive with `aliases`.
+  ## Override only the accepted canonical name.
 
 template aliases*(names: varargs[typed]) {.pragma.}
-  ## Accept the declared name and all listed literals or styles.
-  ## This replaces only the read side of `renameAll`: include the output style
-  ## explicitly for round trips. Do not combine with `renamed` or
-  ## `renameDeserialize`.
+  ## Add exact accepted input spellings alongside the canonical name.
+  ## Does not replace `renameAll` or implicitly add the original field name.
+  ## Can be combined with `renamed` or `renameDeserialize`.
 
 template defaultValue*(value: varargs[typed]) {.pragma.}
   ## Supply a default for a missing or excluded field.
-  ## A bare annotation uses `system.default(T)`. Arguments are expressions:
-  ## call a factory as `make[T]()` or `make()`. Field defaults override model
-  ## defaults. Never replaces an explicit null or malformed value. Without a
-  ## default, an absent `Opt` is `none`.
+  ## A bare annotation uses `system.default(T)`. With one argument, accepts a
+  ## literal, a named constant, or a simple enum member of a compatible type.
+  ## For computed values or factory calls, extract a zero-argument function and
+  ## use `defaultWith(make)`. Field defaults override model defaults and never
+  ## replace an explicit null or malformed value.
+
+template defaultWith*(factory: typed) {.pragma.}
+  ## Supply a missing or excluded field value by calling `factory()` once on restore.
+  ## Accepts a named zero-argument factory, optionally module-qualified and/or
+  ## specialized (for example `defaultWith(make)` or `defaultWith(m.make[T])`).
+  ## Mutually exclusive with `defaultValue`.
+
+template omitNone*() {.pragma.}
+  ## Omit an outer `none` value on named writes and restore outer `none` when
+  ## the key is missing on named reads. Applies only to normal `Opt[T]` fields.
+  ## Not supported on positional layouts or combined with defaults/skips.
 
 template skipped*() {.pragma.}
   ## Never emit or load this field. Use its default on read.
   ## Symmetric exclusion removes the slot from a positional record too.
+
+template included*() {.pragma.}
+  ## Explicitly include an unexported field in the schema on a public boundary.
+  ## Applies only to private fields and cannot be combined with skip annotations.
 
 template skipSerializing*() {.pragma.}
   ## Never emit this field. Read it normally.
@@ -130,19 +144,6 @@ template skipSerializeIf*(predicate: typed) {.pragma.}
   ## Omit a named field when `predicate(value)` is true.
   ## Evaluated once per active field. Provide a read default when omission
   ## should be accepted.
-
-template serializeWith*(writer: typed) {.pragma.}
-  ## Call `writer(value, adapter)` to write one field value.
-
-template deserializeWith*(reader: typed) {.pragma.}
-  ## Call `reader(adapter)`; pass an explicit specialization if needed.
-  ## An explicit specialization receives no additional type arguments.
-
-template deserWith*(codec: typed) {.pragma.}
-  ## Use one codec for both directions.
-  ## Select `serialize(codec, value, adapter)` and `deserialize(codec, adapter)`
-  ## in the model module. Export both operations and the codec type for use
-  ## across modules. Do not combine with directional hooks.
 
 template untagged*() {.pragma.}
   ## Infer a branch from disjoint keys instead of writing a tag.
@@ -161,9 +162,17 @@ template ssWriteBody*[T, A](model: typedesc[(T, )]; site: static[string]; contex
 template ssReadBody*[T, A](model: typedesc[(T, )]; site: static[string]; context: typedesc[CodecSite[T]];
     operands: (A, T); adapterType: typedesc[(A, )])
     {.plugin: "derivecodec".}
+template ssReadBodyWith*[T, A](model: typedesc[(T, )]; site: static[string]; hints: static[string];
+    context: typedesc[CodecSite[T]]; operands: (A, T); adapterType: typedesc[(A, )])
+    {.plugin: "derivecodec".}
+template ssPlanDump*[T](model: typedesc[(T, )]; hints: static[string] = ""): string {.plugin: "derivecodec".}
 template ssHasMarker*(candidate: typed; marker: untyped): bool {.plugin: "derivecodec".}
+template ssCheckViaCycle*[W](wire: typedesc[(W, )]; label, client, direction, visited: static[string];
+    sawVia: static[bool]) {.plugin: "derivecodec".}
+template ssCheckVia*[W](wire: typedesc[(W, )]; label, path, rootName, client, direction,
+    visited: static[string]; checkPair, publicBoundary: static[bool]) {.plugin: "derivecodec".}
 template ssCheckBinding*(owner, label: static[string]; candidate: typed; head: varargs[typed])
     {.plugin: "derivecodec".}
+template ssCheckConst*[T](value: static[T]) = discard
 template ssBindExpr*(client: static[string]; body: untyped; names: typed; receivers: varargs[typed])
     {.plugin: "derivecodec".}
-template ssRegister*(op: static[string]; models: varargs[typed]) {.plugin: "derivecodec".}

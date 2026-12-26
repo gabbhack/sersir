@@ -15,9 +15,9 @@
 ## | `empty` | `seq[int]` | empty |
 {.feature: "staticContracts".}
 import std/[assertions, opt, tables]
-import sersir, sersir/maps
+import sersir, sersir/[maps, keys]
 export sersir, maps
-from sersir/fields import NamedFields, KnownFields
+from sersir/fields import MatchedFields, Skippable
 
 # Do not hide checks behind `assert`: even -d:noAssertions must run the suite.
 proc fail(test, message: string) {.noreturn.} =
@@ -46,16 +46,14 @@ template failure(test, call, expected: untyped; location = ""; exactPath = true)
     if e.message.len == 0: fail(test, "empty diagnostic")
 
 type
-  Sample = object
-    ok: bool
-    text: string
-    items: seq[Opt[int]]
-    empty: seq[int]
+  Sample {.serde.} = object
+    ok {.included.}: bool
+    text {.included.}: string
+    items {.included.}: seq[Opt[int]]
+    empty {.included.}: seq[int]
   Refusal = object
     marker: bool = false
   Framing = object
-
-deriveSerde(Sample)
 
 func sampleValue(): Sample =
   Sample(ok: true, text: "A\n", items: @[some(7), none[int](), some(11)], empty: @[])
@@ -71,50 +69,55 @@ template checkWriter*(write, expected: untyped) =
 
 # Check framing directly. Inverse codecs alone could agree on the wrong counts,
 # skip a child together or silently treat an invalid negative count as unknown.
-proc field(key: FieldKey; index: int; name: string; named: bool) {.raises: SerdeFailure.} =
-  case key
-  of NoField(): reject(missingField, name)
-  of ByName(k):
-    if not named: reject(invalidValue, "unexpected named field")
-    if k != name: reject(invalidValue, "expected field " & name)
-  of ByIndex(i):
-    if named: reject(invalidValue, "unexpected positional field")
-    if int(i) != index: reject(invalidValue, "incorrect field index")
-
-proc framing[D: Deserializer](d: var D; named: bool): Framing {.raises: SerdeFailure.} =
-  # Only pass library data to the oracle, never the adapter itself.
-  const names = ["ok", "text", "items", "empty"]
+proc framingField[D: Deserializer](d: var D; index: int) {.raises: SerdeFailure.} =
   const expected = [7, 0, 11]
+  case index
+  of 0:
+    if not d.readBool(): reject(invalidValue, "expected true")
+  of 1:
+    if d.readString() != "A\n": reject(invalidValue, "incorrect text")
+  else:
+    let size = if index == 2: expected.len else: 0
+    let n = d.openSeq()
+    case n
+    of UnknownCount(): discard
+    of ExactCount(actual):
+      if actual != size: reject(invalidValue, "incorrect element count")
+    for i in 0 ..< size:
+      if not d.nextElement(ElementPosition(i), n): reject(invalidValue, "early end of sequence")
+      let x = deserialize(d, Opt[int])
+      if expected[i] == 0:
+        if x.isSome: reject(invalidValue, "expected absent value")
+      elif x.get(0) != expected[i]: reject(invalidValue, "incorrect present value")
+    if d.nextElement(ElementPosition(size), n): reject(invalidValue, "extra element")
+    d.closeSeq()
+
+proc deserialize*[D: NamedDeserializer](d: var D; t: typedesc[Framing]): Framing {.raises: SerdeFailure.} =
+  const names = ["ok", "text", "items", "empty"]
   d.openRecord()
   for index, name in names:
-    field(d.nextField(RecordPosition(index), 4), index, name, named)
-    case index
-    of 0:
-      if not d.readBool(): reject(invalidValue, "expected true")
-    of 1:
-      if d.readString() != "A\n": reject(invalidValue, "incorrect text")
-    else:
-      let size = if index == 2: expected.len else: 0
-      let n = d.openSeq()
-      case n
-      of UnknownCount(): discard
-      of ExactCount(actual):
-        if actual != size: reject(invalidValue, "incorrect element count")
-      for i in 0 ..< size:
-        if not d.nextElement(ElementPosition(i), n): reject(invalidValue, "early end of sequence")
-        let x = deserialize(d, Opt[int])
-        if expected[i] == 0:
-          if x.isSome: reject(invalidValue, "expected absent value")
-        elif x.get(0) != expected[i]: reject(invalidValue, "incorrect present value")
-      if d.nextElement(ElementPosition(size), n): reject(invalidValue, "extra element")
-      d.closeSeq()
+    case d.nextField(RecordPosition(index), 4)
+    of NameEnd(): reject(missingField, name)
+    of ByName(k):
+      if k != name: reject(invalidValue, "expected field " & name)
+    framingField(d, index)
   case d.nextField(RecordPosition(4), 4)
-  of NoField(): d.closeRecord()
-  else: reject(invalidValue, "extra field")
+  of NameEnd(): d.closeRecord()
+  of ByName(k): reject(invalidValue, "extra field " & k)
   result = Framing()
 
-proc deserialize*[D: Deserializer](d: var D; t: typedesc[Framing]): Framing {.raises: SerdeFailure.} =
-  result = framing(d, D is NamedFields)
+proc deserialize*[D: PositionalDeserializer](d: var D; t: typedesc[Framing]): Framing {.raises: SerdeFailure.} =
+  d.openRecord()
+  for index in 0 ..< 4:
+    case d.nextField(RecordPosition(index), 4)
+    of IndexEnd(): reject(missingField, "missing positional field")
+    of ByIndex(i):
+      if int(i) != index: reject(invalidValue, "incorrect field index")
+    framingField(d, index)
+  case d.nextField(RecordPosition(4), 4)
+  of IndexEnd(): d.closeRecord()
+  of ByIndex(i): reject(invalidValue, "extra field")
+  result = Framing()
 
 template checkReader*(read, sample, truncated, trailing, overflow: untyped) =
   ## Check the baseline framing and three independent inputs.
@@ -143,17 +146,29 @@ template checkRoundTrips*(write, read: untyped) =
 
 # Opt-in profiles. Keep write and read checks independent wherever possible.
 type
-  Registered = object
-    a: int
   Marked {.serde.} = object
-    a: int
-  Pair {.denyUnknownFields.} = object
-    a, b: int
+    a {.included.}: int
+  Pair {.serde(denyUnknownFields).} = object
+    a {.included.}: int
+    b {.included.}: int
   Lookup = object
+  LookupSkip = object
   AfterSkip = object
   MapProbe = object
-
-deriveSerde(Pair, Registered)
+  KindNull = object
+  KindBool = object
+  KindNumber = object
+  KindString = object
+  KindArray = object
+  KindObject = object
+  KindBytes = object
+  KindExtension = object
+  KindEof = object
+  KindSkip = object
+  KindRecipient = object
+    case
+    of ChatNumber: number: int64
+    of Channel: username: string
 
 template checkNamedReader*(read, reordered, duplicate, missing, unknown: untyped) =
   ## Supply `{b:2, a:1}`, `{a:1, a:2}`, `{a:1}` and `{"a/~":1}` in order.
@@ -165,56 +180,79 @@ template checkNamedReader*(read, reordered, duplicate, missing, unknown: untyped
     failure("names/missing", read(missing, Pair), missingField, "/b")
     failure("names/unknown", read(unknown, Pair), unknownField, "/a~1~0")
 
-proc deserialize*[D: Deserializer and KnownFields](d: var D; t: typedesc[Lookup]): Lookup {.raises: SerdeFailure.} =
+proc deserialize*[D: MatchedFields](d: var D; t: typedesc[Lookup]): Lookup {.raises: SerdeFailure.} =
   # The first incoming key is the second spelling. Neither numbering is the
-  # model's field ordinal. The second key is absent from the lookup table.
+  # model's field ordinal. The second key is absent from the lookup table and
+  # must not be skipped when `canSkip` is false.
   const names = ["a", "b", "z"]
   d.openRecord()
-  case d.nextKnownField(RecordPosition(0), names)
-  of KnownHit(i):
-    if int(i) != 1 or d.readInt() != 2: reject(invalidValue, "expected spelling 1: 2")
+  case d.nextMatchedField(RecordPosition(0), names, spellingHint(0), EmptyPlan, false)
+  of MatchHit(i):
+    if checkedSpelling(i, names.len) != 1 or d.readInt() != 2: reject(invalidValue, "expected spelling 1: 2")
   else: reject(invalidValue, "expected spelling index")
-  case d.nextKnownField(RecordPosition(1), names)
-  of KnownUnknown(key):
+  case d.nextMatchedField(RecordPosition(1), names, spellingHint(2), EmptyPlan, false)
+  of MatchUnknown(key):
     if key != "a/~" or d.readInt() != 1: reject(invalidValue, "lost unknown key or value")
+  of MatchSkipped(): reject(invalidValue, "skipped when canSkip was false")
   else: reject(invalidValue, "expected unknown spelling")
-  case d.nextKnownField(RecordPosition(2), names)
-  of KnownEnd(): d.closeRecord()
+  case d.nextMatchedField(RecordPosition(2), names, spellingHint(-1), EmptyPlan, false)
+  of MatchEnd(): d.closeRecord()
   else: reject(invalidValue, "extra field after lookup")
   result = Lookup()
 
+proc deserialize*[D: MatchedFields and Skippable](d: var D; t: typedesc[
+    LookupSkip]): LookupSkip {.raises: SerdeFailure.} =
+  # Verify early skip consumes exactly one unknown value and leaves the next field intact.
+  const names = ["a"]
+  d.openRecord()
+  case d.nextMatchedField(RecordPosition(0), names, spellingHint(0), EmptyPlan, true)
+  of MatchSkipped(): discard
+  of MatchUnknown(key):
+    if key != "extra": reject(invalidValue, "expected extra")
+    d.skipValue()
+  else: reject(invalidValue, "expected unknown or skipped field")
+  case d.nextMatchedField(RecordPosition(1), names, spellingHint(0), EmptyPlan, true)
+  of MatchHit(i):
+    if checkedSpelling(i, names.len) != 0 or d.readInt() != 1: reject(invalidValue, "lost field after early skip")
+  else: reject(invalidValue, "expected a: 1 after early skip")
+  case d.nextMatchedField(RecordPosition(2), names, spellingHint(-1), EmptyPlan, true)
+  of MatchEnd(): d.closeRecord()
+  else: reject(invalidValue, "extra field after early skip")
+  result = LookupSkip()
+
 template checkFieldLookup*(read, input: untyped) =
-  ## For the optional nextKnownField fast path only. Read {b: 2, "a/~": 1}.
+  ## For the optional `nextMatchedField` fast path only. Read `{b: 2, "a/~": 1}`.
   discard success("names/lookup", read(input, Lookup))
 
-type Skippable = concept of Deserializer
-  proc skipValue(d: var Self) {.raises: SerdeFailure.}
+template checkFieldSkip*(read, nested: untyped) =
+  ## Check `nextMatchedField` with `canSkip = true` on `{extra: <nested>, a: 1}`.
+  discard success("names/lookupSkip", read(nested, LookupSkip))
 
-proc deserialize*[D: Skippable](d: var D; t: typedesc[AfterSkip]): AfterSkip {.raises: SerdeFailure.} =
+proc deserialize*[D: NamedDeserializer and Skippable](d: var D; t: typedesc[
+    AfterSkip]): AfterSkip {.raises: SerdeFailure.} =
   d.openRecord()
   # The width is the number of known fields, not the incoming field count.
   case d.nextField(RecordPosition(0), 1)
   of ByName(key):
     if key != "extra": reject(invalidValue, "expected extra")
     d.skipValue()
-  else: reject(invalidValue, "expected a named field")
+  of NameEnd(): reject(invalidValue, "expected a named field")
   case d.nextField(RecordPosition(1), 1)
   of ByName(key):
     if key != "a" or d.readInt() != 1: reject(invalidValue, "expected a: 1 after skip")
-  else: reject(invalidValue, "lost field after skip")
+  of NameEnd(): reject(invalidValue, "lost field after skip")
   case d.nextField(RecordPosition(2), 1)
-  of NoField(): d.closeRecord()
-  else: reject(invalidValue, "extra field after skip")
+  of NameEnd(): d.closeRecord()
+  of ByName(key): reject(invalidValue, "extra field after skip: " & key)
   result = AfterSkip()
 
 template checkSkip*(read, nested: untyped) =
-  ## Check that both registration forms skip one unknown child.
+  ## Check that both manual and marked decoders skip one unknown child.
   ## Supply `{extra: <nested child>, a:1}`. The following field must be intact.
   discard success("names/skip", read(nested, AfterSkip))
   block:
-    let registered: Registered = success("names/registered", read(nested, Registered))
     let marked: Marked = success("names/marked", read(nested, Marked))
-    if registered.a != 1 or marked.a != 1: fail("names/skip", "lost field after unknown child")
+    if marked.a != 1: fail("names/skip", "lost field after unknown child")
 
 template checkMapWriter*(write, expected: untyped) =
   ## Compare the native map containing only integer key `5` and value `[1, 2]`.
@@ -263,3 +301,129 @@ template checkNumbers*(write, read: untyped) =
     failure("numbers/negative", read(negative, uint8), outOfRange)
     let large = success("numbers/large", useWrite(write, high(uint64)))
     failure("numbers/large", read(large, int64), outOfRange)
+
+proc peekTwice[D: KindReader](d: var D; expected: ValueKind) {.raises: SerdeFailure.} =
+  let first = d.peekKind()
+  let second = d.peekKind()
+  if first != second: reject(invalidValue, "non-idempotent peekKind")
+  if first != expected: reject(wrongType, "unexpected peekKind")
+
+proc deserialize*[D: KindReader](d: var D; t: typedesc[KindNull]): KindNull {.raises: SerdeFailure.} =
+  d.peekTwice(vkNull)
+  if d.readPresence(): reject(invalidValue, "expected null after vkNull")
+  result = KindNull()
+
+proc deserialize*[D: KindReader](d: var D; t: typedesc[KindBool]): KindBool {.raises: SerdeFailure.} =
+  d.peekTwice(vkBool)
+  if not d.readBool(): reject(invalidValue, "expected true after vkBool")
+  result = KindBool()
+
+proc deserialize*[D: KindReader](d: var D; t: typedesc[KindNumber]): KindNumber {.raises: SerdeFailure.} =
+  d.peekTwice(vkNumber)
+  if d.readInt() != 42: reject(invalidValue, "expected 42 after vkNumber")
+  result = KindNumber()
+
+proc deserialize*[D: KindReader](d: var D; t: typedesc[KindString]): KindString {.raises: SerdeFailure.} =
+  d.peekTwice(vkString)
+  if d.readString() != "hi": reject(invalidValue, "expected hi after vkString")
+  result = KindString()
+
+proc deserialize*[D: KindReader](d: var D; t: typedesc[KindArray]): KindArray {.raises: SerdeFailure.} =
+  d.peekTwice(vkArray)
+  let n = d.openSeq()
+  if not d.nextElement(ElementPosition(0), n): reject(invalidValue, "expected element 0")
+  d.peekTwice(vkNumber)
+  if d.readInt() != 1: reject(invalidValue, "expected 1 inside array")
+  if d.nextElement(ElementPosition(1), n): reject(invalidValue, "extra array element")
+  d.closeSeq()
+  result = KindArray()
+
+proc deserialize*[D: KindReader and NamedDeserializer](d: var D; t: typedesc[KindObject]):
+    KindObject {.raises: SerdeFailure.} =
+  d.peekTwice(vkObject)
+  d.openRecord()
+  case d.nextField(RecordPosition(0), 1)
+  of ByName(k):
+    if k != "a": reject(invalidValue, "expected field a")
+    d.peekTwice(vkString)
+    if d.readString() != "x": reject(invalidValue, "expected x inside object")
+  of NameEnd(): reject(missingField, "a")
+  case d.nextField(RecordPosition(1), 1)
+  of NameEnd(): d.closeRecord()
+  of ByName(k): reject(invalidValue, "extra field " & k)
+  result = KindObject()
+
+proc deserialize*[D: KindReader](d: var D; t: typedesc[KindBytes]): KindBytes {.raises: SerdeFailure.} =
+  d.peekTwice(vkBytes)
+  if deserialize(d, seq[byte]) != @[0'u8, 128, 255]: reject(invalidValue, "expected bytes after vkBytes")
+  result = KindBytes()
+
+proc deserialize*[D: KindReader and Skippable](d: var D; t: typedesc[KindExtension]):
+    KindExtension {.raises: SerdeFailure.} =
+  d.peekTwice(vkExtension)
+  d.skipValue()
+  result = KindExtension()
+
+proc deserialize*[D: KindReader](d: var D; t: typedesc[KindEof]): KindEof {.raises: SerdeFailure.} =
+  discard d.peekKind()
+  result = KindEof()
+
+proc deserialize*[D: KindReader and Skippable](d: var D; t: typedesc[KindSkip]):
+    KindSkip {.raises: SerdeFailure.} =
+  d.peekTwice(vkArray)
+  d.skipValue()
+  result = KindSkip()
+
+proc deserialize*[D: KindReader](d: var D; t: typedesc[KindRecipient]): KindRecipient {.raises: SerdeFailure.} =
+  let first = d.peekKind()
+  let second = d.peekKind()
+  if first != second: reject(invalidValue, "non-idempotent peekKind")
+  case first
+  of vkNumber:
+    result = KindRecipient.ChatNumber(number: deserialize(d, int64))
+  of vkString:
+    result = KindRecipient.Channel(username: deserialize(d, string))
+  else:
+    reject(wrongType, "expected chat ID or username")
+
+func isChatNumber(r: KindRecipient; expected: int64): bool =
+  case r
+  of ChatNumber(n): result = n == expected
+  else: result = false
+
+func isChannel(r: KindRecipient; expected: string): bool =
+  case r
+  of Channel(name): result = name == expected
+  else: result = false
+
+template checkKindReader*(read, nullWire, boolWire, numberWire, stringWire,
+    arrayWire, objectWire, eofWire: untyped) =
+  ## Check optional `KindReader` lookahead (`peekKind`) idempotence, core kinds,
+  ## manual `D: KindReader` dispatch and EOF rejection.
+  ## Supply `null`, `true`, `42`, `"hi"`, `[1]`, `{"a":"x"}` and empty input.
+  block:
+    discard success("kind/null", read(nullWire, KindNull))
+    discard success("kind/bool", read(boolWire, KindBool))
+    discard success("kind/number", read(numberWire, KindNumber))
+    discard success("kind/string", read(stringWire, KindString))
+    discard success("kind/array", read(arrayWire, KindArray))
+    discard success("kind/object", read(objectWire, KindObject))
+    if not isChatNumber(success("kind/recipientNumber", read(numberWire, KindRecipient)), 42):
+      fail("kind/recipientNumber", "unexpected recipient number")
+    if not isChannel(success("kind/recipientString", read(stringWire, KindRecipient)), "hi"):
+      fail("kind/recipientString", "unexpected recipient channel")
+    failure("kind/recipientBool", read(boolWire, KindRecipient), wrongType)
+    failure("kind/recipientObject", read(objectWire, KindRecipient), wrongType)
+    failure("kind/eof", read(eofWire, KindEof), invalidSyntax)
+
+template checkKindSkip*(read, arrayWire: untyped) =
+  ## Check `skipValue` immediately after double `peekKind` on `[1]`.
+  discard success("kind/skip", read(arrayWire, KindSkip))
+
+template checkKindBytes*(read, input: untyped) =
+  ## Check `vkBytes` lookahead on native binary `00 80 ff`.
+  discard success("kind/bytes", read(input, KindBytes))
+
+template checkKindExtension*(read, input: untyped) =
+  ## Check `vkExtension` lookahead and skip on a native extension value.
+  discard success("kind/extension", read(input, KindExtension))

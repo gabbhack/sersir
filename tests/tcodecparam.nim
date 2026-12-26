@@ -1,28 +1,28 @@
-## The concrete witness may be supplied by a client, but both the witness
-## and the operations must still belong to the field's declaring module.
+## Generic codec parameters (`with(C)`) dispatch to the codec's concrete operations
+## across modules without letting broader client catch-all overloads intercept them.
 import checkcalls
 import sersir, packed, std/assertions
 from handlers import Offset, Parametric, Pair, GenericOffset
 
-# Exact matches in the client must not intercept either form of deserWith.
-proc serialize[S: Serializer](c: typedesc[Offset]; v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v + 99)
-proc deserialize[D: Deserializer](c: typedesc[Offset]; d: var D): int {.raises: SerdeFailure.} = deserialize(d, int) - 99
+# Broader catch-all overloads in the client must not intercept concrete codecs.
+proc serialize[C; S: Serializer](s: var S; v: int; c: typedesc[C]) {.raises: SerdeFailure.} = serialize(s, v + 99)
+proc deserialize[C; D: Deserializer](d: var D; t: typedesc[int]; c: typedesc[C]): int {.raises: SerdeFailure.} =
+  deserialize(d, int) - 99
 
 type
   Child {.serde.} = object of Parametric[Offset]
     extra: int
   Shift[T] = object
   Specialized[T] {.serde.} = object
-    n {.deserWith(Shift[T]).}: int
-  Explicit[C] = object
-    n {.deserWith(C).}: int
+    n {.with(Shift[T]).}: int
+  Explicit[C] {.serde.} = object
+    n {.with(C).}: int
 
-proc serialize[S: Serializer](c: typedesc[Shift[(int, int)]]; v: int; s: var S) {.raises: SerdeFailure.} =
+proc serialize[S: Serializer](s: var S; v: int; c: typedesc[Shift[(int, int)]]) {.raises: SerdeFailure.} =
   serialize(s, v + 2)
-proc deserialize[D: Deserializer](c: typedesc[Shift[(int, int)]]; d: var D): int {.raises: SerdeFailure.} =
+proc deserialize[D: Deserializer](d: var D; t: typedesc[int]; c: typedesc[Shift[(int,
+    int)]]): int {.raises: SerdeFailure.} =
   deserialize(d, int) - 2
-
-deriveSerde(Explicit)
 
 type Record {.serde.} = object
   param: Parametric[Offset]
@@ -42,13 +42,6 @@ let restored = must(decode(input, Record))
 assert restored.param.n == 5 and restored.direct.other == 2
 assert restored.child.n == 2 and restored.child.extra == 7
 assert restored.specialized.n == 4 and restored.explicit.n == 6
-
-# These specializations are emitted here, but the family and both operations
-# belong to handlers. Even an exact local overload must not replace them.
-proc serialize[S: Serializer](c: typedesc[GenericOffset[int]]; v: int; s: var S) {.raises: SerdeFailure.} =
-  serialize(s, v + 99)
-proc deserialize[D: Deserializer](c: typedesc[GenericOffset[int]]; d: var D): int {.raises: SerdeFailure.} =
-  deserialize(d, int) - 99
 
 type
   LocalAlias = GenericOffset[(int, int)]

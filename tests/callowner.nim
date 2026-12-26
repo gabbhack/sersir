@@ -1,8 +1,11 @@
 import sersir
 
-func pick*[T](v: T): int = 42
+func pick*[T: HasDefault](): int = 42
 func hide*[T](v: T): bool = true
-template take*[T](r: untyped): T = T(deserialize(r, int) + 2)
+type TakeCodec*[T] = object
+proc deserialize*[T; D: Deserializer](d: var D; target: typedesc[T]; c: typedesc[TakeCodec[
+    T]]): T {.raises: SerdeFailure.} =
+  T(deserialize(d, int) + 2)
 
 type
   Key*[T] = distinct T
@@ -10,23 +13,25 @@ type
   Inner* {.serde.} = object
     flag*: bool
 
+func makeDirect*(): Key[int] = Key[int](12)
+func makeQualified*(): Key[int] = (callowner.Key[int])(13)
+func makeAlias*(): int = Number[int](14)
 func factory*(): Inner = default(Inner)
 
 type
-  Converted* {.serde.} = object
-    direct* {.defaultValue: Key[int](12), skipDeserializing.}: Key[int]
-    qualified* {.defaultValue: (callowner.Key[int])(13), skipDeserializing.}: Key[int]
-    alias* {.defaultValue: Number[int](14).}: int
-    nested* {.defaultValue: factory().}: Inner
+  Converted* {.deserialize.} = object
+    direct* {.defaultWith(makeDirect), skipDeserializing.}: Key[int]
+    qualified* {.defaultWith(callowner.makeQualified), skipDeserializing.}: Key[int]
+    alias* {.defaultWith(makeAlias).}: int
+    nested* {.defaultWith(factory).}: Inner
     scalar* {.defaultValue.}: bool
-  Calls*[T] = object
-    plain* {.defaultValue: pick(default(T)).}: int
-    grouped* {.defaultValue: ((pick))(v = default(T)).}: int
-    named* {.defaultValue: (callowner.pick)(default(T)).}: int
-    applied* {.defaultValue: ((pick[T]))(default(T)).}: int
-    qualified* {.defaultValue: (callowner.pick)[T](default(T)).}: int
-    whole* {.defaultValue: (pick(default(T))).}: int
-  Hooks*[T] {.serde.} = object
-    n* {.skipSerializeIf((hide[T])), deserializeWith((take[int])).}: int
-
-deriveDeserialize(Calls)
+  Calls*[T] {.deserialize.} = object
+    plain* {.defaultWith(pick[T]).}: int
+    grouped* {.defaultWith((pick[T])).}: int
+    named* {.defaultWith((callowner.pick)[T]).}: int
+    applied* {.defaultWith(((pick[T]))).}: int
+    qualified* {.defaultWith(callowner.pick[T]).}: int
+  ReadHooks*[T] {.deserialize.} = object
+    n* {.with((TakeCodec[int])).}: int
+  WriteHooks*[T] {.serialize.} = object
+    n* {.skipSerializeIf((hide[T])).}: int

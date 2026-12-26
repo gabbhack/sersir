@@ -7,13 +7,36 @@ x86-64 on C and native, in debug and release, with `atomicArc`, `arc`,
 `orc` or `yrc`. The [LLVM suspension](compiler.md#backend-support) remains
 in effect.
 
+## Three reader guides
+
+- **Model author (`import sersir`):** Start with [README](../README.md#model-defaults),
+  [annotations](annotations.md), [layouts & variants](models.md), and
+  [validation & conversions](conversions.md). Declare one grouped owner marker
+  (`{.serde(...).}`, `{.serialize(...).}`, or `{.deserialize(...).}`) on your
+  `object` / `ref object`, set an explicit owner privacy policy (`included`,
+  `skipped`, `skipPrivate`) for private fields on exported boundaries, and mark
+  structural children `flattenable` before using `flatten`.
+- **Codec author (`import sersir/core`):** Write single-value `serialize` and
+  `deserialize` overloads beside the nominal type, attach per-field or whole-model
+  custom codecs with `with(C)` (`serialize(s, x, C)` / `deserialize(d, T, C): T`),
+  use `via(W)` (`toWire(x, W): W` / `fromWire(w, T): T`) when a wire type already
+  has a codec, and constrain self-describing lookahead codecs on `D: KindReader`
+  (`peekKind(d): ValueKind`). Local PAIR checks validate generated schemas; manual
+  `serialize`/`deserialize` overloads remain the codec author's responsibility.
+- **Fourth adapter author (`import sersir/protocol`):** Implement `Serializer` /
+  `Deserializer` with one static `recordMode` (`NamedLayout` + `NamedField`, or
+  `PositionalLayout` + `PositionalField`), optional `nextMatchedField` via
+  `sersir/keys.matchKey`, optional `KindReader.peekKind`, and `{.framedPresence.}`
+  only when `readPresence` always consumes wire bytes. Never rely on private
+  generator internals or slot indices. Verify against [sersir/conformance](conformance.md).
+
 ## Choose a boundary
 
 | Client | Import | Contract |
 |---|---|---|
 | Application model | `sersir` | [Registration](../README.md#model-defaults), [annotations](annotations.md), [layouts](models.md) and [conversions](conversions.md) |
 | Manual codec | `sersir/core` | `serialize` and `deserialize` handle one value. `encode` and `decode` finish one message. |
-| Format adapter | `sersir/protocol` | [Protocol 3](design.md#compatibility-boundary), diagnostics and [decode limits](limits.md) |
+| Format adapter | `sersir/protocol` | [Protocol 4](design.md#compatibility-boundary), diagnostics and [decode limits](limits.md) |
 | Optional capability | `sersir/maps`, `sersir/series`, `sersir/keys` | Native maps, incremental sequences and static key matching |
 | Adapter tests | `sersir/conformance` | [Independent reader and writer checks](conformance.md) |
 
@@ -27,27 +50,50 @@ no format imports. Keep `sersir_json/io` for streams and
 | [MessagePack](https://github.com/gabbhack/sersir_msgpack) | `fromMsgPack(input, T)` | `toMsgPack(value)` | `toMsgPackInto(output, value)` |
 | [Sersir Postcard](https://github.com/gabbhack/sersir_postcard) | `fromPostcard(input, T)` | `toPostcard(value)` | `toPostcardInto(output, value)` |
 
-### Moving from Protocol 2 to 3
+### Moving from Protocol 3 to 4
 
 Update core and adapter checkouts together. This is a source break, not a
 new wire format. Model entry points stay the same. In hand-written adapters:
 
-1. Replace raw event indices with `RecordPosition`, `ElementPosition` or
-   `PairPosition` as appropriate. Record widths and write counts stay `int`.
-   Return `ContainerSize` from `openSeq` and `openMap`, passing it back through
-   `nextElement` / `nextKey`. Replace `-1` with `UnknownCount()`.
-2. Use `ByIndex(index: RecordPosition(i))` only for positional records.
-   Optional named hooks return `KnownKey` / `PlanMatch`; use `SpellingId`
-   only with sorted spellings. Remove the planned lookup's out parameter.
-   See [key matching](design.md#generated-key-dispatch) for all cases.
-3. Pass live readers and writers as `var`, never as snapshots. Use one fresh
-   reader per attempt and a separate output buffer for `*Into`.
-4. Check [annotation binding](annotations.md#hooks). Write factory calls
-   explicitly, e.g. `defaultValue: initial[int]()`. Qualify `system.default`
-   when a model defines its own `default`. Supply `deserializeWith(read[int])`
-   for an explicit specialization: the generated call takes just the reader.
-5. Check `SersirProtocolVersion == 3` and run the [adapter suite](conformance.md).
+1. Declare exactly one static `recordMode(adapter): NamedLayout` or
+   `recordMode(adapter): PositionalLayout` on both writer and reader. Remove
+   the old `namedFields` procedure or `bool` marker.
+2. Replace `FieldKey` (`NoField`/`ByName`/`ByIndex`) with `NamedField`
+   (`NameEnd`/`ByName`) on `NamedDeserializer` or `PositionalField`
+   (`IndexEnd`/`ByIndex`) on `PositionalDeserializer`. Base `Deserializer`
+   stays non-parametric without `nextField`.
+3. Replace `nextKnownField` / `nextPlannedField` (`KnownKey` / `PlanMatch`)
+   with the single optional `nextMatchedField(index, names, expected, plan, canSkip): MatchedField`
+   using `matchKey(slice, names, plan)` from `sersir/keys`.
+4. Named-only layouts (`tag`/`content`, `untagged`, `omitNone`, `skipSerializeIf`,
+   directional skips) are now compile-time specialization errors on positional
+   adapters instead of runtime `unsupportedValue`.
+5. Check [annotation binding](annotations.md#hooks): keep `defaultValue` to
+   bare default, literals, named constants, or simple enum members; use
+   `defaultWith(initial[int])` for zero-argument factories.
+6. Check `SersirProtocolVersion == 4` and run the [adapter suite](conformance.md).
    Keep wire fixtures for signedness, optional values and native bytes.
+
+### Migrating to Sersir 1.0
+
+Sersir 1.0 unifies automatic model derivation on a single grouped owner marker
+on the type declaration and removes pre-1.0 competing mechanisms:
+
+| Pre-1.0 API | Sersir 1.0 replacement |
+|---|---|
+| `deriveSerde(Model)` / `deriveSerde(A, B)` / `deriveSerialize` / `deriveDeserialize` | Put `{.serde(...).}`, `{.serialize(...).}`, or `{.deserialize(...).}` directly on the declaring type |
+| `{.serdeOptions(...).}` + `derive*`, `configured` | Group all options inside the single owner marker; for external types use `with(C)`, a nominal wrapper (`via(W)`), or manual overloads |
+| `serializeWith`, `deserializeWith`, `deserWith` | Use `with(C)` (`serialize(s, x, C)` / `deserialize(d, T, C): T`), requiring only active directions |
+| `fromWire`, `tryFrom`, `into`, `tryInto` pragmas | Use `via(W)` with `toWire(x, W): W` / `fromWire(w, T): T`; effects follow signatures |
+| Complex `defaultValue: expr` | Keep `defaultValue` to bare default, literals, named constants, or simple enum members; use `defaultWith(make)` for zero-argument factories |
+| `aliases(...)` replacing `renameAll` style | `aliases(...)` is additive exact input spellings alongside the canonical name (`renamed` > `renameAll` > field name); list legacy spellings explicitly |
+| Bare `Opt[T]` accepting missing keys | Bare `Opt[T]` requires the key (`null`/`nil` reads `none`); use `omitNone` (named formats) or explicit `defaultValue`/`defaultWith` to omit/restore absence |
+| Directional skips/names/predicates inside `{.serde.}` | Split into directional `{.serialize.}` / `{.deserialize.}` models, or use symmetric `skipped`, `omitNone`, canonical names and `aliases` |
+| Implicit export of private fields / implicit `flatten` | Declare explicit owner privacy (`included`, `skipped`, `skipPrivate`) and explicit owner `flattenable` on flattened child records / untagged native sums |
+| `onUnknownKeys(report(model, key))` | Use `onUnknownKeys(report(key: string))` (called once per unknown key before skipping) |
+| `nil` `ref object` | Wrap nullable references in `Opt[T]`; bare `nil` `ref object` fails with `invalidValue` |
+| Protocol 3 `FieldKey`, `nextKnownField`/`nextPlannedField`, bool mode | Protocol 4 (`SersirProtocolVersion = 4`), `NamedLayout`/`PositionalLayout`, single optional `nextMatchedField` |
+| MessagePack `peekKind(d): MsgKind` | Exact adapter probe renamed to `peekMsgKind(d): MsgKind`; protocol `KindReader` uses `peekKind(d: var MsgReader): ValueKind` |
 
 ### What stays compatible
 
@@ -56,7 +102,7 @@ new wire format. Model entry points stay the same. In hand-written adapters:
   add opt-in capabilities and annotations. Breaking public changes require
   a major version and instructions for updating clients. Recompile clients
   together. There is no binary ABI guarantee.
-- Protocol 3 has its own version. Existing adapter concepts, events, call
+- Protocol 4 has its own version. Existing adapter concepts, events, call
   order and fallback behavior remain valid. A new required event or changed
   meaning requires a protocol bump. The protocol number never appears on
   the wire.
@@ -76,23 +122,28 @@ The typed NIF plugin, generated symbols, internal modules such as
 on this compiler. Use owned data across asynchronous boundaries. A scoped
 callback must consume its slice before returning.
 
-## Wire compatibility
+## Wire and data versioning
 
-Test changes to field names, defaults, layouts and conversions against
-independent messages. Named readers can accept alternative spellings with
-`aliases`. For positional records, version the schema outside the message:
-changing field order or types can silently reinterpret bytes. Sersir Postcard
-has its own dialect and requires matching peers.
+Protocol 4 versions the **source contract** between Sersir and format adapters;
+it is never written on the wire and does not version application data.
+Application schemas evolve independently:
+
+- Test changes to field names, defaults, layouts and conversions against
+  independent wire fixtures (not only round-trips).
+- Named readers accept legacy spellings with additive `aliases` and can evolve
+  optional fields with `omitNone` or explicit defaults.
+- Positional records (such as Sersir Postcard) carry no field names on the wire:
+  changing field order, width or types can silently reinterpret bytes. Version
+  persistent positional schemas explicitly outside the payload. Sersir Postcard
+  has its own dialect and requires matching peers.
 
 ## Release verification
 
-Run the [package and integration checks](../CONTRIBUTING.md#verification)
-on the exact sources to be tagged. Check the [public import](../tests/tpublic.nim)
-and [minimal adapter](../tests/tcontract.nim) separately. The
-[three-format test](../tests/integration/positional/reading.nim) verifies
-that one model can move between named and positional formats without a
-format-specific dependency in the core. Review [compiler exceptions](compiler.md)
-before changing the pin.
+Run `tools/ci.sh test`, `tools/ci.sh docs`, `tools/ci.sh integration`,
+`tools/ci.sh candidate`, and `tools/ci.sh pnak` on the exact candidate SHAs
+before tagging. Check [tpublic](../tests/tpublic.nim), [tcontract](../tests/tcontract.nim),
+[tprotocol4](../tests/tprotocol4.nim), and the [three-format tests](../tests/integration/positional/reading.nim).
+Review [compiler exceptions](compiler.md) before changing the Nimony pin.
 
 Keep the tested commits reachable when merging coordinated changes.
 If merging rewrites a commit, refresh the corresponding workflow pins and

@@ -1,4 +1,4 @@
-# Adapter conformance · Protocol 3
+# Adapter conformance · Protocol 4
 
 Import `sersir/conformance` **in a test, not the adapter**. This opt-in module
 uses ordinary model registration and public calls. No wire format or test
@@ -53,11 +53,15 @@ encodings are legal. Reader and writer fixtures may differ.
 
 - Start with `checkWriter` and `checkReader` independently. Add
   `checkRoundTrips` when both directions are available.
-- For named records add `checkNamedReader`. Use `checkSkip` and
-  `checkFieldLookup` if the adapter supports the corresponding operations.
+- For named records add `checkNamedReader`. Use `checkSkip`,
+  `checkFieldLookup` and `checkFieldSkip` if the adapter supports skipping and
+  `nextMatchedField`.
 - Native maps and bytes have independent `checkMapWriter` / `checkMapReader`
   and `checkBytesWriter` / `checkBytesReader` checks. `checkNumbers` requires
   full-width signed and unsigned integers and both float widths.
+- For self-describing `KindReader` adapters add `checkKindReader` and
+  `checkKindSkip`, plus `checkKindBytes` and `checkKindExtension` when the
+  format distinguishes native binary or extension values.
 
 Selected checks never silently skip an unavailable capability. See the
 [named and positional tests](../tests/tconformance.nim) and [map framing](../tests/tmaps.nim).

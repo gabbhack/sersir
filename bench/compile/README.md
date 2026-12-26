@@ -134,6 +134,12 @@ post=(--base-postcard-ref eed529c --postcard-ref af44a76)
 - Run memory-manager comparisons separately with `study.sh memory`. The timers above
   use an instrumented allocator. Run the evidence tests with
   `bench/compile/study.sh test` (synthetic inputs only, no timings).
+- Run variant constructor-cost measurements (S11 / A28) with
+  `bench/compile/study.sh variants OUT --core-ref HEAD --json-ref HEAD --msgpack-ref HEAD --models 10+0 9+1 8+2 5+5 0+10 --backends check c n --reps 3`
+  (add `--flattenable` for 1.0 schemas with explicit `flattenable` child records).
+  It counts `Row` and `Part*` `oconstr` nodes separately from `.s.nif`, alongside
+  plugin `body_bytes`, `out_bytes`, `sem_bytes`, executable size, wall time and
+  peak RSS, and records exact compiler diagnostics for unsupported shapes.
 
 ## Build costs
 
@@ -178,7 +184,7 @@ it cannot predict the cost of a clean build.
   `case` blocks with one conditional int each. `writeN` / `readN`: one
   direction (`wideread128` / `widewrite128` for the wide record).
   `mpN` / `bothN`: other formats. `explicitN` / `batchN`:
-  `deriveSerde` per model / once for all. `aliasesN`: one extra spelling
+  `{.serialize.}` write-only / `{.deserialize.}` read-only models. `aliasesN`: one extra spelling
   per field. `hooksN`: omit predicate and literal default on every field.
   `mixed64`: read 16 repetitions of `int`, `uint8`, `bool`, `string`.
   Calls force specialization, not throughput: results are discarded and

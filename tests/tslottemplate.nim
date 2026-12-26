@@ -14,12 +14,10 @@ type
     a, b, c, d, e, f, g: int
     h, i, j, k, l, m, n: uint8
     o, p: int16
-  Eight = object
+  Eight {.serde.} = object
     a, b, c, d, e, f, g, h: int
     i, j, k, l, m, n, o: uint8
     p: int16
-
-deriveSerde(Eight)
 
 template expectMissing(model: untyped) {.untyped.} =
   block:

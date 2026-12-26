@@ -11,8 +11,8 @@ Define a model once and read or write it in three formats without building an in
 | [MessagePack](https://github.com/gabbhack/sersir_msgpack) | Binary messages with native byte strings | Named |
 | [Sersir Postcard](https://github.com/gabbhack/sersir_postcard) | Compact messages between peers with the same schema | Positional |
 
-**Protocol 3** is a source change for adapter authors. Upgrade the core and
-adapters together; see the [migration guide](docs/release.md#moving-from-protocol-2-to-3).
+**Protocol 4** is a source change for adapter authors. Upgrade the core and
+adapters together; see the [migration guide](docs/release.md#moving-from-protocol-3-to-4).
 
 ## Install
 
@@ -62,9 +62,9 @@ Sersir Postcard does not guarantee wire compatibility with Rust Postcard.
 
 ## Model defaults
 
-- Use `{.serde.}` on your type or `deriveSerde(User)` for an existing type. [Choose one per direction](docs/annotations.md).
+- Put one grouped owner marker (`{.serde(...).}`, `{.serialize(...).}`, or `{.deserialize(...).}`) on the declaring type. For external types, attach a field codec, wrap them in a local nominal type, or write explicit `serialize`/`deserialize` overloads. [See annotations](docs/annotations.md).
 - Named readers skip unknown keys and reject duplicate known keys. Defaults apply only to missing fields.
-- Registering a model in its own module includes private fields. Use `skipped` or `skipPrivate` to exclude them.
+- Unexported fields on a public boundary require an explicit owner policy (`included`, `skipped`, or `skipPrivate`).
 - Set finite [decode limits](docs/limits.md) for untrusted input. Use owned data by default; borrowing is experimental.
 
 ## Guides

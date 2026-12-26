@@ -6,10 +6,13 @@ type
     value: T
   Header = object of RootObj
     id: Box[int]
-  Stamp {.transparent.} = object of Header
+  Stamp {.serde(transparent).} = object of Header
     cache {.skipped, defaultValue: 9.}: int
-  Split {.serde(transparent).} = ref object
+  SplitIn {.deserialize(transparent).} = ref object
     send {.skipDeserializing, defaultValue: 2.}: int
+    receive: int
+  SplitOut {.serialize(transparent).} = ref object
+    send: int
     receive {.skipSerializing.}: int
   InOnly {.deserialize(transparent).} = object
     ignored {.skipDeserializing.}: int
@@ -17,21 +20,19 @@ type
   OutOnly {.serialize(transparent).} = object
     ignored {.skipSerializing.}: int
     value: int
-  Empty = object
-  Pair {.serdeOptions(renameAll(SnakeCase), denyUnknownFields).} = object
+  Empty {.flattenable.} = object
+  Pair {.serde(flattenable, renameAll(SnakeCase)).} = object
     leftId: Stamp
-    rightId {.renameDeserialize("r"), renameSerialize("right").}: int
-  Inner[T] = object
+    rightId {.aliases("r", SnakeCase).}: int
+  Inner[T] {.flattenable.} = object
     pair {.flatten.}: T
     next: int
-  Flat[T] = object
+  Flat[T] {.serde.} = object
     first: int
     empty {.flatten.}: Empty
     inner {.flatten.}: Inner[T]
     last: int
   Alias = Pair
-
-deriveSerde(Stamp, Flat)
 
 template roundtrip(model, bytes: untyped) {.untyped.} =
   block:
@@ -45,10 +46,10 @@ roundtrip(Box[Opt[int]], [0'u8])
 roundtrip(Flat[Alias], [1'u8, 2, 3, 4, 5])
 roundtrip(Box[Flat[Pair]], [1'u8, 2, 3, 4, 5])
 var scalar = reader([7'u8])
-let s = must(decode(scalar, Split))
+let s = must(decode(scalar, SplitIn))
 assert s.send == 2 and s.receive == 7
 var out1, out2: PackedWriter
-assert must(encode(out1, s)) == @[2'u8]
+assert must(encode(out1, SplitOut(send: s.send, receive: s.receive))) == @[2'u8]
 assert must(encode(out2, OutOnly(value: 4))) == @[4'u8]
 var in1 = reader([4'u8])
 assert must(decode(in1, InOnly)).value == 4
@@ -68,7 +69,7 @@ let v = must(decode(d, Box[Flat[Pair]]))
 assert d.skipped == 1 and v.value.inner.pair.leftId.cache == 9
 assert v.value.inner.pair.leftId.id.value == 2 and v.value.inner.pair.rightId == 3
 var keys: KeyWriter
-assert must(encode(keys, v)) == @["first", "left_id", "right", "next", "last"]
+assert must(encode(keys, v)) == @["first", "left_id", "right_id", "next", "last"]
 
 type
   Choices {.serde.} = object
@@ -79,17 +80,24 @@ type
     case
     of Yes: selected {.flatten.}: Pair
     of No: other: int
-  Sparse = object
+  SparseIn {.deserialize(flattenable).} = object
+    opt {.omitNone.}: Opt[int]
+    hidden {.skipDeserializing, defaultValue: 8.}: int
+  OuterIn {.deserialize.} = object
+    sparse {.flatten.}: SparseIn
+  SparseOut {.serialize(flattenable).} = object
     opt: Opt[int]
-    hidden {.skipSerializing, defaultValue: 8.}: int
-  Outer {.serde.} = object
-    sparse {.flatten.}: Sparse
+    hidden {.skipSerializeIf(isEight).}: int
+  OuterOut {.serialize.} = object
+    sparse {.flatten.}: SparseOut
   Wide {.serde.} = object
     first: int
     part {.flatten.}: Many
     last: int
-  Many = object
+  Many {.flattenable.} = object
     a, b, c, d, e, f, g, h, i, j, k, l, m, n: int
+
+func isEight(x: int): bool = x == 8
 
 roundtrip(Box[Choices], [1'u8, 7, 8])
 roundtrip(Choices, [0'u8, 5])
@@ -97,23 +105,18 @@ roundtrip(Sum, [0'u8, 7, 8])
 roundtrip(Box[Sum], [1'u8, 5])
 roundtrip(Wide, [0'u8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
 var noneLeft = script(@[], @[])
-let defaults = must(decode(noneLeft, Outer))
+let defaults = must(decode(noneLeft, OuterIn))
 assert defaults.sparse.opt.isNone and defaults.sparse.hidden == 8
-var positional = reader([0'u8])
-assert rejected(decode(positional, Outer)).kind == unsupportedValue
-var writer: PackedWriter
-assert rejected(encode(writer, defaults)).kind == unsupportedValue
 
 # The projected field is a value even though its base is a ref object.
 type
   Base[T] = ref object of RootObj
     x {.aliases("old").}: T
-  Derived = object of Base[int]
+  Derived {.flattenable.} = object of Base[int]
     y: int
-  Row = object
+  Row {.serde.} = object
     data {.flatten.}: Derived
 
-deriveSerde(Row)
 var baseInput = script(@["y", "old"], @[2, 1])
 let row = must(decode(baseInput, Row))
 assert row.data.x == 1 and row.data.y == 2

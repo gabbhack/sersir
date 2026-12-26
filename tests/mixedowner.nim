@@ -17,20 +17,27 @@ proc next*(): int =
   inc calls
   result = 5
 
+func makePlain*[T](): int = 42
+func makeOperator*[T](): int = 43
+func makeAbs*(): int = abs(5)
+func makePositional*(): int = get(some(1), 2)
+func makeNamed*(): int = get(default = 2, o = some(1))
+func makeNested*(): Opt[int] = some[typeof(get(some[typeof(1 + 2)](1), 2))](3)
+proc makeSelected*(): Opt[int] = some[typeof(get(some[typeof(next() + opt.x)](3), 4))](7)
+proc makeLazy*(): int = next() + 1
+
 type
   Mixed*[T] {.serde.} = object
-    plain* {.defaultValue: len(default(T)).}: int
-    grouped* {.defaultValue: ((len))(default(T)).}: int
-    applied* {.defaultValue: len[T](default(T)).}: int
-    operator* {.defaultValue: default(T) + 1.}: int
-    qualified* {.defaultValue: mixedowner.len(default(T)).}: int
-    value* {.defaultValue: abs(5).}: int
-  Registered*[T] = object
-    value* {.defaultValue: len(default(T)).}: int
-    positional* {.defaultValue: get(some(1), 2).}: int
-    named* {.defaultValue: get(default = 2, o = some(1)).}: int
-    nested* {.defaultValue: some[typeof(get(some[typeof(1 + 2)](1), 2))](3).}: Opt[int]
-    selected* {.defaultValue: some[typeof(get(some[typeof(next() + opt.x)](3), 4))](7).}: Opt[int]
-    lazy* {.defaultValue: next() + 1.}: int
-
-deriveSerde(Registered)
+    plain* {.defaultWith(makePlain[T]).}: int
+    grouped* {.defaultWith((makePlain[T])).}: int
+    applied* {.defaultWith(mixedowner.makePlain[T]).}: int
+    operator* {.defaultWith(makeOperator[T]).}: int
+    qualified* {.defaultWith((mixedowner.makePlain)[T]).}: int
+    value* {.defaultWith(makeAbs).}: int
+  Registered*[T] {.serde.} = object
+    value* {.defaultWith(makePlain[T]).}: int
+    positional* {.defaultWith(makePositional).}: int
+    named* {.defaultWith(makeNamed).}: int
+    nested* {.defaultWith(makeNested).}: Opt[int]
+    selected* {.defaultWith(makeSelected).}: Opt[int]
+    lazy* {.defaultWith(makeLazy).}: int

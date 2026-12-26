@@ -1,0 +1,9 @@
+# id: s21A26NoFlattenable
+# mode: check
+# category: schema
+# expect: sersir: cannot flatten ClosedChild at Host.child; mark ClosedChild with flattenable
+import sersir, named, flattenowner
+type Host {.serde.} = object
+  child {.flatten.}: ClosedChild
+var r = script(@[], @[])
+discard decode(r, Host)
