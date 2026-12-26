@@ -10,7 +10,7 @@ usage:
   candidate.sh record <manifest> <sersir> <json> <msgpack> <postcard>
   candidate.sh observe-main <manifest> <sersir> <json> <msgpack> <postcard>
   candidate.sh check <manifest> <sersir> <json> <msgpack> <postcard> [--check-manifests] [--check-core-ci]
-  candidate.sh selftest <sersir> <json> <msgpack> <postcard>
+  candidate.sh selftest [sersir] <json> <msgpack> <postcard>
 EOF
   exit 2
 }
@@ -330,8 +330,13 @@ case ${1:-} in
     cmd_check "$@"
     ;;
   selftest)
-    [[ $# -eq 5 ]] || usage
-    cmd_selftest "$2" "$3" "$4" "$5"
+    if [[ $# -eq 4 ]]; then
+      cmd_selftest "${SERSIR:-.}" "$2" "$3" "$4"
+    elif [[ $# -eq 5 ]]; then
+      cmd_selftest "$2" "$3" "$4" "$5"
+    else
+      usage
+    fi
     ;;
   *) usage ;;
 esac

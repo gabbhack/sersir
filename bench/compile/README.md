@@ -184,7 +184,7 @@ it cannot predict the cost of a clean build.
   `case` blocks with one conditional int each. `writeN` / `readN`: one
   direction (`wideread128` / `widewrite128` for the wide record).
   `mpN` / `bothN`: other formats. `explicitN` / `batchN`:
-  `deriveSerde` per model / once for all. `aliasesN`: one extra spelling
+  `{.serialize.}` write-only / `{.deserialize.}` read-only models. `aliasesN`: one extra spelling
   per field. `hooksN`: omit predicate and literal default on every field.
   `mixed64`: read 16 repetitions of `int`, `uint8`, `bool`, `string`.
   Calls force specialization, not throughput: results are discarded and

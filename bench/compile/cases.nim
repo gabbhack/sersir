@@ -28,7 +28,7 @@ proc project*(name: string; exceptions = true; layouts = false): Project {.raise
   result = Project(domain: readFile(here() / "domain.nim"), app: "import std/syncio, domain\n")
   if layouts:
     result.domain = result.domain.replace("  Customer* {.serde.} = object\n    id*: int",
-        "  Contact* = object").replace(
+        "  Contact* {.flattenable.} = object").replace(
       "    address*: Address", "\n  Id* {.serde(transparent).} = object\n    value*: int\n" &
       "  Customer* {.serde.} = object\n    id*: Id\n    contact* {.flatten.}: Contact\n    address*: Address")
   if name in ["plain", "tiny", "parser", "core"]:
@@ -73,10 +73,17 @@ proc scale*(name: string): tuple[header, model, app: string] {.raises.} =
   let n = integer(name.substr(pos))
   let fmt = if kind in ["mp", "both"]: kind else: "json"
   let header = if kind == "bare": "import std/syncio\n" else: imports(fmt)
-  var model = if kind == "hooks": "func omit(x: int): bool = x == 0\n" else: ""
+  var model =
+    if kind == "hooks": "func nonNeg(x: int) {.raises: SerdeFailure.} =\n  if x < 0: reject(invalidValue, \"negative\")\n"
+    elif kind == "explicit": "func omit(x: int): bool = x == 0\n"
+    else: ""
   let wide = kind.startsWith("wide") or kind == "mixed"
   let count = if wide or kind in ["choices", "calls"]: 1 else: n
-  let marker = if kind in ["bare", "explicit", "batch"]: "" else: " {.serde.}"
+  let marker =
+    if kind == "bare": ""
+    elif kind == "explicit": " {.serialize.}"
+    elif kind == "batch": " {.deserialize.}"
+    else: " {.serde.}"
   var names: Strings = @[]
   for i in 0 ..< count:
     names.add "Row" & $i
@@ -91,15 +98,14 @@ proc scale*(name: string): tuple[header, model, app: string] {.raises.} =
         if kind == "mixed": typ = ["int", "uint8", "bool", "string"][j mod 4]
         var opts = ""
         if kind == "aliases": opts = " {.aliases(\"old" & $j & "\").}"
-        if kind == "hooks": opts = " {.skipSerializeIf(omit), defaultValue: 0.}"
+        if kind == "hooks": opts = " {.defaultValue: 0, validate(nonNeg).}"
+        if kind == "explicit": opts = " {.skipSerializeIf(omit).}"
+        if kind == "batch": opts = " {.defaultValue: 0.}"
         model.add "  f" & $j & opts & ": " & typ & "\n"
-  if kind == "explicit":
-    for row in names: model.add "deriveSerde(" & row & ")\n"
-  elif kind == "batch": model.add "deriveSerde(" & names.join(", ") & ")\n"
   if kind == "depth": names = @[names[^1]]
   if kind == "calls":
     for i in 1 ..< n: names.add "Row0"
-  let writing = kind notin ["read", "wideread", "choices", "mixed"]
+  let writing = kind notin ["read", "wideread", "choices", "mixed", "batch"]
   var code = header & model
   for i, row in names:
     if writing: code.add "var x" & $i & ": " & row & "\n"
@@ -109,7 +115,7 @@ proc scale*(name: string): tuple[header, model, app: string] {.raises.} =
     for f in formats(fmt):
       if writing:
         code.add "try: discard to" & f & "(x" & $i & ")\nexcept SerdeFailure as e: panic diagnostic(e).message\n"
-      if kind notin ["write", "widewrite"]:
+      if kind notin ["write", "widewrite", "explicit"]:
         let empty = if f == "Json": "\"{}\"" else: "[0x80'u8]"
         code.add "try: discard from" & f & "(" & empty & ", " & row & ")\nexcept SerdeFailure: discard\n"
   result = (header, model, code)
