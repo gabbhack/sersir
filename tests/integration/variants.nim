@@ -134,3 +134,75 @@ block:
   let mpConf = [0x83'u8, 0xa2, 105, 100, 1, 0xa1, 120, 5, 0xa5, 119, 105, 100, 116, 104, 10]
   let ecMp = rejected(fromMsgPack(mpConf, Event))
   assert ecMp.kind == invalidValue and ecMp.path == "/width"
+
+# R1 & R4 integration checks across JSON (buf + stream) and MessagePack.
+proc r1NonNegative(x: int) {.raises: SerdeFailure.} =
+  if x < 0: reject(invalidValue, "negative value")
+
+type
+  R1IntFlag = enum
+    off, on
+  R1IntRow {.deserialize.} = object
+    ignored {.skipDeserializing, defaultValue: -1, validate(r1NonNegative).}: int
+    active {.validate(r1NonNegative).}: int
+    case a: R1IntFlag
+    of on: x {.validate(r1NonNegative).}: int
+    else: discard
+    case b: R1IntFlag
+    of on: y: int
+    else: discard
+    case c: R1IntFlag
+    of on: z: int
+    else: discard
+
+  R4IntPart {.serde(flattenable).} = object
+    case flag9: bool
+    of true: v9: int
+    else: discard
+
+  R4IntRow {.serde.} = object
+    case flag0: bool
+    of true: v0: int
+    else: discard
+    case flag1: bool
+    of true: v1: int
+    else: discard
+    case flag2: bool
+    of true: v2: int
+    else: discard
+    case needed: bool
+    of true: field9 {.flatten.}: R4IntPart
+    else: discard
+
+block:
+  # R1: skipDeserializing defaultValue(-1) with validate must pass under shared strategy.
+  let okJson = """{"active":3,"a":"off","b":"off","c":"off"}"""
+  let jv = must(fromJson(okJson, R1IntRow))
+  assert jv.ignored == -1 and jv.active == 3
+  let sv = must(readStream(okJson, R1IntRow))
+  assert sv.ignored == -1 and sv.active == 3
+  # Independent MessagePack map: {"active":3,"a":"off","b":"off","c":"off"}
+  let mpOk = [0x84'u8, 0xa6, 97, 99, 116, 105, 118, 101, 3,
+              0xa1, 97, 0xa3, 111, 102, 102,
+              0xa1, 98, 0xa3, 111, 102, 102,
+              0xa1, 99, 0xa3, 111, 102, 102]
+  let mv = must(fromMsgPack(mpOk, R1IntRow))
+  assert mv.ignored == -1 and mv.active == 3
+
+  let badActive = rejected(fromJson("""{"active":3,"a":"on","x":-4,"b":"off","c":"off"}""", R1IntRow))
+  assert badActive.kind == invalidValue and badActive.path == "/x"
+
+  # R4: dependent flattened child roundtrip across JSON buf/stream and MessagePack.
+  let depVal = R4IntRow(flag0: true, v0: 1, flag1: false, flag2: true, v2: 2, needed: true,
+                        field9: R4IntPart(flag9: true, v9: 9))
+  let depJson = must(toJson(depVal))
+  let depFromJ = must(fromJson(depJson, R4IntRow))
+  assert depFromJ.flag0 and depFromJ.v0 == 1 and depFromJ.needed and depFromJ.field9.flag9 and depFromJ.field9.v9 == 9
+  let depFromS = must(readStream(depJson, R4IntRow))
+  assert depFromS.needed and depFromS.field9.flag9 and depFromS.field9.v9 == 9
+  let depMp = must(toMsgPack(depVal))
+  let depFromMp = must(fromMsgPack(depMp, R4IntRow))
+  assert depFromMp.needed and depFromMp.field9.flag9 and depFromMp.field9.v9 == 9
+  let depBad = rejected(fromJson("""{"flag0":false,"flag1":false,"flag2":false,"needed":false,"flag9":false}""",
+      R4IntRow))
+  assert depBad.kind == invalidValue and depBad.path == "/flag9"

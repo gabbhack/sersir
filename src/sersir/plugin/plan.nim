@@ -21,6 +21,8 @@ type
     of LocalSlot, IgnoredFlag: discard
   PathSource* = enum
     CanonicalPath, DynamicSpelling
+  RestorePolicy* = enum
+    RestoreRequired, RestoreDefault, RestoreSkipped
   FieldPlan* = object
     id*: FieldId
     label*, owner*: string
@@ -28,9 +30,12 @@ type
     gate*: GateId
     role*: FieldRole
     writeActive*: bool
+    validateOnWrite*: bool
     writeKey*: string
     writeConditional*: bool
     readActive*: bool
+    validateOnRead*: bool
+    restore*: RestorePolicy
     canonicalKey*: string
     inputs*: seq[string]
     missing*: MissingKind
@@ -98,13 +103,14 @@ proc scalarKey*(t: NifCursor): string =
     skip bits
     if bits.hasMore: return ""
 
-proc canShareChoices(m: Layout; forced: bool): bool =
-  var hasChildChoice = false
+proc needsRecordGraph(m: Layout): bool =
+  result = false
+  if m.records.len > 1 and m.choices.len > 0: return true
   for choice in m.choices:
-    if choice.owner != RootRecord:
-      hasChildChoice = true
-      break
-  if hasChildChoice: return true
+    if choice.owner != RootRecord: return true
+
+proc canShareChoices(m: Layout; forced: bool): bool =
+  if needsRecordGraph(m): return true
   if m.choices.len < 2: return false
   var combinations = 1
   for choice in m.choices:
@@ -151,16 +157,18 @@ proc buildLayoutPlan(id: LayoutId; m: Layout; hints: PlanHints): LayoutPlan {.ra
     of AutoDispatch:
       if m.fields.len <= 4: LinearDispatch else: SwitchDispatch
   let construct =
-    case hints.construct
-    of ForceDirect, ForceNested: DirectConstruct
-    of ForceBatch:
-      if canBatch(m, forced = true): BatchConstruct else: DirectConstruct
-    of ForceShared:
-      if canShareChoices(m, forced = true): SharedChoiceConstruct else: DirectConstruct
-    of AutoConstruct:
-      if canBatch(m, forced = false): BatchConstruct
-      elif canShareChoices(m, forced = false): SharedChoiceConstruct
-      else: DirectConstruct
+    if needsRecordGraph(m): SharedChoiceConstruct
+    else:
+      case hints.construct
+      of ForceDirect, ForceNested: DirectConstruct
+      of ForceBatch:
+        if canBatch(m, forced = true): BatchConstruct else: DirectConstruct
+      of ForceShared:
+        if canShareChoices(m, forced = true): SharedChoiceConstruct else: DirectConstruct
+      of AutoConstruct:
+        if canBatch(m, forced = false): BatchConstruct
+        elif canShareChoices(m, forced = false): SharedChoiceConstruct
+        else: DirectConstruct
   let est = estimateRecord(buildRecordSpec(m, RootRecord))
   let ctorName = if m.ctor.hasMore: spelling(m.ctor) else: ""
   result = LayoutPlan(
@@ -180,9 +188,17 @@ proc buildLayoutPlan(id: LayoutId; m: Layout; hints: PlanHints): LayoutPlan {.ra
     construct: construct
   )
   for i, f in m.fields:
-    let storage = if f.opts.noRead: FieldStorage(kind: IgnoredFlag) else: FieldStorage(kind: LocalSlot)
+    let writeActive = not f.opts.noWrite
+    let readActive = not f.opts.noRead
+    let restore =
+      if not readActive: RestoreSkipped
+      elif f.opts.missing.kind != Required: RestoreDefault
+      else: RestoreRequired
+    let validateOnWrite = writeActive and f.opts.validator.hasMore
+    let validateOnRead = readActive and f.opts.validator.hasMore
+    let storage = if not readActive: FieldStorage(kind: IgnoredFlag) else: FieldStorage(kind: LocalSlot)
     let pathSource =
-      if f.inputs.len > 1 and (f.opts.validator.hasMore or f.gate != Shared or f.opts.noRead): DynamicSpelling
+      if f.inputs.len > 1 and (validateOnRead or f.gate != Shared or not readActive): DynamicSpelling
       else: CanonicalPath
     let canonical = if f.inputs.len > 0: f.inputs[0] else: f.name
     result.fields.add FieldPlan(
@@ -192,10 +208,13 @@ proc buildLayoutPlan(id: LayoutId; m: Layout; hints: PlanHints): LayoutPlan {.ra
       parent: f.parent,
       gate: f.gate,
       role: f.role,
-      writeActive: not f.opts.noWrite,
+      writeActive: writeActive,
+      validateOnWrite: validateOnWrite,
       writeKey: f.output,
       writeConditional: f.opts.predicate.hasMore or f.opts.missing.kind == RestoreNone,
-      readActive: not f.opts.noRead,
+      readActive: readActive,
+      validateOnRead: validateOnRead,
+      restore: restore,
       canonicalKey: canonical,
       inputs: f.inputs,
       missing: f.opts.missing.kind,
@@ -206,8 +225,8 @@ proc buildLayoutPlan(id: LayoutId; m: Layout; hints: PlanHints): LayoutPlan {.ra
     let threshold = if hints.grouping == ForceGrouped: 1 else: 8
     var groups: seq[tuple[key: string; fields: Pool[GroupOffset, FieldId]]] = @[]
     for i, f in m.fields:
-      if f.opts.noRead or f.opts.withCodec.hasMore or f.opts.viaWire.hasMore or
-          f.opts.validator.hasMore:
+      template fp: FieldPlan = result.fields[i]
+      if not fp.readActive or f.opts.withCodec.hasMore or f.opts.viaWire.hasMore or fp.validateOnRead:
         continue
       let key = scalarKey(f.decl.typ)
       if key == "": continue
@@ -287,6 +306,12 @@ func roleText(r: FieldRole): string =
   of Discriminator: "discriminator"
   of Payload: "payload"
 
+func restoreText(r: RestorePolicy): string =
+  case r
+  of RestoreRequired: "required"
+  of RestoreDefault: "default"
+  of RestoreSkipped: "skipped"
+
 func pathText(p: PathSource): string =
   case p
   of CanonicalPath: "canonical"
@@ -315,8 +340,9 @@ proc dumpPlan*(plan: SchemaPlan; includeExecution = true): string =
     for fp in lp.fields:
       var line = "  field=" & $fp.id & " label=" & fp.label & " owner=" & fp.owner &
           " parent=" & $fp.parent & " gate=" & $fp.gate & " role=" & roleText(fp.role) &
-          " write=" & $fp.writeActive & " output=" & fp.writeKey &
-          " cond=" & $fp.writeConditional & " read=" & $fp.readActive &
+          " write=" & $fp.writeActive & " valWrite=" & $fp.validateOnWrite & " output=" & fp.writeKey &
+          " cond=" & $fp.writeConditional & " read=" & $fp.readActive & " valRead=" & $fp.validateOnRead &
+          " restore=" & restoreText(fp.restore) &
           " canonical=" & fp.canonicalKey & " inputs=[" & fp.inputs.join(",") & "]" &
           " missing=" & missingText(fp.missing) & " path=" & pathText(fp.pathSource)
       if includeExecution:

@@ -363,3 +363,176 @@ proc testA84Additive() =
 testA30All1024()
 testA83()
 testA84Additive()
+
+# ---------------------------------------------------------------------------
+# R4: Dependent child constructor placement & cost.nim parity:
+# - DepRow (3 independent bool cases + 1 conditional flattened child): 16+2
+# - DeepRow (3-level nested dependent flattened children): 8+6
+# - PlainRow (plain flattened child inside conditional case): 4+1
+# - CondSumRow (conditional flattened untagged native sum): 4+2
+# - MoveDepRow (non-copyable dependent flattened child): 4+2
+# ---------------------------------------------------------------------------
+type
+  DepPart {.serde(flattenable).} = object
+    case flag9: bool
+    of true: v9: int
+    else: discard
+
+  DepRow {.serde.} = object
+    case flag0: bool
+    of true: v0: int
+    else: discard
+    case flag1: bool
+    of true: v1: int
+    else: discard
+    case flag2: bool
+    of true: v2: int
+    else: discard
+    case needed: bool
+    of true: field9 {.flatten.}: DepPart
+    else: discard
+
+  DeepLeaf {.serde(flattenable).} = object
+    case lf: bool
+    of true: lv: int
+    else: discard
+
+  DeepMid {.serde(flattenable).} = object
+    case mf0: bool
+    of true: mv0: int
+    else: discard
+    case mneed: bool
+    of true: leaf {.flatten.}: DeepLeaf
+    else: discard
+
+  DeepRow {.serde.} = object
+    case rf0: bool
+    of true: rv0: int
+    else: discard
+    case rf1: bool
+    of true: rv1: int
+    else: discard
+    case rneed: bool
+    of true: mid {.flatten.}: DeepMid
+    else: discard
+
+  PlainPart {.serde(flattenable).} = object
+    p: int
+
+  PlainRow {.serde.} = object
+    case pf0: bool
+    of true: pv0: int
+    else: discard
+    case pneed: bool
+    of true: plain {.flatten.}: PlainPart
+    else: discard
+
+  CondTarget {.serde(flattenable, untagged).} = object
+    case
+    of ById: tid: int
+    of ByTag: tag: string
+
+  CondSumRow {.serde.} = object
+    case sf0: bool
+    of true: sv0: int
+    else: discard
+    case hasTarget: bool
+    of true: target {.flatten.}: CondTarget
+    else: discard
+
+  MoveBox = object
+    n: int
+
+proc `=copy`(dest: var MoveBox; src: MoveBox) {.error.}
+
+proc serialize*[S: Serializer](s: var S; v: MoveBox) {.raises: SerdeFailure.} =
+  serialize(s, v.n)
+
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[MoveBox]): MoveBox {.raises: SerdeFailure.} =
+  MoveBox(n: deserialize(d, int))
+
+type
+  MovePart {.serde(flattenable).} = object
+    case mflag: bool
+    of true: box: MoveBox
+    else: discard
+
+  MoveDepRow {.serde.} = object
+    case rflag: bool
+    of true: rval: int
+    else: discard
+    case mneed: bool
+    of true: part {.flatten.}: MovePart
+    else: discard
+
+assert "ctors=16+2" in ssPlanDump((DepRow, ))
+assert "construct=shared" in ssPlanDump((DepRow, ))
+assert "ctors=8+6" in ssPlanDump((DeepRow, ))
+assert "ctors=4+1" in ssPlanDump((PlainRow, ))
+assert "construct=shared" in ssPlanDump((PlainRow, ))
+assert "ctors=4+2" in ssPlanDump((CondSumRow, ))
+assert "ctors=4+2" in ssPlanDump((MoveDepRow, ))
+
+proc testR4DependentChildren() =
+  # DepRow: payload-before-tag with needed=true and needed=false + inactive rejection.
+  var d1 = BoolNamed(
+    keys: @["v9", "flag9", "needed", "v2", "flag2", "flag1", "v0", "flag0"],
+    vals: @[iv(99), bv(true), bv(true), iv(22), bv(true), bv(false), iv(10), bv(true)]
+  )
+  let r1 = must(decode(d1, DepRow))
+  assert r1.flag0 and r1.v0 == 10 and not r1.flag1 and r1.flag2 and r1.v2 == 22
+  assert r1.needed and r1.field9.flag9 and r1.field9.v9 == 99
+
+  var d2 = BoolNamed(
+    keys: @["flag0", "flag1", "flag2", "needed"],
+    vals: @[bv(false), bv(false), bv(false), bv(false)]
+  )
+  let r2 = must(decode(d2, DepRow))
+  assert not r2.flag0 and not r2.flag1 and not r2.flag2 and not r2.needed
+
+  var dInactive = BoolNamed(
+    keys: @["flag0", "flag1", "flag2", "needed", "flag9"],
+    vals: @[bv(false), bv(false), bv(false), bv(false), bv(false)]
+  )
+  let eIn = rejected(decode(dInactive, DepRow))
+  assert eIn.kind == invalidValue and eIn.path == "/flag9"
+
+  # 3-level nested dependent DeepRow -> DeepMid -> DeepLeaf.
+  var deep1 = BoolNamed(
+    keys: @["lv", "lf", "mneed", "mf0", "mv0", "rneed", "rf1", "rf0"],
+    vals: @[iv(77), bv(true), bv(true), bv(true), iv(55), bv(true), bv(false), bv(false)]
+  )
+  let dr1 = must(decode(deep1, DeepRow))
+  assert dr1.rneed and dr1.mid.mf0 and dr1.mid.mv0 == 55 and dr1.mid.mneed and dr1.mid.leaf.lf and dr1.mid.leaf.lv == 77
+
+  var deepInactive = BoolNamed(
+    keys: @["rf0", "rf1", "rneed", "mf0", "mneed", "lf"],
+    vals: @[bv(false), bv(false), bv(true), bv(false), bv(false), bv(false)]
+  )
+  let eDeep = rejected(decode(deepInactive, DeepRow))
+  assert eDeep.kind == invalidValue and eDeep.path == "/lf"
+
+  # Plain flattened child inside conditional case.
+  var p1 = BoolNamed(keys: @["p", "pneed", "pf0"], vals: @[iv(12), bv(true), bv(false)])
+  let pr1 = must(decode(p1, PlainRow))
+  assert not pr1.pf0 and pr1.pneed and pr1.plain.p == 12
+
+  # Conditional flattened untagged native sum.
+  var s1 = BoolNamed(keys: @["tid", "hasTarget", "sf0"], vals: @[iv(42), bv(true), bv(false)])
+  let sr1 = must(decode(s1, CondSumRow))
+  assert not sr1.sf0 and sr1.hasTarget
+  case sr1.target
+  of ById(tid): assert tid == 42
+  else: assert false
+
+  var sOff = BoolNamed(keys: @["hasTarget", "sf0", "tid"], vals: @[bv(false), bv(false), iv(1)])
+  let eSum = rejected(decode(sOff, CondSumRow))
+  assert eSum.kind == invalidValue and eSum.path == "/tid"
+
+  # Non-copyable dependent flattened child moves cleanly with zero =copy.
+  var m1 = BoolNamed(keys: @["box", "mflag", "mneed", "rval", "rflag"],
+                     vals: @[iv(31), bv(true), bv(true), iv(7), bv(true)])
+  let mr1 = must(decode(m1, MoveDepRow))
+  assert mr1.rflag and mr1.rval == 7 and mr1.mneed and mr1.part.mflag and mr1.part.box.n == 31
+
+testR4DependentChildren()
