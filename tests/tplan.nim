@@ -252,3 +252,102 @@ proc runBoundaryTests() =
   checkScalars(EightScalars, 8, "batch,grouped")
 
 runBoundaryTests()
+
+
+# R1: validation and restore semantics live in SchemaPlan and stay identical
+# across all dispatch and construction strategies (direct, shared, default).
+var r1ValCalls = 0
+proc r1Positive(x: int) {.raises: SerdeFailure.} =
+  inc r1ValCalls
+  if x < 0: reject(invalidValue, "must be non-negative")
+
+var r1FactoryCalls = 0
+proc r1NegDefault(): int =
+  inc r1FactoryCalls
+  result = -1
+
+type
+  R1Flag = enum
+    r1Off, r1On
+  R1Row {.deserialize.} = object
+    ignored {.skipDeserializing, defaultValue: -1, validate(r1Positive).}: int
+    skippedFactory {.skipDeserializing, defaultWith(r1NegDefault), validate(r1Positive).}: int
+    active {.validate(r1Positive).}: int
+    case a: R1Flag
+    of r1On: x {.validate(r1Positive).}: int
+    else: discard
+    case b: R1Flag
+    of r1On: y: int
+    else: discard
+    case c: R1Flag
+    of r1On: z: int
+    else: discard
+
+  R1WriteExcluded {.serialize.} = object
+    hidden {.skipSerializing, validate(r1Positive).}: int
+    visible {.validate(r1Positive).}: int
+
+const
+  r1SemDirect = ssPlanDump((R1Row, ), "semantic,linear,direct")
+  r1SemShared = ssPlanDump((R1Row, ), "semantic,switch,shared")
+  r1SemDefault = ssPlanDump((R1Row, ), "semantic")
+
+assert r1SemDirect == r1SemShared
+assert r1SemDirect == r1SemDefault
+assert "label=R1Row.ignored" in r1SemDefault
+assert "read=false valRead=false restore=skipped" in r1SemDefault
+assert "read=true valRead=true restore=required" in r1SemDefault
+assert "construct=direct" in ssPlanDump((R1Row, ), "linear,direct")
+assert "construct=shared" in ssPlanDump((R1Row, ), "linear,shared")
+assert "construct=direct" in ssPlanDump((R1Row, ), "switch,direct")
+assert "construct=shared" in ssPlanDump((R1Row, ), "switch,shared")
+assert "construct=shared" in ssPlanDump((R1Row, ))
+assert "write=false valWrite=false" in ssPlanDump((R1WriteExcluded, ), "semantic")
+assert "write=true valWrite=true" in ssPlanDump((R1WriteExcluded, ), "semantic")
+
+template checkR1Strategy(hints: untyped) {.untyped.} =
+  block:
+    # Skipped fields with negative defaults must NOT run validate(r1Positive).
+    r1ValCalls = 0
+    r1FactoryCalls = 0
+    var d1 = script(@["active", "a", "b", "c"], @[5], @["r1Off", "r1Off", "r1Off"])
+    let v1 = must(decodeWith(d1, R1Row, hints))
+    assert v1.ignored == -1 and v1.skippedFactory == -1 and v1.active == 5
+    assert r1ValCalls == 1 and r1FactoryCalls == 1
+
+    # Active branch validated field runs r1Positive and rejects negative values at /x.
+    r1ValCalls = 0
+    r1FactoryCalls = 0
+    var d2 = script(@["active", "a", "x", "b", "c"], @[5, -2], @["r1On", "r1Off", "r1Off"])
+    let e2 = rejected(decodeWith(d2, R1Row, hints))
+    assert e2.kind == invalidValue and e2.path == "/x"
+    assert r1ValCalls == 2 and r1FactoryCalls == 1
+
+    # Active non-branch validated field rejects negative value at /active.
+    r1ValCalls = 0
+    r1FactoryCalls = 0
+    var d3 = script(@["active", "a", "b", "c"], @[-3], @["r1Off", "r1Off", "r1Off"])
+    let e3 = rejected(decodeWith(d3, R1Row, hints))
+    assert e3.kind == invalidValue and e3.path == "/active"
+    assert r1ValCalls == 1 and r1FactoryCalls == 1
+
+proc runR1ParityTests() =
+  checkR1Strategy("linear,direct")
+  checkR1Strategy("linear,shared")
+  checkR1Strategy("switch,direct")
+  checkR1Strategy("switch,shared")
+  checkR1Strategy("default")
+
+  # Write-side: skipSerializing field with negative value must NOT run validate(r1Positive).
+  r1ValCalls = 0
+  var w = default(KeyWriter)
+  assert must(encode(w, R1WriteExcluded(hidden: -9, visible: 4))) == @["visible"]
+  assert r1ValCalls == 1
+
+  r1ValCalls = 0
+  var w2 = default(KeyWriter)
+  let ew = rejected(encode(w2, R1WriteExcluded(hidden: -9, visible: -1)))
+  assert ew.kind == invalidValue and ew.path == "/visible"
+  assert r1ValCalls == 1
+
+runR1ParityTests()

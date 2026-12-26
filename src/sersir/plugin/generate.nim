@@ -369,7 +369,7 @@ proc writeRecord(c: var Code; m: Layout; lp: LayoutPlan; tag = "") =
     if lp.tagPrefix:
       c.line(4, "when typeof(ssWriter) is PositionalSerializer:")
       c.line(6, "atPath(" & c.literal(lp.fields[choice.tag].writeKey) & "):")
-      c.writeValue(m, tagField, 8)
+      c.writeValue(m, tagField, 8, validate = lp.fields[choice.tag].validateOnWrite)
   # Static layouts need neither a counting pass nor runtime inclusion flags.
   let first = ord(tag != "")
   let width = first + lp.writeWidth
@@ -382,7 +382,7 @@ proc writeRecord(c: var Code; m: Layout; lp: LayoutPlan; tag = "") =
       if not fp.writeActive: continue
       let key = c.literal(fp.writeKey)
       c.line(2, "atPath(" & key & "):")
-      c.validateValue(f.opts, c.access(m, f), 4)
+      if fp.validateOnWrite: c.validateValue(f.opts, c.access(m, f), 4)
       c.fieldKey(4, $index, key)
       c.writeValue(m, f, 4, validate = false)
       inc index
@@ -416,7 +416,7 @@ proc writeRecord(c: var Code; m: Layout; lp: LayoutPlan; tag = "") =
     let key = c.literal(fp.writeKey)
     c.line(2, "if ssWrite" & $i & ":")
     c.line(4, "atPath(" & key & "):")
-    c.validateValue(f.opts, c.access(m, f), 6)
+    if fp.validateOnWrite: c.validateValue(f.opts, c.access(m, f), 6)
     c.fieldKey(6, "ssIndex", key)
     c.writeValue(m, f, 6, validate = false)
     c.line(4, "inc ssIndex")
@@ -463,7 +463,7 @@ proc emitWriter(c: var Code; schema: Schema; plan: SchemaPlan; path: ForwardPath
     template pf: Field = m.fields[plan.participant]
     discard c.cycleGuard(path, m, true)
     c.emitViaCycleCheck(c.slot(pf.decl.typ), schema.opts.label, "serialize", rootKey, false, 2)
-    c.writeValue(m, pf, 2)
+    c.writeValue(m, pf, 2, validate = plan.layouts[RootLayout].fields[plan.participant].validateOnWrite)
     return
   if plan.strategy == RecordNode:
     c.writeRecord(schema.layouts[RootLayout], plan.layouts[RootLayout])
@@ -742,28 +742,35 @@ proc defaultFallback(c: var Code; f: Field; fp: FieldPlan): string =
 proc fieldValue(c: var Code; f: Field; fp: FieldPlan; i: FieldId; indent: int; staged = "";
     transparent = false): string =
   let v = if staged == "": value(i) else: staged
-  if fp.missing != Required or not fp.readActive:
+  case fp.restore
+  of RestoreSkipped:
     let typ = c.slot(f.decl.typ)
     let slot = "filled[" & typ & "]("
     let fallback = c.defaultFallback(f, fp)
     let needsPath = not transparent and fp.missing == DefaultFactory
     # Ignored inputs keep just a presence bit. Materialize their default into a
     # slot right at declaration order so effects execute strictly in LR order.
-    if not fp.readActive:
-      let target = if staged == "": "ssSkipped" & $i else: staged
-      if staged == "": c.line(indent, "var " & target & " = emptySlot(" & typ & ")")
-      if needsPath:
-        c.line(indent, "atPath(" & c.inputPath(fp, i) & "):")
-        c.line(indent + 2, target & " = " & slot & fallback & ")")
-      else:
-        c.line(indent, target & " = " & slot & fallback & ")")
-      return "takeReady(" & target & ")"
+    let target = if staged == "": "ssSkipped" & $i else: staged
+    if staged == "": c.line(indent, "var " & target & " = emptySlot(" & typ & ")")
+    if needsPath:
+      c.line(indent, "atPath(" & c.inputPath(fp, i) & "):")
+      c.line(indent + 2, target & " = " & slot & fallback & ")")
+    else:
+      c.line(indent, target & " = " & slot & fallback & ")")
+    return "takeReady(" & target & ")"
+  of RestoreDefault:
+    let typ = c.slot(f.decl.typ)
+    let slot = "filled[" & typ & "]("
+    let fallback = c.defaultFallback(f, fp)
+    let needsPath = not transparent and fp.missing == DefaultFactory
     if needsPath:
       c.line(indent, "if not present(" & v & "):")
       c.line(indent + 2, "atPath(" & c.inputPath(fp, i) & "):")
       c.line(indent + 4, v & " = " & slot & fallback & ")")
     else:
       c.line(indent, "if not present(" & v & "): " & v & " = " & slot & fallback & ")")
+  of RestoreRequired:
+    discard
   if staged != "": return "takeReady(" & v & ")"
   result = "takeField(" & v & ", " & c.literal(fp.canonicalKey) & ")"
 
@@ -797,13 +804,14 @@ proc finish(c: var Code; m: Layout; lp: LayoutPlan; model: string; indent: int; 
   var fields = tags
   c.arguments(m, items, active, RootRecord, fields)
   c.line(indent, "result = " & model & "(" & fields.join(", ") & ")")
-  # Inspect only active participating fields (including defaults), never skipped or inactive ones (A77).
+  # Inspect only active participating fields per FieldPlan.validateOnRead (A77 / R1).
   for i, f in m.fields:
-    if f.gate notin active or not lp.fields[i].readActive or not f.opts.validator.hasMore: continue
+    template fp: FieldPlan = lp.fields[i]
+    if fp.gate notin active or not fp.validateOnRead: continue
     let field = c.access(m, f, "result")
     if lp.transparent: c.validateValue(f.opts, field, indent)
     else:
-      c.line(indent, "atPath(" & c.inputPath(lp.fields[i], i) & "):")
+      c.line(indent, "atPath(" & c.inputPath(fp, i) & "):")
       c.validateValue(f.opts, field, indent+2)
 
 proc construct(c: var Code; m: Layout; lp: LayoutPlan; model: string; indent: int; start: ChoiceId;
@@ -858,10 +866,11 @@ proc construct(c: var Code; m: Layout; lp: LayoutPlan; model: string; indent: in
     if prepared.len != 0:
       if fp.gate in active and fp.role != Discriminator: items[i] = prepared[i]
     elif fp.gate in active and fp.role != Discriminator:
-      if not fp.readActive or fp.missing != Required:
+      case fp.restore
+      of RestoreSkipped, RestoreDefault:
         flushRequired()
         items[i] = c.fieldValue(f, fp, i, indent)
-      else:
+      of RestoreRequired:
         reqNames.add c.literal(fp.canonicalKey)
         reqPresent.add "supplied(" & value(i) & ")"
         items[i] = "takeReady(" & value(i) & ")"
@@ -880,27 +889,9 @@ proc choicesOf(m: Layout; r: RecordId): seq[ChoiceId] =
 
 proc emitRecordBuild(c: var Code; m: Layout; lp: LayoutPlan; r: RecordId; target, typ: string;
                      indent: int; start: int; rChoices: seq[ChoiceId]; active: seq[GateId];
-                     tags: seq[string]; items: Pool[FieldId, string]; builtChildren: var seq[RecordId]) =
-  # Build each direct child record once in the earliest scope where its gate is active.
-  for member in m.records[r].members:
-    case member
-    of NestedRecord(childId):
-      if childId in builtChildren: continue
-      let childGate = m.records[childId].field.gate
-      if childGate in active:
-        builtChildren.add childId
-        let childVar = "ssRec" & $childId
-        let childType = c.slot(m.records[childId].field.decl.typ)
-        let childChoices = m.choicesOf(childId)
-        var subBuilt = builtChildren
-        if childChoices.len == 0:
-          c.emitRecordBuild(m, lp, childId, "let " & childVar, childType, indent, 0,
-                            childChoices, active, @[], items, subBuilt)
-        else:
-          c.line(indent, "var " & childVar & " = emptySlot(" & childType & ")")
-          c.emitRecordBuild(m, lp, childId, childVar & " = filled[" & childType & "]", childType,
-                            indent, 0, childChoices, active, @[], items, subBuilt)
-    of LeafField(_): discard
+                     tags: seq[string]; items: Pool[FieldId, string]; childHasSlot: Pool[RecordId, bool]) =
+  # Emit constructors for a single record r using already-built direct children
+  # (constructed bottom-up in constructIndependent, gated solely by their own gate).
   var idx = start
   while idx >= 0 and idx < rChoices.len:
     let cIdx = rChoices[idx]
@@ -912,9 +903,8 @@ proc emitRecordBuild(c: var Code; m: Layout; lp: LayoutPlan; r: RecordId; target
       c.line(indent, "case ssChosen" & $cIdx)
       for arm in choice.arms:
         c.line(indent, "of " & $arm.id & ":")
-        var branchBuilt = builtChildren
         c.emitRecordBuild(m, lp, r, target, typ & "." & c.slot(head(arm.labels)), indent + 2,
-                          idx + 1, rChoices, active & @[arm.id], tags, items, branchBuilt)
+                          idx + 1, rChoices, active & @[arm.id], tags, items, childHasSlot)
       c.line(indent, "else: reject(invalidValue, \"missing branch evidence\")")
       return
     template f: Field = m.fields[choice.tag]
@@ -929,9 +919,8 @@ proc emitRecordBuild(c: var Code; m: Layout; lp: LayoutPlan; r: RecordId; target
         let test = if f.opts.untagged: $arm.id else: selected
         c.line(indent, "of " & test & ":")
         let tagArg = c.name(f) & ": " & selected
-        var branchBuilt = builtChildren
         c.emitRecordBuild(m, lp, r, target, typ, indent + 2, idx + 1, rChoices,
-                          active & @[arm.id], tags & @[tagArg], items, branchBuilt)
+                          active & @[arm.id], tags & @[tagArg], items, childHasSlot)
     if f.opts.untagged:
       c.line(indent, "else: reject(invalidValue, \"missing branch evidence\")")
     return
@@ -942,7 +931,7 @@ proc emitRecordBuild(c: var Code; m: Layout; lp: LayoutPlan; r: RecordId; target
       template cf: Field = m.records[childId].field
       if cf.gate notin active: continue
       let childVar = "ssRec" & $childId
-      let childExpr = if m.choicesOf(childId).len == 0: childVar else: "takeReady(" & childVar & ")"
+      let childExpr = if childHasSlot[childId]: "takeReady(" & childVar & ")" else: childVar
       args.add c.name(cf) & ": " & childExpr
     of LeafField(i):
       template lf: Field = m.fields[i]
@@ -954,10 +943,10 @@ proc emitRecordBuild(c: var Code; m: Layout; lp: LayoutPlan; r: RecordId; target
   else: c.line(indent, target & " = " & ctorExpr)
 
 proc constructIndependent(c: var Code; m: Layout; lp: LayoutPlan; model: string) =
-  # Constructor graph (S12 / S25): resolve selectors and active gates first,
-  # reject supplied inactive leaves, run ordered checks/restores/validators once,
-  # then construct each record in its earliest known-active scope without
-  # Cartesian duplication of independent children.
+  # Constructor graph (S12 / S25 / R4): resolve selectors and active gates first,
+  # reject supplied inactive leaves, run ordered checks/restores/validators once
+  # per SchemaPlan, then construct each child record ONCE bottom-up in a scope
+  # gated solely by its own gate before constructing RootRecord.
   var ready, keys: seq[string] = @[]
   var items = default(Pool[FieldId, string])
   for f in m.fields: items.add ""
@@ -987,7 +976,8 @@ proc constructIndependent(c: var Code; m: Layout; lp: LayoutPlan; model: string)
         c.line(step, "let " & tmp & " = " & selector)
         c.select(choice, tmp, step, "ssActive")
         c.line(step, "ssTagSlot" & $i & " = filled[" & c.slot(f.decl.typ) & "](" & tmp & ")")
-        c.line(2, "elif " & seen(i) & ":")
+        let presentCheck = if lp.fields[i].readActive: seen(i) else: ignored(i)
+        c.line(2, "elif " & presentCheck & ":")
         c.line(4, "atPath(" & c.inputPath(lp.fields[i], i) & "): reject(invalidValue, \"inactive field\")")
       else:
         let tag = "ssTag" & $i
@@ -1010,37 +1000,50 @@ proc constructIndependent(c: var Code; m: Layout; lp: LayoutPlan; model: string)
     if fp.role == Discriminator: continue
     let active = gate(fp.gate, "ssActive")
     let key = c.literal(fp.canonicalKey)
-    if not fp.readActive:
+    let conditional = fp.gate != Shared
+    case fp.restore
+    of RestoreSkipped:
       flushIndependent()
       let slotName = "ssSkipped" & $i
       c.line(2, "var " & slotName & " = emptySlot(" & c.slot(f.decl.typ) & ")")
-      let conditional = fp.gate != Shared
       if conditional: c.line(2, "if " & active & ":")
       items[i] = c.fieldValue(f, fp, i, (if conditional: 4 else: 2), slotName)
-    elif fp.missing != Required:
+    of RestoreDefault:
       flushIndependent()
-      let conditional = fp.gate != Shared
       if conditional: c.line(2, "if " & active & ":")
       items[i] = c.fieldValue(f, fp, i, (if conditional: 4 else: 2), value(i))
-    else:
+    of RestoreRequired:
       items[i] = "takeReady(" & value(i) & ")"
-      let skip = if fp.gate == Shared: "" else: "not " & active & " or "
+      let skip = if not conditional: "" else: "not " & active & " or "
       ready.add skip & "supplied(" & value(i) & ")"
       keys.add key
   flushIndependent()
-  # Validate all participating active fields once in declaration order.
+  # Validate all participating active fields once in declaration order per FieldPlan.validateOnRead (R1).
   for i, f in m.fields:
     template fp: FieldPlan = lp.fields[i]
-    if not f.opts.validator.hasMore: continue
+    if not fp.validateOnRead: continue
     let conditional = fp.gate != Shared
     let step = if conditional: 4 else: 2
     if fp.role == Discriminator:
-      let tagExpr =
-        if conditional: "peekTag(ssTagSlot" & $i & ", " & c.literal(fp.canonicalKey) & ")"
-        else: "ssTag" & $i
       if conditional: c.line(2, "if " & gate(fp.gate, "ssActive") & ":")
-      c.line(step, "atPath(" & c.inputPath(fp, i) & "):")
-      c.validateValue(f.opts, tagExpr, step + 2)
+      if f.opts.untagged:
+        var tagChoice = ChoiceId(0)
+        for cIdx, ch in m.choices:
+          if not ch.native and ch.tag == i:
+            tagChoice = cIdx
+            break
+        c.line(step, "atPath(" & c.inputPath(fp, i) & "):")
+        c.line(step + 2, "case ssChosen" & $tagChoice)
+        for arm in m.choices[tagChoice].arms:
+          c.line(step + 2, "of " & $arm.id & ":")
+          c.validateValue(f.opts, c.slot(head(arm.labels)), step + 4)
+        c.line(step + 2, "else: discard")
+      else:
+        let tagExpr =
+          if conditional: "peekTag(ssTagSlot" & $i & ", " & c.literal(fp.canonicalKey) & ")"
+          else: "ssTag" & $i
+        c.line(step, "atPath(" & c.inputPath(fp, i) & "):")
+        c.validateValue(f.opts, tagExpr, step + 2)
     else:
       let typ = c.slot(f.decl.typ)
       if conditional:
@@ -1073,8 +1076,34 @@ proc constructIndependent(c: var Code; m: Layout; lp: LayoutPlan; model: string)
       expr = "(if " & gate(fp.gate, "ssActive") & ": " & expr & " else: " & zero & ")"
     c.line(2, "let " & local & " = " & expr)
     items[i] = local
-  var built: seq[RecordId] = @[]
-  c.emitRecordBuild(m, lp, RootRecord, "result", model, 2, 0, m.choicesOf(RootRecord), @[Shared], @[], items, built)
+  # Build child records bottom-up ONCE in a scope gated solely by each child's own gate.
+  var childHasSlot = default(Pool[RecordId, bool])
+  for r in m.records: childHasSlot.add false
+  for rIdx in countdown(m.records.len - 1, 1):
+    let childId = RecordId(rIdx)
+    let childGate = m.records[childId].field.gate
+    let parentId = m.records[childId].field.parent
+    let childType = c.slot(m.records[childId].field.decl.typ)
+    let childChoices = m.choicesOf(childId)
+    let childVar = "ssRec" & $childId
+    let needsSlot = childGate != Shared or childChoices.len > 0 or ownerChoices[parentId] > 0
+    childHasSlot[childId] = needsSlot
+    let baseActive = if childGate == Shared: @[Shared] else: @[Shared, childGate]
+    if not needsSlot:
+      c.emitRecordBuild(m, lp, childId, "let " & childVar, childType, 2, 0,
+                        childChoices, baseActive, @[], items, childHasSlot)
+    else:
+      c.line(2, "var " & childVar & " = emptySlot(" & childType & ")")
+      let target = childVar & " = filled[" & childType & "]"
+      if childGate != Shared:
+        c.line(2, "if " & gate(childGate, "ssActive") & ":")
+        c.emitRecordBuild(m, lp, childId, target, childType, 4, 0,
+                          childChoices, baseActive, @[], items, childHasSlot)
+      else:
+        c.emitRecordBuild(m, lp, childId, target, childType, 2, 0,
+                          childChoices, baseActive, @[], items, childHasSlot)
+  c.emitRecordBuild(m, lp, RootRecord, "result", model, 2, 0,
+                    m.choicesOf(RootRecord), @[Shared], @[], items, childHasSlot)
 
 proc constructBatch(c: var Code; m: Layout; lp: LayoutPlan; model: string) =
   # Preserve exact declaration order for required checks and default factories:
@@ -1083,7 +1112,7 @@ proc constructBatch(c: var Code; m: Layout; lp: LayoutPlan; model: string) =
   let uniform = lp.groups.len == 1 and lp.groups[GroupId(0)].len == m.fields.len
   var allRequired = true
   for fp in lp.fields:
-    if not fp.readActive or fp.missing != Required:
+    if fp.restore != RestoreRequired:
       allRequired = false
       break
   var fields = default(Pool[FieldId, string])
@@ -1106,14 +1135,15 @@ proc constructBatch(c: var Code; m: Layout; lp: LayoutPlan; model: string) =
       runPresent.setLen(0)
   for i, f in m.fields:
     template fp: FieldPlan = lp.fields[i]
-    if not fp.readActive:
+    case fp.restore
+    of RestoreSkipped:
       flushRun()
       fields.add c.fieldValue(f, fp, i, 2)
-    elif fp.missing != Required:
+    of RestoreDefault:
       flushRun()
       let v = lp.storage(i)
       fields.add c.fieldValue(f, fp, i, 2, v)
-    else:
+    of RestoreRequired:
       let v = lp.storage(i)
       runNames.add c.literal(fp.canonicalKey)
       runPresent.add "supplied(" & v & ")"
@@ -1157,18 +1187,10 @@ proc readRecord(c: var Code; schema: Schema; m: Layout; lp: LayoutPlan; model: s
     let expectedCount = if lp.tagPrefix: "ssCount" else: $lp.readCount
     c.line(2, "when typeof(ssReader) is PositionalDeserializer:")
     c.line(4, "requireWidth(ssIndex, " & expectedCount & ")")
-  var hasChildChoice = false
-  for choice in m.choices:
-    if choice.owner != RootRecord:
-      hasChildChoice = true
-      break
-  if hasChildChoice:
-    c.constructIndependent(m, lp, model)
-  else:
-    case lp.construct
-    of BatchConstruct: c.constructBatch(m, lp, model)
-    of SharedChoiceConstruct: c.constructIndependent(m, lp, model)
-    of DirectConstruct: c.construct(m, lp, model, 2, ChoiceId(0), @[Shared], @[], default(Pool[FieldId, string]))
+  case lp.construct
+  of BatchConstruct: c.constructBatch(m, lp, model)
+  of SharedChoiceConstruct: c.constructIndependent(m, lp, model)
+  of DirectConstruct: c.construct(m, lp, model, 2, ChoiceId(0), @[Shared], @[], default(Pool[FieldId, string]))
 
 proc emitReader(c: var Code; schema: Schema; plan: SchemaPlan; path: ForwardPath; rootKey: string) =
   let model = c.slot(schema.model)
