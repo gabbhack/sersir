@@ -59,7 +59,7 @@ stage_adapter() {
   sed -i "s|sersir#[a-f0-9]\{40\}|sersir#$pin_core|g" "$work/$name.nimble"
   if [[ -n $(git -C "$work" status --porcelain) ]]; then
     git -C "$work" add "$name.nimble"
-    git -C "$work" commit -q -m "S17: закрепить локальный кандидат ядра для проверки Pnak"
+    git -C "$work" commit -q -m "S17: pin local core candidate for Pnak verification"
   fi
   if [[ ! -d "$remotes/$name.git" ]]; then
     git init --bare -q "$remotes/$name.git"
@@ -74,7 +74,7 @@ pc_pin_sha=$(stage_adapter sersir_postcard "$pc" "$core_sha" candidate)
 
 # Also publish a second commit on sersir.git with IDENTICAL src/ for A42/A107 negative control.
 git clone -q "$core" "$tmp/stage_bad_core"
-git -C "$tmp/stage_bad_core" commit --allow-empty -q -m "S17: контрольный коммит с идентичным src для проверки неверного пина"
+git -C "$tmp/stage_bad_core" commit --allow-empty -q -m "S17: control commit with identical src for bad-pin check"
 bad_core_sha=$(git -C "$tmp/stage_bad_core" rev-parse HEAD)
 git -C "$tmp/stage_bad_core" diff --quiet "$core_sha" "$bad_core_sha" -- src/
 git -C "$tmp/stage_bad_core" push -q "$remotes/sersir.git" "HEAD:refs/heads/bad-pin"
