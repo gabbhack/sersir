@@ -23,7 +23,7 @@ import sersir/[core, borrow, layout]
 import sersir/plugin/markers
 from sersir/codecs import ssForwarder
 export markers except CodecSite, ssWriteBody, ssReadBody, ssReadBodyWith, ssPlanDump,
-    ssCheckBinding, ssCheckConst, ssBindExpr, ssHasMarker, ssCheckViaCycle
+    ssCheckBinding, ssCheckConst, ssBindExpr, ssHasMarker, ssCheckViaCycle, ssCheckVia
 export core, borrow
 
 # Structural concept lookup also considers client procedures. A matching

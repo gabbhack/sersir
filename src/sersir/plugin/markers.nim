@@ -169,6 +169,8 @@ template ssPlanDump*[T](model: typedesc[(T, )]; hints: static[string] = ""): str
 template ssHasMarker*(candidate: typed; marker: untyped): bool {.plugin: "derivecodec".}
 template ssCheckViaCycle*[W](wire: typedesc[(W, )]; label, client, direction, visited: static[string];
     sawVia: static[bool]) {.plugin: "derivecodec".}
+template ssCheckVia*[W](wire: typedesc[(W, )]; label, path, rootName, client, direction,
+    visited: static[string]; checkPair, publicBoundary: static[bool]) {.plugin: "derivecodec".}
 template ssCheckBinding*(owner, label: static[string]; candidate: typed; head: varargs[typed])
     {.plugin: "derivecodec".}
 template ssCheckConst*[T](value: static[T]) = discard

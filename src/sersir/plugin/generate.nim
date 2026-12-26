@@ -106,6 +106,7 @@ proc splice(dest: var NifBuilder; n: NifCursor; c: var Code; transparent = false
       dest.withTree PragmaP, n.info: dest.bindSym "ssForwarder"
     of "ssHasMarker": libraryCall("ssHasMarker")
     of "ssCheckViaCycle": libraryCall("ssCheckViaCycle")
+    of "ssCheckVia": libraryCall("ssCheckVia")
     of "ssForwarderMarker": dest.bindSym "ssForwarder"
     of "framedPresence": dest.bindSym "framedPresence"
     of "selfConversion": libraryCall("selfConversion")
@@ -252,24 +253,38 @@ proc emitViaCycleCheck(c: var Code; wire, label, dir, rootKey: string; sawVia: b
   c.line(indent, "ssCheckViaCycle((" & wire & ", ), " & c.literal(label) & ", " &
       c.literal(client) & ", " & c.literal(dir) & ", " & c.literal(rootKey) & ", " & flag & ")")
 
-proc emitViaWrite(c: var Code; opts: Options; value: string; indent: int; rootKey = "") =
+proc emitViaChecks(c: var Code; viaChecks: openArray[ViaCheck]; dir, rootKey: string; indent: int) =
+  let client = c.bindings.client
+  for vc in viaChecks:
+    let wire = c.slot(c.bindings.typeRef(vc.wire, vc.opts, "via"))
+    let cp = if vc.checkPair: "true" else: "false"
+    let pb = if vc.publicBoundary: "true" else: "false"
+    c.line(indent, "ssCheckVia((" & wire & ", ), " & c.literal(vc.opts.label) & ", " &
+        c.literal(vc.path) & ", " & c.literal(vc.rootName) & ", " & c.literal(client) & ", " &
+        c.literal(dir) & ", " & c.literal(rootKey) & ", " & cp & ", " & pb & ")")
+
+proc emitViaWrite(c: var Code; opts: Options; value: string; indent: int; rootKey = "";
+    viaChecks: openArray[ViaCheck] = @[]) =
   let locNode = if opts.ownerNode.hasMore: opts.ownerNode else: opts.viaWire
   c.bindings.ownerImport(locNode, opts, "toWire")
   let wire = c.slot(c.bindings.typeRef(opts.viaWire, opts, "via"))
   if rootKey != "":
     c.emitViaCycleCheck(wire, opts.label, "serialize", rootKey, true, indent)
+  c.emitViaChecks(viaChecks, "serialize", rootKey, indent)
   let msg = c.literal("sersir: toWire must return declared wire type on " & opts.label)
   c.line(indent, "block:")
   c.line(indent + 2, "let ssWire = toWire(" & value & ", " & wire & ")")
   c.line(indent + 2, "when not (typeof(ssWire) is " & wire & " and " & wire & " is typeof(ssWire)): {.error: " & msg & ".}")
   c.line(indent + 2, "serialize(ssWriter, ssWire)")
 
-proc emitViaRead(c: var Code; opts: Options; targetType, dest: string; indent: int; rootKey = "") =
+proc emitViaRead(c: var Code; opts: Options; targetType, dest: string; indent: int; rootKey = "";
+    viaChecks: openArray[ViaCheck] = @[]) =
   let locNode = if opts.ownerNode.hasMore: opts.ownerNode else: opts.viaWire
   c.bindings.ownerImport(locNode, opts, "fromWire")
   let wire = c.slot(c.bindings.typeRef(opts.viaWire, opts, "via"))
   if rootKey != "":
     c.emitViaCycleCheck(wire, opts.label, "deserialize", rootKey, true, indent)
+  c.emitViaChecks(viaChecks, "deserialize", rootKey, indent)
   let msg = c.literal("sersir: fromWire must return declared target type on " & opts.label)
   c.line(indent, "block:")
   c.line(indent + 2, "let ssWire = deserialize(ssReader, " & wire & ")")
@@ -463,8 +478,10 @@ proc emitWriter(c: var Code; schema: Schema; plan: SchemaPlan; path: ForwardPath
     template pf: Field = m.fields[plan.participant]
     discard c.cycleGuard(path, m, true)
     c.emitViaCycleCheck(c.slot(pf.decl.typ), schema.opts.label, "serialize", rootKey, false, 2)
+    c.emitViaChecks(schema.viaChecks, "serialize", rootKey, 2)
     c.writeValue(m, pf, 2, validate = plan.layouts[RootLayout].fields[plan.participant].validateOnWrite)
     return
+  c.emitViaChecks(schema.viaChecks, "serialize", rootKey, 2)
   if plan.strategy == RecordNode:
     c.writeRecord(schema.layouts[RootLayout], plan.layouts[RootLayout])
     return
@@ -1200,6 +1217,7 @@ proc emitReader(c: var Code; schema: Schema; plan: SchemaPlan; path: ForwardPath
     template pf: Field = m.fields[plan.participant]
     let guard = c.cycleGuard(path, m, false)
     c.emitViaCycleCheck(c.slot(pf.decl.typ), schema.opts.label, "deserialize", rootKey, false, 2)
+    c.emitViaChecks(schema.viaChecks, "deserialize", rootKey, 2)
     c.readValue(pf, "", 2, guard)
     var items = default(Pool[FieldId, string])
     for i, f in m.fields:
@@ -1207,6 +1225,7 @@ proc emitReader(c: var Code; schema: Schema; plan: SchemaPlan; path: ForwardPath
       else: items.add c.fieldValue(f, lp.fields[i], i, 2, transparent = true)
     c.finish(m, lp, model, 2, items, @[Shared], @[])
     return
+  c.emitViaChecks(schema.viaChecks, "deserialize", rootKey, 2)
   if plan.strategy == RecordNode:
     c.readRecord(schema, schema.layouts[RootLayout], plan.layouts[RootLayout], model)
     return
@@ -1248,14 +1267,14 @@ proc generate*(dest: var NifBuilder; m: Schema; plan: SchemaPlan; writing: bool;
     if plan.strategy == CodecNode:
       code.emitWithWrite(m.opts, "ssObj", 2)
     elif plan.strategy == ConvertedNode:
-      code.emitViaWrite(m.opts, "ssObj", 2, rootKey)
+      code.emitViaWrite(m.opts, "ssObj", 2, rootKey, m.viaChecks)
     else: code.emitWriter(m, plan, path, rootKey)
   else:
     code.line(2, "checkReadMode(typeof(ssReader))")
     if plan.strategy == CodecNode:
       code.emitWithRead(m.opts, code.slot(m.model), "", 2)
     elif plan.strategy == ConvertedNode:
-      code.emitViaRead(m.opts, code.slot(m.model), "", 2, rootKey)
+      code.emitViaRead(m.opts, code.slot(m.model), "", 2, rootKey, m.viaChecks)
     else: code.emitReader(m, plan, path, rootKey)
     for opts in m.validators: code.validateValue(opts, "result", 2)
   var body = createTree()

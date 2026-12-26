@@ -93,6 +93,11 @@ type
     name*, wire*: string
   SchemaMode* = enum
     PairedMode, WriteOnlyMode, ReadOnlyMode
+  ViaCheck* = object
+    wire*: NifCursor
+    opts*: Options
+    path*, rootName*: string
+    checkPair*, publicBoundary*: bool
   Schema* = object
     model*: NifCursor
     rootSym*: SymId
@@ -104,6 +109,7 @@ type
     layouts*: Pool[LayoutId, Layout]
     participant*: FieldId
     validators*: seq[Options]
+    viaChecks*: seq[ViaCheck]
 
 proc `=copy`(dest: var Layout; src: Layout) {.error.}
 proc `=dup`(src: Layout): Layout {.error.}
@@ -241,7 +247,13 @@ proc isExportedDecl*(decl: TypeDecl; defs: NifCursor): bool =
       return true
   result = false
 
-proc isBoundaryContainer*(decl: TypeDecl): bool =
+proc isStdOpt*(decl: TypeDecl): bool =
+  if not decl.genericHead.hasMore: return false
+  var t = createTree()
+  t.bindSym "Opt"
+  result = decl.genericHead.symId == snapshot(t).symId
+
+proc isStdContainer*(decl: TypeDecl): bool =
   if not decl.genericHead.hasMore: return false
   let sym = decl.genericHead.symId
   var t = createTree()
@@ -598,9 +610,6 @@ proc parts(ctx: Context; hierarchy: seq[TypeDecl]; enforce = true): seq[Part] {.
     result.add Part(owner: opts, body: decl.body)
 
 proc isOptType(typ, declarations: NifCursor): bool =
-  var optTree = createTree()
-  optTree.bindSym "Opt"
-  let optSym = snapshot(optTree).symId
   var cur = typ
   var seen: seq[SymId] = @[]
   while cur.kind == Symbol and cur.symId notin seen:
@@ -608,7 +617,7 @@ proc isOptType(typ, declarations: NifCursor): bool =
     let node = findTypeDecl(declarations, cur.symId)
     if not node.hasMore: return false
     let decl = node.asTypeDecl
-    if decl.genericHead.hasMore and decl.genericHead.symId == optSym: return true
+    if decl.isStdOpt: return true
     if decl.body.kind == Symbol:
       cur = decl.body
       continue
@@ -1037,23 +1046,24 @@ proc buildRecordSpec*(shape: Layout; r: RecordId): RecordSpec =
   RecordSpec(name: name, choices: specs, children: children)
 proc analyzeImpl(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
                  origin, direction, site: string; mode: SchemaMode; publicBoundary: bool; boundaryPath: string;
-                 rootRefs: int; visited: var seq[BoundaryKey]): Schema {.raises: SchemaError.}
+                 rootRefs: int; visited: var seq[BoundaryKey]; visitedNames: var seq[string];
+                 viaChecks: var seq[ViaCheck]): Schema {.raises: SchemaError.}
 
-proc walkBoundaryType(typ: NifCursor; ctx: Context; path: string; visited: var seq[
-    BoundaryKey]) {.raises: SchemaError.} =
+proc walkBoundaryType(typ: NifCursor; ctx: Context; path: string; visited: var seq[BoundaryKey];
+    visitedNames: var seq[string]; viaChecks: var seq[ViaCheck]) {.raises: SchemaError.} =
   if typ.typeKind == ArrayT:
-    walkBoundaryType(typ.firstChild, ctx, path, visited)
+    walkBoundaryType(typ.firstChild, ctx, path, visited, visitedNames, viaChecks)
     return
   if typ.typeKind == TupleT:
     for child in typ.children:
       if child.otherKind in {FldU, GfldU}:
-        walkBoundaryType(child.asLocal.typ, ctx, path, visited)
+        walkBoundaryType(child.asLocal.typ, ctx, path, visited, visitedNames, viaChecks)
       elif child.kind == TagLit and child.tagText == "kv":
         var v = child.firstChild
         skip v
-        if v.hasMore: walkBoundaryType(v, ctx, path, visited)
+        if v.hasMore: walkBoundaryType(v, ctx, path, visited, visitedNames, viaChecks)
       else:
-        walkBoundaryType(child, ctx, path, visited)
+        walkBoundaryType(child, ctx, path, visited, visitedNames, viaChecks)
     return
   var arg = typ
   var refs = 0
@@ -1077,18 +1087,24 @@ proc walkBoundaryType(typ: NifCursor; ctx: Context; path: string; visited: var s
         decl.checkAlias(ctx.origin, decl.body.typeKind == RefT)
       arg = decl.body
       continue
-    if decl.isBoundaryContainer:
+    if decl.body.typeKind in {ArrayT, TupleT}:
+      decl.checkAlias(ctx.origin, false)
+      walkBoundaryType(decl.body, ctx, path, visited, visitedNames, viaChecks)
+      return
+    if decl.isStdContainer:
       var elem = decl.genericHead
       skip elem
       while elem.hasMore:
-        walkBoundaryType(elem, ctx, path, visited)
+        walkBoundaryType(elem, ctx, path, visited, visitedNames, viaChecks)
         skip elem
       return
     if decl.body.typeKind != ObjectT: return
     if refs != ord(decl.innerObject) or not decl.marked(ctx.origin, ctx.direction): return
     let key: BoundaryKey = (sym: decl.name.symId, refs: refs)
-    if key in visited: return
+    let nameKey = $refs & ":" & decl.name.symId.symText
+    if key in visited or nameKey in visitedNames: return
     visited.add key
+    visitedNames.add nameKey
     var childHierarchy: seq[TypeDecl] = @[decl]
     var baseArg = decl.recordBase
     var seenBases: seq[SymId] = @[decl.name.symId]
@@ -1107,10 +1123,18 @@ proc walkBoundaryType(typ: NifCursor; ctx: Context; path: string; visited: var s
       baseArg = baseDecl.recordBase
     let childMode = decl.declaredMode(ctx.origin)
     discard analyzeImpl(typ, ctx.declarations, childHierarchy, ctx.origin, ctx.direction, "", childMode, true, path,
-        refs, visited)
+        refs, visited, visitedNames, viaChecks)
     return
 
-proc checkPublicBoundary(schema: Schema; ctx: Context; visited: var seq[BoundaryKey]) {.raises: SchemaError.} =
+proc checkBoundaryType*(typ, declarations: NifCursor; origin, direction, path: string;
+    visitedNames: var seq[string]; viaChecks: var seq[ViaCheck]) {.raises: SchemaError.} =
+  let ctx = Context(declarations: declarations, origin: origin, direction: direction, registration: "",
+    mode: PairedMode, publicBoundary: true, boundaryPath: path)
+  var visited: seq[BoundaryKey] = @[]
+  walkBoundaryType(typ, ctx, path, visited, visitedNames, viaChecks)
+
+proc checkPublicBoundary(schema: Schema; ctx: Context; visited: var seq[BoundaryKey];
+    visitedNames: var seq[string]; viaChecks: var seq[ViaCheck]) {.raises: SchemaError.} =
   for shape in schema.layouts:
     for f in shape.fields:
       if ctx.direction == "deserialize":
@@ -1118,9 +1142,9 @@ proc checkPublicBoundary(schema: Schema; ctx: Context; visited: var seq[Boundary
       else:
         if f.opts.noWrite or f.opts.viaWire.hasMore or f.opts.withCodec.hasMore: continue
       let nextPath = if ctx.boundaryPath == "": f.opts.label else: ctx.boundaryPath & " -> " & f.opts.label
-      walkBoundaryType(f.decl.typ, ctx, nextPath, visited)
+      walkBoundaryType(f.decl.typ, ctx, nextPath, visited, visitedNames, viaChecks)
 
-proc checkFieldAliases(typ, declarations: NifCursor; origin: string; seen: var seq[SymId]) {.raises: SchemaError.} =
+proc checkFieldAliases*(typ, declarations: NifCursor; origin: string; seen: var seq[SymId]) {.raises: SchemaError.} =
   if typ.typeKind == RefT:
     checkFieldAliases(typ.firstChild, declarations, origin, seen)
     return
@@ -1157,14 +1181,21 @@ proc checkFieldAliases(typ, declarations: NifCursor; origin: string; seen: var s
         if head.hasMore: head.asTypeDecl.checkAlias(origin, decl.body.typeKind == RefT)
     checkFieldAliases(decl.body, declarations, origin, seen)
     return
-  if decl.genericHead.hasMore and decl.genericHead.symId.symBasename in ["seq", "Opt", "Table"]:
+  if decl.body.typeKind in {ArrayT, TupleT}:
+    decl.checkAlias(origin, false)
+    if decl.genericHead.hasMore:
+      let head = findTypeDecl(declarations, decl.genericHead.symId)
+      if head.hasMore: head.asTypeDecl.checkAlias(origin, false)
+    checkFieldAliases(decl.body, declarations, origin, seen)
+    return
+  if decl.isStdContainer:
     var arg = decl.genericHead
     skip arg
     while arg.hasMore:
       checkFieldAliases(arg, declarations, origin, seen)
       skip arg
 
-proc checkNestedPair(typ, loc, declarations: NifCursor; origin, rootName, fieldLabel: string;
+proc checkNestedPair*(typ, loc, declarations: NifCursor; origin, rootName, fieldLabel: string;
     seen: var seq[SymId]) {.raises: SchemaError.} =
   if typ.typeKind == RefT:
     checkNestedPair(typ.firstChild, loc, declarations, origin, rootName, fieldLabel, seen)
@@ -1192,14 +1223,13 @@ proc checkNestedPair(typ, loc, declarations: NifCursor; origin, rootName, fieldL
   var hasWrite = decl.hasMarker(origin, "serialize")
   var hasRead = decl.hasMarker(origin, "deserialize")
   if decl.genericHead.hasMore:
-    let headName = decl.genericHead.symId.symBasename
     let headNode = findTypeDecl(declarations, decl.genericHead.symId)
     if headNode.hasMore:
       let headDecl = headNode.asTypeDecl
       hasSerde = hasSerde or headDecl.hasMarker(origin, "serde")
       hasWrite = hasWrite or headDecl.hasMarker(origin, "serialize")
       hasRead = hasRead or headDecl.hasMarker(origin, "deserialize")
-    if headName in ["seq", "Opt", "Table"]:
+    if decl.isStdContainer:
       var arg = decl.genericHead
       skip arg
       while arg.hasMore:
@@ -1214,12 +1244,13 @@ proc checkNestedPair(typ, loc, declarations: NifCursor; origin, rootName, fieldL
     bad(loc, "paired schema " & rootName & " cannot structurally include " & kind & " model " & childName &
         " at " & fieldLabel & "; mark " & childName &
         " with {.serde.}, use a directional parent, or use an explicit field codec")
-  if decl.body.kind == Symbol or decl.body.typeKind == RefT:
+  if decl.body.kind == Symbol or decl.body.typeKind in {RefT, ArrayT, TupleT}:
     checkNestedPair(decl.body, loc, declarations, origin, rootName, fieldLabel, seen)
 
 proc analyzeImpl(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
                  origin, direction, site: string; mode: SchemaMode; publicBoundary: bool; boundaryPath: string;
-                 rootRefs: int; visited: var seq[BoundaryKey]): Schema {.raises: SchemaError.} =
+                 rootRefs: int; visited: var seq[BoundaryKey]; visitedNames: var seq[string];
+                 viaChecks: var seq[ViaCheck]): Schema {.raises: SchemaError.} =
   # The compiler already instantiated each base, including constrained and
   # static parameters. Visit the base first to preserve positional order.
   if hierarchy.len == 0: bad(model, "empty model hierarchy")
@@ -1236,6 +1267,18 @@ proc analyzeImpl(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
     if part.owner.validator.hasMore: result.validators.add part.owner
   if result.opts.withCodec.hasMore or result.opts.viaWire.hasMore:
     for part in parts: checkConverted(part.body, part.owner)
+    if result.opts.viaWire.hasMore:
+      let needPair = mode == PairedMode
+      if needPair or publicBoundary:
+        let nextPath = if boundaryPath == "": result.opts.label else: boundaryPath & " -> " & result.opts.label
+        viaChecks.add ViaCheck(
+          wire: result.opts.viaWire,
+          opts: result.opts,
+          path: nextPath,
+          rootName: hierarchy[0].sourceName,
+          checkPair: needPair,
+          publicBoundary: publicBoundary
+        )
     return
   let rootName = hierarchy[0].sourceName
   let modelName = if model.kind == Symbol: spelling(model) else: rootName
@@ -1323,6 +1366,22 @@ proc analyzeImpl(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
         var seen: seq[SymId] = @[]
         checkNestedPair(f.decl.typ, f.decl.name, declarations, origin, rootName, f.opts.label, seen)
   for shape in result.layouts:
+    for f in shape.fields:
+      if not f.opts.viaWire.hasMore: continue
+      let excludedDir = if direction == "deserialize": f.opts.noRead else: f.opts.noWrite
+      let needPair = mode == PairedMode and not (f.opts.noWrite and f.opts.noRead)
+      let needBoundary = publicBoundary and not excludedDir
+      if needPair or needBoundary:
+        let nextPath = if boundaryPath == "": f.opts.label else: boundaryPath & " -> " & f.opts.label
+        viaChecks.add ViaCheck(
+          wire: f.opts.viaWire,
+          opts: f.opts,
+          path: nextPath,
+          rootName: rootName,
+          checkPair: needPair,
+          publicBoundary: needBoundary
+        )
+  for shape in result.layouts:
     if shape.choices.len > 0:
       let est = estimateRecord(buildRecordSpec(shape, RootRecord))
       if est.exceeds:
@@ -1330,14 +1389,20 @@ proc analyzeImpl(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
           "variant constructor expansion exceeds limit (" & $est.limit & ") on " & result.name &
           "; split independent case blocks into separate child records")
   if publicBoundary:
-    result.checkPublicBoundary(ctx, visited)
+    result.checkPublicBoundary(ctx, visited, visitedNames, viaChecks)
 
 proc analyze*(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
               origin, direction, site: string; mode = PairedMode; publicBoundary = false;
               rootRefs = 0): Schema {.raises: SchemaError.} =
   var visited: seq[BoundaryKey] = @[]
-  if hierarchy.len != 0: visited.add (sym: hierarchy[0].name.symId, refs: rootRefs)
-  analyzeImpl(model, declarations, hierarchy, origin, direction, site, mode, publicBoundary, "", rootRefs, visited)
+  var visitedNames: seq[string] = @[]
+  var viaChecks: seq[ViaCheck] = @[]
+  if hierarchy.len != 0:
+    visited.add (sym: hierarchy[0].name.symId, refs: rootRefs)
+    visitedNames.add $rootRefs & ":" & hierarchy[0].name.symId.symText
+  result = analyzeImpl(model, declarations, hierarchy, origin, direction, site, mode, publicBoundary, "", rootRefs,
+      visited, visitedNames, viaChecks)
+  result.viaChecks = ensureMove(viaChecks)
 
 type ForwardStep* = object
   ## Only the access path and the type participate in the recursion check.
