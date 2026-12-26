@@ -9,7 +9,7 @@ when declared(selfConversion) or declared(convertValue) or declared(tag) or decl
     declared(readVariant) or declared(finishVariant) or declared(writeTag) or declared(readTag) or
     declared(readContent) or declared(finishContent) or declared(ssWriteBody) or declared(ssReadBody) or
     declared(ssRegister) or declared(ssDefaultExpr) or declared(ssCheckHook) or declared(ssBindExpr) or
-        declared(ssCheckBinding) or declared(ssCheckViaCycle) or
+        declared(ssCheckBinding) or declared(ssCheckViaCycle) or declared(ssCheckVia) or
     declared(ssPrefer) or declared(ssExact) or declared(ssExplicit) or declared(ssLabels) or
     declared(ssExplicitLabels) or declared(NoExact) or
     declared(ssWriteFlag) or declared(ssReadFlag) or

@@ -42,22 +42,23 @@ proc requestChildTypes(typ, defs: NifCursor; visited, missing: var seq[SymId]) =
     return
   if typ.kind != Symbol or typ.symId in visited: return
   visited.add typ.symId
-  let n = findTypeDecl(defs, typ.symId)
+  let n = findDecl(defs, typ.symId)
   if not n.hasMore:
     if typ.symId notin missing: missing.add typ.symId
     return
+  if n.stmtKind != TypeS: return
   let d = n.asTypeDecl
-  if d.body.kind == Symbol or d.body.typeKind == RefT:
-    requestChildTypes(d.body, defs, visited, missing)
-    return
   if d.genericHead.hasMore:
     discard d.requestGeneric(defs, missing)
-    if d.genericHead.symId.symBasename in ["seq", "Opt", "Table"]:
-      var arg = d.genericHead
+  if d.body.kind == Symbol or d.body.typeKind in {RefT, ArrayT, TupleT}:
+    requestChildTypes(d.body, defs, visited, missing)
+    return
+  if d.isStdContainer:
+    var arg = d.genericHead
+    skip arg
+    while arg.hasMore:
+      requestChildTypes(arg, defs, visited, missing)
       skip arg
-      while arg.hasMore:
-        requestChildTypes(arg, defs, visited, missing)
-        skip arg
 
 proc requestFields(node, defs, generic: NifCursor; origin: string; visited, childVisited, missing: var seq[SymId]) =
   # Batch each frontier of structural fields. Ordinary values (including
@@ -160,7 +161,10 @@ proc requestBoundaryType(typ, defs: NifCursor; origin, direction: string;
     if decl.body.kind == Symbol or decl.body.typeKind == RefT:
       arg = decl.body
       continue
-    if decl.isBoundaryContainer:
+    if decl.body.typeKind in {ArrayT, TupleT}:
+      requestBoundaryType(decl.body, defs, origin, direction, visited, flatVisited, missing, boundaryVisited)
+      return
+    if decl.isStdContainer:
       var elem = decl.genericHead
       skip elem
       while elem.hasMore:
@@ -206,10 +210,77 @@ proc requestBoundaryType(typ, defs: NifCursor; origin, direction: string;
       curHead = cur.requestGeneric(defs, missing)
     return
 
+proc checkVia(input, defs: NifCursor; origin: string): NifBuilder {.raises: SchemaError.} =
+  var arg = callArgs(input)
+  let wireTuple = arg
+  skip arg
+  let label = arg.stringValue
+  skip arg
+  let path = arg.stringValue
+  skip arg
+  let rootName = arg.stringValue
+  skip arg
+  let client = arg.stringValue
+  skip arg
+  let direction = arg.stringValue
+  skip arg
+  let visitedText = arg.stringValue
+  skip arg
+  let checkPair = arg.tagText == "true"
+  skip arg
+  let publicBoundary = arg.tagText == "true"
+  let wire = if wireTuple.typeKind == TupleT: wireTuple.firstChild else: wireTuple
+  var visitedNames: seq[string] = if visitedText == "": @[] else: visitedText.split(',')
+  var childVisited, bSeen, flatVisited, missing: seq[SymId] = @[]
+  var bVisited: seq[BoundaryKey] = @[]
+  requestChildTypes(wire, defs, childVisited, missing)
+  if publicBoundary:
+    requestBoundaryType(wire, defs, origin, direction, bSeen, flatVisited, missing, bVisited)
+  if missing.len != 0: return needTypes(missing)
+  var seenAlias: seq[SymId] = @[]
+  checkFieldAliases(wire, defs, origin, seenAlias)
+  if checkPair:
+    var seenPair: seq[SymId] = @[]
+    checkNestedPair(wire, input, defs, origin, rootName, label, seenPair)
+  var nestedVia: seq[ViaCheck] = @[]
+  if publicBoundary:
+    checkBoundaryType(wire, defs, origin, direction, path, visitedNames, nestedVia)
+  if nestedVia.len > 0:
+    var b = Bindings(client: client)
+    var stmts = createTree()
+    stmts.withTree StmtsS, input.info:
+      for vc in nestedVia:
+        let nextWire = b.typeRef(vc.wire, vc.opts, "via")
+        stmts.withTree CallS, input.info:
+          stmts.bindSym "ssCheckVia"
+          stmts.openTree("tup", input.info)
+          stmts.addSubtree nextWire
+          stmts.closeTree()
+          stmts.addStrLit vc.opts.label
+          stmts.addStrLit vc.path
+          stmts.addStrLit vc.rootName
+          stmts.addStrLit client
+          stmts.addStrLit direction
+          stmts.addStrLit visitedNames.join(",")
+          if vc.checkPair:
+            stmts.withTree TrueX, input.info: discard
+          else:
+            stmts.withTree FalseX, input.info: discard
+          if vc.publicBoundary:
+            stmts.withTree TrueX, input.info: discard
+          else:
+            stmts.withTree FalseX, input.info: discard
+    result = createTree()
+    result.bindBody(b, snapshot(stmts))
+    return
+  result = createTree()
+  result.withTree StmtsS, input.info: discard
+
 proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   let op = pluginName(input)
   if op == "ssHasMarker": return hasMarker(input)
   if op == "ssCheckViaCycle": return checkViaCycle(input, defs, markerModule())
+  if op == "ssCheckVia": return checkVia(input, defs, markerModule())
   if op == "ssCheckBinding": return checkBinding(input, defs)
   if op == "ssBindExpr": return resolveExpr(input, defs)
   # A structural tuple has no nominal owner to contribute attached

@@ -4,19 +4,12 @@
 ## only a closed path needs overload resolution in the client.
 import plugins, schema, markers, binding
 import std/strutils
-from std/opt import Opt
 
 type
   ForwardPath* = object
     steps*: seq[ForwardStep]
     optional*: bool
   Identity = tuple[name: SymId, refs: int]
-
-proc isOpt(decl: TypeDecl): bool =
-  if not decl.genericHead.hasMore: return false
-  var t = createTree()
-  t.bindSym "Opt"
-  result = decl.genericHead.symId == snapshot(t).symId
 
 proc resolve(typ, defs: NifCursor; missing: var seq[SymId]; refs: var int): seq[TypeDecl] =
   # Resolve aliases before comparing concrete symbols. Do not equate
@@ -65,7 +58,7 @@ proc forwarding*(root: Schema; self: SymId; refs: int; defs: NifCursor; origin, 
     if key == start: return path
     if key in seen: return # A cycle further down gets its own check.
     seen.add key
-    if depth == 0 and decl.isOpt:
+    if depth == 0 and decl.isStdOpt:
       # An option ends a write. On input the adapter may only peek.
       # Guard the wrapper that actually calls the Opt reader.
       if not reading or (path.steps.len > 1 and not path.optional): return
@@ -148,7 +141,7 @@ proc checkViaCycle*(input, defs: NifCursor; origin: string): NifBuilder {.raises
       if td.body.kind == Symbol or td.body.typeKind == RefT:
         walk = td.body
         continue
-      if refs == 0 and td.isOpt:
+      if refs == 0 and td.isStdOpt:
         var payload = td.genericHead
         skip payload
         cur = payload
