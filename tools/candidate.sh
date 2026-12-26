@@ -233,7 +233,7 @@ cmd_selftest() {
 
   # A107: substitute one repo with a DIFFERENT commit SHA having IDENTICAL src/.
   git clone -q "$json" "$tmp/json_same_src"
-  git -C "$tmp/json_same_src" commit --allow-empty -q -m "A107: фиктивный коммит с идентичным src"
+  git -C "$tmp/json_same_src" commit --allow-empty -q -m "A107: synthetic commit with identical src"
   local orig_json alt_json
   orig_json=$(git -C "$json" rev-parse HEAD)
   alt_json=$(git -C "$tmp/json_same_src" rev-parse HEAD)
@@ -259,7 +259,7 @@ cmd_selftest() {
     sed -i "s|sersir#[a-f0-9]\{40\}|sersir#$mc_sha|g" "$dir/$pkg.nimble"
     sed -i "/repository: gabbhack\/sersir$/{n;s/ref: [a-f0-9]\{40\}/ref: $mc_sha/;}" "$dir/.github/workflows/ci.yml"
     git -C "$dir" add "$pkg.nimble" .github/workflows/ci.yml
-    git -C "$dir" commit -q -m "Обновить пины ядра для проверки S16"
+    git -C "$dir" commit -q -m "Update core pins for S16 verification"
   done
   write_manifest candidate "$tmp/stageA.env" "$tmp/m_core" "$tmp/m_json" "$tmp/m_mp" "$tmp/m_pc"
   cmd_check "$tmp/stageA.env" "$tmp/m_core" "$tmp/m_json" "$tmp/m_mp" "$tmp/m_pc" --check-manifests
@@ -270,7 +270,7 @@ cmd_selftest() {
   local fake_core_sha="1111111111111111111111111111111111111111"
   sed -i "s|sersir#[a-f0-9]\{40\}|sersir#$fake_core_sha|g" "$tmp/m_json_drift/sersir_json.nimble"
   git -C "$tmp/m_json_drift" add sersir_json.nimble
-  git -C "$tmp/m_json_drift" commit -q -m "Исказить пин ядра в nimble для проверки S16"
+  git -C "$tmp/m_json_drift" commit -q -m "Drift nimble core pin for S16 verification"
   write_manifest candidate "$tmp/stageA_drift.env" "$tmp/m_core" "$tmp/m_json_drift" "$tmp/m_mp" "$tmp/m_pc"
   if cmd_check "$tmp/stageA_drift.env" "$tmp/m_core" "$tmp/m_json_drift" "$tmp/m_mp" "$tmp/m_pc" --check-manifests > "$tmp/m_nimble_bad.log" 2>&1; then
     echo "selftest FAIL: drifted nimble pin was accepted" >&2
@@ -288,14 +288,14 @@ cmd_selftest() {
   sed -i "/repository: gabbhack\/sersir_msgpack$/{n;s/ref: [a-f0-9]\{40\}/ref: $mm_sha/;}" "$tmp/m_core/.github/workflows/ci.yml"
   sed -i "/repository: gabbhack\/sersir_postcard$/{n;s/ref: [a-f0-9]\{40\}/ref: $mp_sha/;}" "$tmp/m_core/.github/workflows/ci.yml"
   git -C "$tmp/m_core" add .github/workflows/ci.yml
-  git -C "$tmp/m_core" commit -q -m "Обновить пины адаптеров в ci.yml для проверки S16"
+  git -C "$tmp/m_core" commit -q -m "Update adapter pins in ci.yml for S16 verification"
   write_manifest candidate "$tmp/stageB.env" "$tmp/m_core" "$tmp/m_json" "$tmp/m_mp" "$tmp/m_pc"
   echo "SERSIR_CORE_SHA=$mc_sha" >> "$tmp/stageB.env"
   cmd_check "$tmp/stageB.env" "$tmp/m_core" "$tmp/m_json" "$tmp/m_mp" "$tmp/m_pc" --check-manifests --check-core-ci
   echo "selftest A107 (Stage B CI-only bump + adapter manifests) PASSED"
 
   # Stage B (negative): add an empty same-src commit to m_json so sersir/ci.yml drifts -> MUST FAIL.
-  git -C "$tmp/m_json" commit --allow-empty -q -m "Фиктивный коммит адаптера с тем же src"
+  git -C "$tmp/m_json" commit --allow-empty -q -m "Synthetic adapter commit with identical src"
   local new_mj
   new_mj=$(git -C "$tmp/m_json" rev-parse HEAD)
   write_manifest candidate "$tmp/stageB_drift.env" "$tmp/m_core" "$tmp/m_json" "$tmp/m_mp" "$tmp/m_pc"

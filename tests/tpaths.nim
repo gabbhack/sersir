@@ -307,7 +307,7 @@ type
   SpecialItem {.serde.} = object
     emptyKey {.renamed("").}: int
     tildeOne {.renamed("~1").}: int
-    utf8Key {.renamed("ключ/λ~я").}: int
+    utf8Key {.renamed("clé/λ~日").}: int
 
   SpecialArray {.serde.} = object
     items: seq[SpecialItem]
@@ -344,7 +344,7 @@ proc testA112() =
   assert eEmptyUnk.kind == unknownField and eEmptyUnk.path == "/"
 
   # Empty key, ~1 (escaped once -> ~01), and UTF-8 / ~ inside nested array
-  let ks = @["", "~1", "ключ/λ~я"]
+  let ks = @["", "~1", "clé/λ~日"]
   let goodItem = nRec(ks, @[nInt(1), nInt(2), nInt(3)])
   let badEmpty = nRec(ks, @[nStr("bad"), nInt(2), nInt(3)])
   var dArrEmpty = initTree(nRec(@["items"], @[nSeq(@[goodItem, badEmpty])]))
@@ -359,7 +359,7 @@ proc testA112() =
   let badUtf8 = nRec(ks, @[nInt(1), nInt(2), nStr("bad")])
   var dArrUtf8 = initTree(nRec(@["items"], @[nSeq(@[goodItem, goodItem, badUtf8])]))
   let eArrUtf8 = rejected(decode(dArrUtf8, SpecialArray))
-  assert eArrUtf8.kind == wrongType and eArrUtf8.path == "/items/2/ключ~1λ~0я"
+  assert eArrUtf8.kind == wrongType and eArrUtf8.path == "/items/2/clé~1λ~0日"
 
   # Flattened field: no /part segment, and received alias preserved AFTER cursor moves to "tail"
   var dFlatMiss = initTree(nRec(@["tail"], @[nInt(9)]))
