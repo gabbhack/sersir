@@ -23,10 +23,11 @@
   guards), `onUnknownKeys(report(key))`, `validate(check)` ordering, `{.framedPresence.}`
   cycle guards, `flattenable` structural export, non-Cartesian constructor graph for
   independent `case` children, and direct `flatten` of `flattenable, untagged` native sums.
-- **Verification & tooling:** Shared `sersir/binary.takeBytes`, file-based
-  `tests/reject/{schema,nimony}/` runner with A40 meta-checks, coordinated 4-SHA
-  `tools/candidate.sh` (`tools/ci.sh candidate`), and 4-consumer Pnak install matrix
-  `tests/pnak_matrix.sh` (`tools/ci.sh pnak`).
+- **Verification & tooling:** Shared `sersir/binary.takeBytes`, pure Nimony
+  file-based `tests/reject/runner.nim` (`tests/reject/{schema,nimony}/`) with A40
+  meta-checks, `.s.nif` constructor-parity checker `tests/check_ctors.nim`,
+  coordinated 4-SHA `tools/candidate.nim` (`tools/ci.sh candidate`), and 4-consumer
+  Pnak install matrix `tests/pnak_matrix.nim` (`tools/ci.sh pnak`).
 
 ## Historical pre-1.0 · Protocol 3 (breaking, superseded by Protocol 4)
 

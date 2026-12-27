@@ -1,13 +1,11 @@
-#!/bin/sh
-# Verify exact parity between SchemaPlan/cost.nim constructor estimates and
-# actual emitted (oconstr ...) nodes in Nimony .s.nif output (R4 / S12).
-set -eu
-root=$(cd "$(dirname "$0")/.." && pwd)
-compiler=${NIMONY:-nimony}
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+## Verify exact parity between SchemaPlan/cost.nim constructor estimates and
+## actual emitted `(oconstr ...)` nodes in Nimony `.s.nif` output (R4 / S12).
+import std/[envvars, os, osproc, strutils, syncio, tables]
+from std/dirs import removeDir
+from std/paths import path
 
-cat > "$tmp/ctor_parity.nim" <<'NIM'
+const
+  ParitySource = """
 import std/strutils
 import sersir, named
 import sersir/plugin/markers
@@ -252,47 +250,108 @@ try:
   discard decode(r, Row5_5)
   discard decode(r, Row0_10)
 except SerdeFailure: discard
-NIM
+"""
 
-"$compiler" --silentMake --path:"$root/src" --path:"$root/tests" --nimcache:"$tmp/cache" check "$tmp/ctor_parity.nim"
-
-python3 - "$tmp/cache" <<'PY'
-import glob, re, sys
-
-cache = sys.argv[1]
-expected = {
-    "DepRow": 16,
-    "Part9": 2,
-    "DeepRow": 8,
-    "DeepMid": 4,
-    "DeepLeaf": 2,
-    "PlainRow": 4,
-    "PlainPart": 1,
-    "Row10_0": 1024,
-    "Row9_1": 512,
-    "Row8_2": 256,
-    "Row5_5": 32,
-    "Row0_10": 1,
+  ExpectedCounts = [
+    ("DepRow", 16), ("Part9", 2),
+    ("DeepRow", 8), ("DeepMid", 4), ("DeepLeaf", 2),
+    ("PlainRow", 4), ("PlainPart", 1),
+    ("Row10_0", 1024), ("Row9_1", 512), ("Row8_2", 256), ("Row5_5", 32), ("Row0_10", 1),
     # P0 in Row9_1+Row8_2+Row5_5+Row0_10 => 8; P1 in Row8_2+Row5_5+Row0_10 => 6;
     # P2..P4 in Row5_5+Row0_10 => 4; P5..P9 in Row0_10 => 2.
-    "P0": 8, "P1": 6, "P2": 4, "P3": 4, "P4": 4,
-    "P5": 2, "P6": 2, "P7": 2, "P8": 2, "P9": 2,
-}
-counts = {k: 0 for k in expected}
-for path in glob.glob(f"{cache}/*.s.nif"):
-    txt = open(path, errors="ignore").read()
-    for name in counts:
-        counts[name] += len(re.findall(rf"\(oconstr {name}\.", txt))
+    ("P0", 8), ("P1", 6), ("P2", 4), ("P3", 4), ("P4", 4),
+    ("P5", 2), ("P6", 2), ("P7", 2), ("P8", 2), ("P9", 2)
+  ]
 
-mismatches = []
-for name, want in expected.items():
-    got = counts[name]
+var problem {.threadvar.}: string
+
+proc fail(msg: string) {.raises, noreturn.} =
+  problem = msg
+  raise ErrorCode.ValueError
+
+func shell(args: openArray[string]): string =
+  result = ""
+  for a in args:
+    if result.len > 0: result.add ' '
+    result.add quoteShellPosix(a)
+
+func stripLineInfo(tok: string): string =
+  var stop = tok.len
+  for i, ch in tok:
+    if ch in {'@', '~', '.'}:
+      stop = i
+      break
+  result = tok.substr(0, stop - 1)
+
+proc countConstructors(nifText: string; counts: var Table[string, int]) =
+  var i = 0
+  let n = nifText.len
+  while i < n:
+    let ch = nifText[i]
+    if ch == '"':
+      inc i
+      while i < n:
+        if nifText[i] == '\\' and i + 1 < n: i += 2
+        elif nifText[i] == '"':
+          inc i
+          break
+        else: inc i
+      continue
+    if ch == '(':
+      inc i
+      while i < n and nifText[i] in {' ', '\t', '\r', '\n'}: inc i
+      let tagStart = i
+      while i < n and nifText[i] notin {' ', '\t', '\r', '\n', '(', ')', '"'}: inc i
+      let tag = stripLineInfo(nifText.substr(tagStart, i - 1))
+      if tag == "oconstr":
+        while i < n and nifText[i] in {' ', '\t', '\r', '\n'}: inc i
+        if i < n and nifText[i] notin {'(', ')', '"'}:
+          let symStart = i
+          while i < n and nifText[i] notin {' ', '\t', '\r', '\n', '(', ')', '"'}: inc i
+          let base = stripLineInfo(nifText.substr(symStart, i - 1))
+          if base.len > 0:
+            counts[base] = counts.getOrDefault(base) + 1
+      continue
+    inc i
+
+proc mkTempDir(): string {.raises.} =
+  let (output, code) = execCmdEx("mktemp -d")
+  if code != 0: fail("FAIL: mktemp -d failed: " & output)
+  result = output.strip()
+
+proc main() {.raises.} =
+  let root = absolutePath(getEnv("SERSIR", getCurrentDir()))
+  let compiler = getEnv("NIMONY", "nimony")
+  let tmp = mkTempDir()
+  defer:
+    if dirExists(tmp): removeDir(path(tmp))
+
+  let srcFile = tmp / "ctor_parity.nim"
+  let cacheDir = tmp / "cache"
+  writeFile(srcFile, ParitySource)
+
+  let cmd = shell([compiler, "--silentMake", "--path:" & (root / "src"),
+    "--path:" & (root / "tests"), "--nimcache:" & cacheDir, "check", srcFile])
+  let (output, code) = execCmdEx(cmd)
+  if code != 0:
+    fail("FAIL: ctor_parity compile failed:\n" & output)
+
+  var counts = default(Table[string, int])
+  for path in walkFiles(cacheDir / "*.s.nif"):
+    countConstructors(readFile(path), counts)
+
+  var mismatches: seq[string] = @[]
+  for (name, want) in ExpectedCounts:
+    let got = counts.getOrDefault(name)
     if got != want:
-        mismatches.append(f"{name}: expected {want}, got {got}")
+      mismatches.add name & ": expected " & $want & ", got " & $got
 
-if mismatches:
-    print("FAIL: .s.nif constructor parity mismatch:", ", ".join(mismatches), file=sys.stderr)
-    sys.exit(1)
+  if mismatches.len > 0:
+    fail("FAIL: .s.nif constructor parity mismatch: " & mismatches.join(", "))
 
-print("ctor parity OK: DepRow=16+2 DeepRow=8+6 PlainRow=4+1 Row10_0=1024+0 Row9_1=512+2 Row8_2=256+4 Row5_5=32+10 Row0_10=1+20")
-PY
+  echo "ctor parity OK: DepRow=16+2 DeepRow=8+6 PlainRow=4+1 Row10_0=1024+0 Row9_1=512+2 Row8_2=256+4 Row5_5=32+10 Row0_10=1+20"
+
+try: main()
+except ErrorCode as e:
+  stderr.writeLine(if problem.len > 0: problem else: "FAIL: " & $e)
+  quit(1)
