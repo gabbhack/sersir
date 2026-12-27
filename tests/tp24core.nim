@@ -1,0 +1,275 @@
+## Regression tests for PR #24 audit items #2, #5, and #6:
+## - #2: nil ref object with via(W) / with(C) fails with invalidValue before any
+##       validator, converter, or codec runs.
+## - #5: inactive-branch untagged discriminator key is rejected with invalidValue
+##       under both default and denyUnknownFields, ordinary and flattened, direct and shared.
+## - #6: internal tag collision checks only the active direction on one-sided models.
+{.feature: "assumeSync".}
+import checkcalls
+import std/assertions
+import sersir
+import sersir/plugin/markers
+import named
+from packed import PackedWriter, reader
+
+# ---------------------------------------------------------------------------
+# #2: nil ref object with via(W) and with(C)
+# ---------------------------------------------------------------------------
+var valCalls = 0
+var toWireCalls = 0
+var codecCalls = 0
+
+proc checkViaRef(x: ViaRef) {.raises: SerdeFailure.}
+proc checkWithRef(x: WithRef) {.raises: SerdeFailure.}
+
+type
+  RefTag = object
+  ViaRef {.serde(via(int), validate(checkViaRef)).} = ref object
+    n: int
+  WithRef {.serde(with(RefTag), validate(checkWithRef)).} = ref object
+    n: int
+  RefHolder {.serde.} = object
+    user: ViaRef
+    child: WithRef
+
+proc checkViaRef(x: ViaRef) {.raises: SerdeFailure.} =
+  inc valCalls
+  if cast[pointer](x) == nil or x.n < 0: reject(invalidValue, "bad ViaRef")
+
+proc checkWithRef(x: WithRef) {.raises: SerdeFailure.} =
+  inc valCalls
+  if cast[pointer](x) == nil or x.n < 0: reject(invalidValue, "bad WithRef")
+
+proc toWire*(x: ViaRef; t: typedesc[int]): int =
+  inc toWireCalls
+  result = x.n
+
+proc fromWire*(w: int; t: typedesc[ViaRef]): ViaRef =
+  ViaRef(n: w)
+
+proc serialize*[S: Serializer](s: var S; x: WithRef; c: typedesc[RefTag]) {.raises: SerdeFailure.} =
+  inc codecCalls
+  serialize(s, x.n)
+
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[WithRef]; c: typedesc[
+    RefTag]): WithRef {.raises: SerdeFailure.} =
+  WithRef(n: deserialize(d, int))
+
+proc testNilRefViaWith() =
+  let nilVia = cast[ViaRef](nil)
+  let nilWith = cast[WithRef](nil)
+
+  # Root nil via(int) -> invalidValue at "", 0 validator / 0 toWire calls.
+  valCalls = 0
+  toWireCalls = 0
+  var w1 = default(KeyWriter)
+  let e1 = rejected(encode(w1, nilVia))
+  assert e1.kind == invalidValue and e1.path == ""
+  assert valCalls == 0 and toWireCalls == 0
+
+  # Root nil with(RefTag) -> invalidValue at "", 0 validator / 0 codec calls.
+  valCalls = 0
+  codecCalls = 0
+  var w2 = default(KeyWriter)
+  let e2 = rejected(encode(w2, nilWith))
+  assert e2.kind == invalidValue and e2.path == ""
+  assert valCalls == 0 and codecCalls == 0
+
+  # Field nil via(int) -> invalidValue at /user, 0 validator / 0 toWire calls (named & positional).
+  valCalls = 0
+  toWireCalls = 0
+  codecCalls = 0
+  var w3 = default(KeyWriter)
+  let e3 = rejected(encode(w3, RefHolder(user: nilVia, child: WithRef(n: 2))))
+  assert e3.kind == invalidValue and e3.path == "/user"
+  assert valCalls == 0 and toWireCalls == 0 and codecCalls == 0
+
+  var wp1 = default(PackedWriter)
+  let ep1 = rejected(encode(wp1, RefHolder(user: nilVia, child: WithRef(n: 2))))
+  assert ep1.kind == invalidValue and ep1.path == "/user"
+  assert valCalls == 0 and toWireCalls == 0 and codecCalls == 0
+
+  # Field nil with(RefTag) -> invalidValue at /child, 0 codec calls.
+  valCalls = 0
+  toWireCalls = 0
+  codecCalls = 0
+  var w4 = default(KeyWriter)
+  let e4 = rejected(encode(w4, RefHolder(user: ViaRef(n: 5), child: nilWith)))
+  assert e4.kind == invalidValue and e4.path == "/child"
+  assert valCalls == 1 and toWireCalls == 1 and codecCalls == 0
+
+  var wp2 = default(PackedWriter)
+  valCalls = 0
+  toWireCalls = 0
+  codecCalls = 0
+  let ep2 = rejected(encode(wp2, RefHolder(user: ViaRef(n: 5), child: nilWith)))
+  assert ep2.kind == invalidValue and ep2.path == "/child"
+  assert valCalls == 1 and toWireCalls == 1 and codecCalls == 0
+
+  # Positive control: both non-nil serialize cleanly.
+  valCalls = 0
+  toWireCalls = 0
+  codecCalls = 0
+  var wp3 = default(PackedWriter)
+  let bytes = must(encode(wp3, RefHolder(user: ViaRef(n: 5), child: WithRef(n: 9))))
+  assert bytes == @[5'u8, 9] and valCalls == 2 and toWireCalls == 1 and codecCalls == 1
+
+testNilRefViaWith()
+
+# ---------------------------------------------------------------------------
+# #5: Untagged discriminator key from inactive branch MUST fail with invalidValue
+#     (default & denyUnknownFields, ordinary & flattened, direct & shared).
+# ---------------------------------------------------------------------------
+type
+  ScriptReader = typeof(script(@[], @[]))
+  Switch = enum
+    swOff, swOn
+
+  OrdDefault {.serde.} = object
+    case outer: Switch
+    of swOn:
+      case kind {.untagged.}: bool
+      of true: a: int
+      of false: b: int
+    of swOff:
+      other: int
+
+  OrdStrict {.serde(denyUnknownFields).} = object
+    case outer: Switch
+    of swOn:
+      case kind {.untagged.}: bool
+      of true: a: int
+      of false: b: int
+    of swOff:
+      other: int
+
+  MultiChoiceStrict {.serde(denyUnknownFields).} = object
+    case f0: Switch
+    of swOn: v0: int
+    else: discard
+    case f1: Switch
+    of swOn: v1: int
+    else: discard
+    case outer: Switch
+    of swOn:
+      case kind {.untagged.}: bool
+      of true: a: int
+      of false: b: int
+    of swOff:
+      other: int
+
+  UntaggedPart {.serde(flattenable).} = object
+    case kind {.untagged.}: bool
+    of true: a: int
+    of false: b: int
+
+  FlatDefault {.serde.} = object
+    case outer: Switch
+    of swOn: part {.flatten.}: UntaggedPart
+    of swOff: other: int
+
+  FlatStrict {.serde(denyUnknownFields).} = object
+    case outer: Switch
+    of swOn: part {.flatten.}: UntaggedPart
+    of swOff: other: int
+
+template decodeWith(d, T, hints: untyped): untyped {.untyped.} =
+  block:
+    proc run(r: var ScriptReader): T {.raises: SerdeFailure.} =
+      ssReadBodyWith((T, ), "", hints, CodecSite[T], (r, result), (ScriptReader, ))
+      r.finishRead()
+    run(d)
+
+proc testInactiveUntaggedDiscriminator() =
+  # Ordinary nested case (default & denyUnknownFields): inactive kind -> invalidValue /kind.
+  block:
+    var d1 = script(@["outer", "other", "kind"], @[7, 1], @["swOff"])
+    let e1 = rejected(decode(d1, OrdDefault))
+    assert e1.kind == invalidValue and e1.path == "/kind"
+
+    var d2 = script(@["outer", "other", "kind"], @[7, 1], @["swOff"])
+    let e2 = rejected(decode(d2, OrdStrict))
+    assert e2.kind == invalidValue and e2.path == "/kind"
+
+    # Active and clean inactive controls.
+    var ok1 = script(@["outer", "a"], @[11], @["swOn"])
+    let r1 = must(decode(ok1, OrdStrict))
+    assert r1.outer == swOn and r1.kind and r1.a == 11
+
+    var ok2 = script(@["outer", "other"], @[7], @["swOff"])
+    let r2 = must(decode(ok2, OrdStrict))
+    assert r2.outer == swOff and r2.other == 7
+
+  # Forced strategies (direct vs shared) on multi-choice strict record.
+  template checkMulti(hints: untyped) {.untyped.} =
+    block:
+      var d = script(@["f0", "f1", "outer", "other", "kind"], @[9, 1], @["swOff", "swOff", "swOff"])
+      let e = rejected(decodeWith(d, MultiChoiceStrict, hints))
+      assert e.kind == invalidValue and e.path == "/kind"
+
+      var ok = script(@["f0", "f1", "outer", "b"], @[4], @["swOff", "swOff", "swOn"])
+      let v = must(decodeWith(ok, MultiChoiceStrict, hints))
+      assert v.outer == swOn and not v.kind and v.b == 4
+
+  checkMulti("linear,direct")
+  checkMulti("switch,direct")
+  checkMulti("linear,shared")
+  checkMulti("switch,shared")
+  checkMulti("default")
+
+  # Flattened child with untagged discriminator (default & denyUnknownFields).
+  block:
+    var d1 = script(@["outer", "other", "kind"], @[5, 1], @["swOff"])
+    let e1 = rejected(decode(d1, FlatDefault))
+    assert e1.kind == invalidValue and e1.path == "/kind"
+
+    var d2 = script(@["outer", "other", "kind"], @[5, 1], @["swOff"])
+    let e2 = rejected(decode(d2, FlatStrict))
+    assert e2.kind == invalidValue and e2.path == "/kind"
+
+    var ok = script(@["outer", "a"], @[21], @["swOn"])
+    let r = must(decode(ok, FlatStrict))
+    assert r.outer == swOn and r.part.kind and r.part.a == 21
+
+testInactiveUntaggedDiscriminator()
+
+# ---------------------------------------------------------------------------
+# #6: Internal tag conflict checks only active direction on one-sided models.
+# ---------------------------------------------------------------------------
+type
+  WriteOnlyRenamedTag {.serialize(tag("kind")).} = object
+    case
+    of Alpha:
+      kind {.renameSerialize("other").}: int
+    of Beta:
+      v: int
+
+  WriteOnlySkippedTag {.serialize(tag("kind")).} = object
+    case
+    of Alpha:
+      kind {.skipSerializing.}: int
+      v: int
+    of Beta:
+      b: int
+
+  ReadOnlyRenamedTag {.deserialize(tag("kind")).} = object
+    case
+    of Alpha:
+      kind {.renameDeserialize("other").}: int
+    of Beta:
+      v: int
+
+proc testDirectionalInternalTag() =
+  var w1 = default(KeyWriter)
+  assert must(encode(w1, WriteOnlyRenamedTag.Alpha(kind: 7))) == @["kind", "other"]
+
+  var w2 = default(KeyWriter)
+  assert must(encode(w2, WriteOnlySkippedTag.Alpha(kind: 7, v: 3))) == @["kind", "v"]
+
+  var d = script(@["kind", "other"], @[42], @["Alpha"])
+  let r = must(decode(d, ReadOnlyRenamedTag))
+  case r
+  of Alpha(kind): assert kind == 42
+  else: assert false
+
+testDirectionalInternalTag()

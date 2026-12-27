@@ -40,6 +40,7 @@ type
     tagging*: TagLayout
     transparent*: bool
     flattenable*: bool
+    paired*: bool
     flatten: bool
     generic, instance: NifCursor
     depth*: int
@@ -575,20 +576,37 @@ type
 proc `=copy`(dest: var Context; src: Context) {.error.}
 proc `=dup`(src: Context): Context {.error.}
 
-proc parts(ctx: Context; hierarchy: seq[TypeDecl]; enforce = true): seq[Part] {.raises: SchemaError.} =
+proc declHasMarker(decl: TypeDecl; declarations: NifCursor; origin, name: string): bool =
+  if decl.hasMarker(origin, name): return true
+  if decl.genericHead.hasMore:
+    let head = findTypeDecl(declarations, decl.genericHead.symId)
+    if head.hasMore: return head.asTypeDecl.hasMarker(origin, name)
+  result = false
+
+proc parts(ctx: Context; hierarchy: seq[TypeDecl]; enforce = true;
+           forcePaired = false): seq[Part] {.raises: SchemaError.} =
   result = @[]
   for i in countdown(hierarchy.high, 0):
     let decl = hierarchy[i]
-    if ctx.mode == PairedMode and i > 0:
-      let hasSerde = decl.hasMarker(ctx.origin, "serde")
-      let hasWrite = decl.hasMarker(ctx.origin, "serialize")
-      let hasRead = decl.hasMarker(ctx.origin, "deserialize")
-      if not hasSerde and (hasWrite xor hasRead):
+    let selfPaired = declHasMarker(decl, ctx.declarations, ctx.origin, "serde")
+    var derivedPaired = ctx.mode == PairedMode or forcePaired
+    if not derivedPaired:
+      for j in 0 ..< i:
+        if declHasMarker(hierarchy[j], ctx.declarations, ctx.origin, "serde"):
+          derivedPaired = true
+          break
+    if derivedPaired and i > 0:
+      let hasWrite = declHasMarker(decl, ctx.declarations, ctx.origin, "serialize")
+      let hasRead = declHasMarker(decl, ctx.declarations, ctx.origin, "deserialize")
+      if not selfPaired and (hasWrite xor hasRead):
         let kind = if hasRead: "read-only" else: "write-only"
         bad(decl.pragmas, "paired schema cannot inherit from " & kind & " base " & decl.sourceName &
             "; mark " & decl.sourceName & " with {.serde.} or use a directional subtype")
+    let partPaired = selfPaired or derivedPaired
+    let partMode = if partPaired: PairedMode else: ctx.mode
     let owner = decl.sourceModule
-    var opts = options(decl.pragmas, typeDisplayName(decl), ctx.origin, true, mode = ctx.mode, checkMode = enforce)
+    var opts = options(decl.pragmas, typeDisplayName(decl), ctx.origin, true, mode = partMode, checkMode = enforce)
+    opts.paired = partPaired
     opts.source = owner
     opts.ownerNode = decl.name
     opts.reading = ctx.direction == "deserialize"
@@ -730,8 +748,9 @@ proc expandRecord(m: var Layout; ctx: Context; field: sink Field) {.raises: Sche
   m.records[field.parent].members.add NestedRecord(recordIndex: parent)
   let gate = field.gate
   let fieldTyp = field.decl.typ
+  let ownerPaired = field.opts.paired
   m.records.add Record(field: ensureMove(field))
-  let parts = ctx.parts(hierarchy)
+  let parts = ctx.parts(hierarchy, forcePaired = ownerPaired)
   if parts.len == 0: bad(loc, "empty flatten hierarchy")
   if isOptType(fieldTyp, ctx.declarations):
     bad(loc, "cannot flatten an optional or variant record on " & label)
@@ -768,20 +787,13 @@ proc expandRecord(m: var Layout; ctx: Context; field: sink Field) {.raises: Sche
         "; Sersir 1.0 supports flattening only untagged native sums (use an ordinary nested field instead)")
   if hierarchy.len > 0:
     let childDecl = hierarchy[0]
-    var hasSerde = childDecl.hasMarker(ctx.origin, "serde")
-    var hasWrite = childDecl.hasMarker(ctx.origin, "serialize")
-    var hasRead = childDecl.hasMarker(ctx.origin, "deserialize")
-    if childDecl.genericHead.hasMore:
-      let headNode = findTypeDecl(ctx.declarations, childDecl.genericHead.symId)
-      if headNode.hasMore:
-        let hd = headNode.asTypeDecl
-        hasSerde = hasSerde or hd.hasMarker(ctx.origin, "serde")
-        hasWrite = hasWrite or hd.hasMarker(ctx.origin, "serialize")
-        hasRead = hasRead or hd.hasMarker(ctx.origin, "deserialize")
+    let hasSerde = declHasMarker(childDecl, ctx.declarations, ctx.origin, "serde")
+    let hasWrite = declHasMarker(childDecl, ctx.declarations, ctx.origin, "serialize")
+    let hasRead = declHasMarker(childDecl, ctx.declarations, ctx.origin, "deserialize")
     if not hasSerde and (hasWrite xor hasRead):
       let kind = if hasRead: "read-only" else: "write-only"
       let childName = childDecl.sourceName
-      if ctx.mode == PairedMode:
+      if ctx.mode == PairedMode or ownerPaired:
         bad(loc, "paired schema cannot flatten " & kind & " model " & childName & " at " & label &
             "; mark " & childName & " with {.serde.} or use a directional parent")
       if (ctx.mode == ReadOnlyMode and hasWrite) or (ctx.mode == WriteOnlyMode and hasRead):
@@ -807,7 +819,10 @@ proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: G
   let decl = n.asLocal
   let name = spelling(decl.name)
   let prefix = if parent == RootRecord: owner.label else: m.records[parent].field.opts.label
-  var o = options(decl.annotations(owner.generic), name, owner.origin, false, prefix, mode = ctx.mode, checkMode = true)
+  let fieldMode = if owner.paired: PairedMode else: ctx.mode
+  var o = options(decl.annotations(owner.generic), name, owner.origin, false, prefix, mode = fieldMode,
+      checkMode = true)
+  o.paired = owner.paired
   o.specialize(owner.generic, owner.instance)
   o.source = owner.source
   o.ownerNode = if owner.ownerNode.hasMore: owner.ownerNode else: decl.name
@@ -867,7 +882,7 @@ proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: G
   for a in o.aliases:
     if a notin inputs: inputs.add a
   if not o.flatten and not m.transparent:
-    if ctx.mode == PairedMode:
+    if fieldMode == PairedMode:
       if o.noWrite != o.noRead:
         bad(n, "paired schema requires matching read/write participation on " & o.label)
       if not o.noWrite and output notin inputs:
@@ -877,9 +892,11 @@ proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: G
       template conflict: string =
         " (first field: " & other.opts.label & "; conflicting field: " & o.label & ") [" &
         formatLoc(other.decl.name.info) & " vs " & formatLoc(decl.name.info) & "]"
-      if ctx.mode != ReadOnlyMode and not other.opts.noWrite and not o.noWrite and output == other.output:
+      let bothPaired = o.paired and other.opts.paired
+      if (ctx.mode != ReadOnlyMode or bothPaired) and not other.opts.noWrite and not o.noWrite and
+          output == other.output:
         bad(n, "duplicate write name: " & output & conflict)
-      if ctx.mode != WriteOnlyMode:
+      if ctx.mode != WriteOnlyMode or bothPaired:
         for key in inputs:
           if key in other.inputs: bad(n, "duplicate read name: " & key & conflict)
   let flatten = o.flatten
@@ -976,7 +993,7 @@ proc addCase(m: var Layout; ctx: Context; owner: Options;
         template f: Field = m.fields[FieldId(i)]
         if f.gate == arm.id and not f.opts.noRead and not f.opts.noWrite and
             not f.opts.predicate.hasMore and f.opts.missing.kind == Required and
-            (ctx.mode != PairedMode or f.output in f.inputs):
+            ((ctx.mode != PairedMode and not f.opts.paired) or f.output in f.inputs):
           anchored = true
       if not arm.empty and not anchored: bad(part, "untagged branch needs a stable visible key on " & label)
       if arm.empty: inc emptyCount
@@ -1344,7 +1361,9 @@ proc analyzeImpl(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
         let tag = result.opts.tag
         if result.opts.tagging.kind == InternalTag:
           for f in branch.fields:
-            if tag in f.inputs or (not f.opts.noWrite and tag == f.output):
+            let readConflict = mode != WriteOnlyMode and tag in f.inputs
+            let writeConflict = mode != ReadOnlyMode and not f.opts.noWrite and tag == f.output
+            if readConflict or writeConflict:
               bad(f.decl.name, "internal tag conflicts with field " & f.opts.label & ": " & tag &
                   " [" & formatLoc(result.location) & " vs " & formatLoc(f.decl.name.info) & "]")
         for prev in result.layouts:
@@ -1357,19 +1376,19 @@ proc analyzeImpl(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
       if f.opts.noWrite and f.opts.noRead: continue
       var seenAlias: seq[SymId] = @[]
       checkFieldAliases(f.decl.typ, declarations, origin, seenAlias)
-  if mode == PairedMode:
-    for shape in result.layouts:
-      for f in shape.fields:
-        if f.opts.noWrite and f.opts.noRead: continue
-        if f.opts.withCodec.hasMore or f.opts.viaWire.hasMore:
-          continue
-        var seen: seq[SymId] = @[]
-        checkNestedPair(f.decl.typ, f.decl.name, declarations, origin, rootName, f.opts.label, seen)
+  for shape in result.layouts:
+    for f in shape.fields:
+      if mode != PairedMode and not f.opts.paired: continue
+      if f.opts.noWrite and f.opts.noRead: continue
+      if f.opts.withCodec.hasMore or f.opts.viaWire.hasMore:
+        continue
+      var seen: seq[SymId] = @[]
+      checkNestedPair(f.decl.typ, f.decl.name, declarations, origin, rootName, f.opts.label, seen)
   for shape in result.layouts:
     for f in shape.fields:
       if not f.opts.viaWire.hasMore: continue
       let excludedDir = if direction == "deserialize": f.opts.noRead else: f.opts.noWrite
-      let needPair = mode == PairedMode and not (f.opts.noWrite and f.opts.noRead)
+      let needPair = (mode == PairedMode or f.opts.paired) and not (f.opts.noWrite and f.opts.noRead)
       let needBoundary = publicBoundary and not excludedDir
       if needPair or needBoundary:
         let nextPath = if boundaryPath == "": f.opts.label else: boundaryPath & " -> " & f.opts.label

@@ -206,3 +206,136 @@ block:
   let depBad = rejected(fromJson("""{"flag0":false,"flag1":false,"flag2":false,"needed":false,"flag9":false}""",
       R4IntRow))
   assert depBad.kind == invalidValue and depBad.path == "/flag9"
+
+
+# PR #24 audit #2, #5, #6 integration checks (JSON buf/stream + MessagePack).
+var p24ValCalls {.threadvar.}: int
+var p24ToWireCalls {.threadvar.}: int
+var p24CodecCalls {.threadvar.}: int
+
+proc checkP24ViaRef(x: P24ViaRef) {.raises: SerdeFailure.}
+proc checkP24WithRef(x: P24WithRef) {.raises: SerdeFailure.}
+
+type
+  P24Tag = object
+  P24ViaRef {.serde(via(int), validate(checkP24ViaRef)).} = ref object
+    n: int
+  P24WithRef {.serde(with(P24Tag), validate(checkP24WithRef)).} = ref object
+    n: int
+  P24Holder {.serde.} = object
+    user: P24ViaRef
+    child: P24WithRef
+
+proc checkP24ViaRef(x: P24ViaRef) {.raises: SerdeFailure.} =
+  inc p24ValCalls
+  if cast[pointer](x) == nil: reject(invalidValue, "nil")
+
+proc checkP24WithRef(x: P24WithRef) {.raises: SerdeFailure.} =
+  inc p24ValCalls
+  if cast[pointer](x) == nil: reject(invalidValue, "nil")
+
+proc toWire*(x: P24ViaRef; t: typedesc[int]): int =
+  inc p24ToWireCalls
+  result = x.n
+
+proc fromWire*(w: int; t: typedesc[P24ViaRef]): P24ViaRef =
+  P24ViaRef(n: w)
+
+proc serialize*[S: Serializer](s: var S; x: P24WithRef; c: typedesc[P24Tag]) {.raises: SerdeFailure.} =
+  inc p24CodecCalls
+  serialize(s, x.n)
+
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[P24WithRef]; c: typedesc[P24Tag]): P24WithRef {.
+    raises: SerdeFailure.} =
+  P24WithRef(n: deserialize(d, int))
+
+type
+  P24OrdStrict {.serde(denyUnknownFields).} = object
+    case outer: bool
+    of true:
+      case kind {.untagged.}: bool
+      of true: a: int
+      of false: b: int
+    of false:
+      other: int
+
+  P24UntaggedPart {.serde(flattenable).} = object
+    case kind {.untagged.}: bool
+    of true: a: int
+    of false: b: int
+
+  P24FlatStrict {.serde(denyUnknownFields).} = object
+    case outer: bool
+    of true: part {.flatten.}: P24UntaggedPart
+    of false: other: int
+
+  P24WriteOnlyTag {.serialize(tag("kind")).} = object
+    case
+    of Alpha:
+      kind {.renameSerialize("other").}: int
+    of Beta:
+      v: int
+
+  P24ReadOnlyTag {.deserialize(tag("kind")).} = object
+    case
+    of Alpha:
+      kind {.renameDeserialize("other").}: int
+    of Beta:
+      v: int
+
+block p24AuditIntegration:
+  # #2: nil ref object with via/with fails at /user & /child with 0 validator/converter/codec calls.
+  let nilVia = cast[P24ViaRef](nil)
+  let nilWith = cast[P24WithRef](nil)
+  p24ValCalls = 0
+  p24ToWireCalls = 0
+  p24CodecCalls = 0
+  let eJ1 = rejected(toJson(P24Holder(user: nilVia, child: P24WithRef(n: 1))))
+  assert eJ1.kind == invalidValue and eJ1.path == "/user"
+  assert p24ValCalls == 0 and p24ToWireCalls == 0 and p24CodecCalls == 0
+
+  let eM1 = rejected(toMsgPack(P24Holder(user: nilVia, child: P24WithRef(n: 1))))
+  assert eM1.kind == invalidValue and eM1.path == "/user"
+  assert p24ValCalls == 0 and p24ToWireCalls == 0 and p24CodecCalls == 0
+
+  let eJ2 = rejected(toJson(P24Holder(user: P24ViaRef(n: 2), child: nilWith)))
+  assert eJ2.kind == invalidValue and eJ2.path == "/child"
+  assert p24ValCalls == 1 and p24ToWireCalls == 1 and p24CodecCalls == 0
+
+  p24ValCalls = 0
+  p24ToWireCalls = 0
+  p24CodecCalls = 0
+  let eM2 = rejected(toMsgPack(P24Holder(user: P24ViaRef(n: 2), child: nilWith)))
+  assert eM2.kind == invalidValue and eM2.path == "/child"
+  assert p24ValCalls == 1 and p24ToWireCalls == 1 and p24CodecCalls == 0
+
+  # #5: inactive untagged discriminator key rejected with invalidValue at /kind (JSON buf/stream + MP).
+  let badInactive = """{"outer":false,"other":1,"kind":true}"""
+  let eOrdJ = rejected(fromJson(badInactive, P24OrdStrict))
+  assert eOrdJ.kind == invalidValue and eOrdJ.path == "/kind"
+  let eOrdS = rejected(readStream(badInactive, P24OrdStrict))
+  assert eOrdS.kind == invalidValue and eOrdS.path == "/kind"
+  let eFlatJ = rejected(fromJson(badInactive, P24FlatStrict))
+  assert eFlatJ.kind == invalidValue and eFlatJ.path == "/kind"
+  let eFlatS = rejected(readStream(badInactive, P24FlatStrict))
+  assert eFlatS.kind == invalidValue and eFlatS.path == "/kind"
+  # Independent MessagePack map: {"outer":false,"other":1,"kind":true}
+  let mpInactive = [0x83'u8, 0xa5, 111, 117, 116, 101, 114, 0xc2,
+                    0xa5, 111, 116, 104, 101, 114, 1,
+                    0xa4, 107, 105, 110, 100, 0xc3]
+  let eOrdM = rejected(fromMsgPack(mpInactive, P24OrdStrict))
+  assert eOrdM.kind == invalidValue and eOrdM.path == "/kind"
+  let eFlatM = rejected(fromMsgPack(mpInactive, P24FlatStrict))
+  assert eFlatM.kind == invalidValue and eFlatM.path == "/kind"
+
+  # #6: directional internal tag conflict checks only the active direction.
+  assert must(toJson(P24WriteOnlyTag.Alpha(kind: 7))) == """{"kind":"Alpha","other":7}"""
+  let mpTag = must(toMsgPack(P24WriteOnlyTag.Alpha(kind: 7)))
+  let decJ = must(fromJson("""{"kind":"Alpha","other":7}""", P24ReadOnlyTag))
+  case decJ
+  of Alpha(k): assert k == 7
+  else: assert false
+  let decM = must(fromMsgPack(mpTag, P24ReadOnlyTag))
+  case decM
+  of Alpha(k): assert k == 7
+  else: assert false
