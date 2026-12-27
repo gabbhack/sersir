@@ -1,7 +1,7 @@
 # Contributing to Sersir
 
 Keep changes within the [compatibility contract](docs/release.md) and
-[Protocol 3 boundary](docs/design.md#compatibility-boundary). Cover regressions
+[Protocol 4 boundary](docs/design.md#compatibility-boundary). Cover regressions
 in `tests/t*.nim` or the diagnostic checks in [tests/check.sh](tests/check.sh).
 
 ## Guard invariants with the compiler

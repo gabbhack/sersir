@@ -19,7 +19,7 @@ Use the [memory manager matrix](memory.md) for the **0.4a.3 vs 0.4b**
 [comparison](propagation.md). It pairs complete revision triplets and keeps
 stock timings separate from counters. The runners below keep adapter revisions fixed unless
 you explicitly [pair two compatible sets](#compare-protocol-versions). The historical
-defaults target Protocol 2. For Protocol 3 set `--core-ref`, `--json-ref` and
+defaults target Protocol 2. For Protocol 3 or Protocol 4 set `--core-ref`, `--json-ref` and
 `--msgpack-ref` together and use a matching `--base-ref` for paired runs. For 0.2–0.4a.3 use the old harness.
 
 ## Compare revisions
@@ -67,9 +67,9 @@ traversal and generated reader fixtures. Each time is the median of seven
 batches; operation and allocation counts cover all seven. These are
 [instrumented release builds](#measurements).
 
-## Smoke-test Protocol 3
+## Smoke-test current checkouts
 
-To check the driver locally against matching Protocol 3 checkouts, use their
+To check the driver locally against matching Protocol 3 or Protocol 4 checkouts, use their
 current commits instead of the historical defaults. From the core root:
 
 ```bash
@@ -184,8 +184,8 @@ it cannot predict the cost of a clean build.
   `case` blocks with one conditional int each. `writeN` / `readN`: one
   direction (`wideread128` / `widewrite128` for the wide record).
   `mpN` / `bothN`: other formats. `explicitN` / `batchN`:
-  `{.serialize.}` write-only / `{.deserialize.}` read-only models. `aliasesN`: one extra spelling
-  per field. `hooksN`: omit predicate and literal default on every field.
+  `{.serialize.}` write-only (with `skipSerializeIf(omit)`) / `{.deserialize.}` read-only (with `defaultValue: 0`) models. `aliasesN`: one extra spelling
+  per field. `hooksN`: paired `{.serde.}` models with `defaultValue: 0` and `validate(nonNeg)` on every field.
   `mixed64`: read 16 repetitions of `int`, `uint8`, `bool`, `string`.
   Calls force specialization, not throughput: results are discarded and
   empty input maps can yield `Err`. Only the edit sentinel is checked here.
@@ -260,8 +260,8 @@ No trimming. Change = after / before − 1.
   Counters distinguish `needtypes` (`need`), `deferexpansion` (`defer`), final `flag`,
   `marker`, `derive`, `binding`, `key_literal`, `read`, `write` and `stdops`
   answers. `stdops` counts completed `optSome`, `tableLookup` and `tableStore`
-  calls, not `need` or `defer` replies. `binding` is only `ssBindExpr` and
-  `ssCheckBinding`. `body_bytes` covers only final read/write answers.
+  calls, not `need` or `defer` replies. `binding` counts `ssBindExpr`,
+  `ssCheckBinding`, `ssCheckVia` and `ssCheckViaCycle`. `body_bytes` covers only final read/write answers.
   `sem_bytes`: main `.s.nif` bytes, **not** total project size or executable
   size. These counters are specific to these inputs and compiler; paths and
   source locations can affect byte counts.
@@ -275,8 +275,8 @@ benchmark **only**. Counts include blocks freed during the loop, unlike live
 heap size. Time: median of seven batches after warm-up; checksums keep work
 observable. These are instrumented microbenchmarks, not throughput guarantees.
 
-The [Packed fixture](../codecs.nim) compares both registration forms on
-four fields with a short inline label. It also measures writes to a growing
+The [Packed fixture](../codecs.nim) measures concrete and generic `{.serde.}`
+models on four fields with a short inline label. It also measures writes to a growing
 output sequence. Do not extrapolate to longer text, escaped data or errors.
 
 ### Reused writer buffers

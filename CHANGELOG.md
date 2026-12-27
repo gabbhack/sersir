@@ -28,11 +28,12 @@
   `tools/candidate.sh` (`tools/ci.sh candidate`), and 4-consumer Pnak install matrix
   `tests/pnak_matrix.sh` (`tools/ci.sh pnak`).
 
-## Unreleased · Protocol 3 (breaking)
+## Historical pre-1.0 · Protocol 3 (breaking, superseded by Protocol 4)
 
-- [Migrate](docs/release.md#moving-from-protocol-3-to-4) all adapters together:
-  typed event positions, container sizes and separate known/planned key results.
-  No protocol marker is written to messages.
+- Pre-1.0 Protocol 2 → 3 adapter break (superseded in 1.0 by
+  [Moving from Protocol 3 to 4](docs/release.md#moving-from-protocol-3-to-4)):
+  introduced typed event positions, container sizes and separate known/planned
+  key results. No protocol marker is written to messages.
 - Use checked generics, explicit annotation expressions and model-first name
   resolution. Remove speculative overload probes and the dispatch module.
 - Check bounds and effects, make live owners non-copyable, move decoded

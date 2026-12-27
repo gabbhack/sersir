@@ -194,7 +194,7 @@ The reader resolves selectors before computing the record width. For
   generics via their declaration head), private bases of public children,
   flattened children, exported aliases used externally, and marked nested types
   reached through non-excluded structural edges (`seq`, `Opt`, `array`, `tuple`,
-  `Table`, generics) — requires an explicit owner policy: `skipPrivate` on the
+  `Table`, generics) or `via(W)` wire types — requires an explicit owner policy: `skipPrivate` on the
   owner type, `skipped` on the field, or `included` on the private field.
   `included` applies only to private fields and cannot be combined with skip
   annotations. A parent policy never replaces a child owner's policy; completely

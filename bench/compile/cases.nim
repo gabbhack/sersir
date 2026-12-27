@@ -24,11 +24,12 @@ func imports(name: string): string =
   for fmt in formats(name): result.add ", sersir_" & fmt.toLowerAscii()
   result.add "\n"
 
-proc project*(name: string; exceptions = true; layouts = false): Project {.raises.} =
+proc project*(name: string; exceptions = true; layouts = false; flattenable = true): Project {.raises.} =
   result = Project(domain: readFile(here() / "domain.nim"), app: "import std/syncio, domain\n")
   if layouts:
+    let contactDecl = if flattenable: "  Contact* {.flattenable.} = object" else: "  Contact* = object"
     result.domain = result.domain.replace("  Customer* {.serde.} = object\n    id*: int",
-        "  Contact* {.flattenable.} = object").replace(
+        contactDecl).replace(
       "    address*: Address", "\n  Id* {.serde(transparent).} = object\n    value*: int\n" &
       "  Customer* {.serde.} = object\n    id*: Id\n    contact* {.flatten.}: Contact\n    address*: Address")
   if name in ["plain", "tiny", "parser", "core"]:

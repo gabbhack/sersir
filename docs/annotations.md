@@ -140,10 +140,12 @@ type
 ```
 
 - Exactly one field must participate **per generated direction**, including
-  fields from `object` and `ref object` bases. `skipped`, `skipSerializing`
-  and `skipDeserializing` select fields; input and output can use different
-  ones. A read constructs the wrapper once. Excluded fields still get their
-  normal defaults.
+  fields from `object` and `ref object` bases. On paired `{.serde(transparent).}`
+  models, one shared participating field serves both directions (with symmetric
+  `skipped` for excluded fields); on directional `{.serialize(transparent).}` /
+  `{.deserialize(transparent).}` models, `skipSerializing` and
+  `skipDeserializing` select fields per direction. A read constructs the wrapper
+  once. Excluded fields still get their normal defaults.
 - The selected field uses its usual codec or hook, even for an optional,
   sequence, record, variant or another wrapper. No record or key operations
   are required. The value is never absent: `Id[Opt[int]]` accepts a null,
@@ -285,9 +287,10 @@ An inherited field keeps its declaring module. See [local](../tests/tdefaultloca
 
 ## Unknown keys
 
-Both registration styles skip unknown keys by default. Use `denyUnknownFields`
-on an explicitly registered type or `serde(denyUnknownFields)` to reject them
-with `unknownField`. Combining it with `onUnknownKeys` is an error. Explicitly
+Derived models skip unknown keys by default. Put `denyUnknownFields` inside
+the owner marker (for example `{.serde(denyUnknownFields).}` or
+`{.deserialize(denyUnknownFields).}`) to reject them with `unknownField`.
+Combining it with `onUnknownKeys` is an error. Explicitly
 ignored keys are known and skipped even in strict mode; they never trigger a
 callback. Skipping without adapter support fails with `unsupportedValue`.
 A repeated known key or alias gives `duplicateField` at the second spelling,
