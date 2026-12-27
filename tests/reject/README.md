@@ -22,11 +22,11 @@ Every `.nim` file starts with 4 metadata comment lines:
 
 ```sh
 # Full suite (runs A40 runner self-tests first, then all schema/ and nimony/ cases):
-tests/reject/run.sh
+nimony c -r tests/reject/runner.nim
 
 # Only the A40 negative meta-checks (proves wrong expected diagnostics fail the runner):
-tests/reject/run.sh --self-test
+nimony c -o:/tmp/reject_runner tests/reject/runner.nim && /tmp/reject_runner --self-test
 
 # Single case:
-tests/reject/run.sh --no-self-test tests/reject/schema/pairSkipSerializeIf.nim
+nimony c -o:/tmp/reject_runner tests/reject/runner.nim && /tmp/reject_runner --no-self-test tests/reject/schema/pairSkipSerializeIf.nim
 ```

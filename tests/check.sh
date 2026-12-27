@@ -43,7 +43,9 @@ else
 fi
 
 # Verify exact .s.nif constructor parity against cost.nim/SchemaPlan (R4 / S12).
-tests/check_ctors.sh
+"$compiler" --silentMake c --nimcache:"$tmp/tools" -o:"$tmp/check_ctors" tests/check_ctors.nim
+"$tmp/check_ctors"
 
 # Run file-based negative compile-reject suite (S15, A40).
-tests/reject/run.sh --nimcache "$tmp/cache"
+"$compiler" --silentMake c --nimcache:"$tmp/tools" -o:"$tmp/reject_runner" tests/reject/runner.nim
+"$tmp/reject_runner" --nimcache "$tmp/cache"

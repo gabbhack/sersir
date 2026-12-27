@@ -114,7 +114,19 @@ case ${1:-} in
     echo "Open $SERSIR/nimcache/docs/sersir.html"
     ;;
   bench) (cd "${2:-$SERSIR}" && bench/run.sh) ;;
-  candidate) shift; exec "$SERSIR/tools/candidate.sh" "$@" ;;
-  pnak) shift; exec "$SERSIR/tests/pnak_matrix.sh" "$@" ;;
+  candidate)
+    shift
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    "${NIMONY:-nimony}" --silentMake c --nimcache:"$tmp/cache" -o:"$tmp/candidate" "$SERSIR/tools/candidate.nim"
+    "$tmp/candidate" "$@"
+    ;;
+  pnak)
+    shift
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    "${NIMONY:-nimony}" --silentMake c --nimcache:"$tmp/cache" -o:"$tmp/pnak_matrix" "$SERSIR/tests/pnak_matrix.nim"
+    "$tmp/pnak_matrix" "$@"
+    ;;
   *) echo "usage: $0 {test [package]|bench-check [package]|docs|bench [package]|integration JSON MSGPACK [POSTCARD]|candidate ...|pnak ...}" >&2; exit 2 ;;
 esac
