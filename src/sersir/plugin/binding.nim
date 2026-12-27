@@ -12,12 +12,14 @@ type
     client*: string
     anchor: string
     imports: seq[string]
+    symImports: seq[string]
     opImports: seq[OwnerOp]
     prelude, addresses, checks: seq[NifCursor]
     queries: Pool[QueryId, NifCursor]
     receivers: Pool[ReceiverId, NifCursor]
   Scope = object
-    module, owner, label, role: string
+    module, owner, file, label, role: string
+    info: LineInfo
 
 proc `=copy`(dest: var Bindings; src: Bindings) {.error.}
 proc `=dup`(src: Bindings): Bindings {.error.}
@@ -54,9 +56,29 @@ proc localModule(c: var Bindings; n: NifCursor; owner, file: string): string =
       node.withTree NilX, n.info: discard
     c.prelude.add snapshot(node)
 
+proc importOwnerSymbol(c: var Bindings; info: LineInfo; owner, file, name: string; symNode: NifCursor) =
+  # `from "owner.nim" as ssModule import nil` does not populate symbols that
+  # owner re-exported via `export othermod` in Nimony 0.6.5. Importing the
+  # exact referenced name under the same alias resolves both direct and
+  # re-exported owner symbols without requiring a wildcard client import.
+  if owner == c.client: return
+  let key = owner & ":" & name
+  if key in c.symImports: return
+  c.symImports.add key
+  var node = createTree()
+  node.withTree FromimportS, info:
+    node.withTree InfixX, info:
+      node.addIdent "as"
+      node.addStrLit file
+      node.addIdent alias(owner)
+    node.addSubtree symNode
+  c.prelude.add snapshot(node)
+
 proc scope(c: var Bindings; n: NifCursor; opts: Options; role: string): Scope =
   # The import is relative to the pragma's file, not to the client or plugin.
-  Scope(module: c.localModule(n, opts.source, n.filename), owner: opts.source, label: opts.label, role: role)
+  let file = n.filename
+  Scope(module: c.localModule(n, opts.source, file), owner: opts.source, file: file, label: opts.label, role: role,
+      info: n.info)
 
 proc isName(n: NifCursor): bool = n.kind == Ident or n.exprKind == QuotedX
 
@@ -263,6 +285,8 @@ proc reference(c: var Bindings; s: Scope; n: NifCursor; owner = ""; callable = f
     if owner != "" and id != owner: continue
     let module = if id == s.owner: s.module elif id == systemModule(): "system" else: alias(id)
     let tag = if looseType and id == s.owner: "*" & id else: id
+    if looseType and id == s.owner and s.module == alias(s.owner):
+      c.importOwnerSymbol(s.info, s.owner, s.file, name, n)
     refNode.addStrLit tag
     refNode.addStrLit module
     refNode.addIntLit int(c.request(module, n, callable and module == alias(s.owner)))
@@ -785,7 +809,9 @@ proc ownerImport*(c: var Bindings; node: NifCursor; opts: Options; opName: strin
   let modAlias = c.localModule(node, opts.source, file)
   var ident = createTree()
   ident.addIdent opName
-  let q = c.request(modAlias, snapshot(ident))
+  let opNode = snapshot(ident)
+  c.importOwnerSymbol(node.info, opts.source, file, opName, opNode)
+  let q = c.request(modAlias, opNode)
   c.opImports.add (owner: opts.source, file: file, op: opName, info: node.info, query: q)
 
 proc withOp*(c: var Bindings; node: NifCursor; opts: Options; opName: string): NifCursor =

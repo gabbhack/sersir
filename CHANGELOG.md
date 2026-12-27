@@ -30,7 +30,7 @@
 
 ## Unreleased · Protocol 3 (breaking)
 
-- [Migrate](docs/release.md#moving-from-protocol-2-to-3) all adapters together:
+- [Migrate](docs/release.md#moving-from-protocol-3-to-4) all adapters together:
   typed event positions, container sizes and separate known/planned key results.
   No protocol marker is written to messages.
 - Use checked generics, explicit annotation expressions and model-first name
@@ -40,7 +40,7 @@
 
 ## 1.0 release candidate
 
-- Add optional [schema plans](docs/design.md#optional-schema-plans) for
+- Add optional [schema plans](docs/design.md#generated-key-dispatch-and-optional-accelerator) for
   static field writers and fast named readers. Existing Protocol 2 adapters
   keep their current operations.
 
