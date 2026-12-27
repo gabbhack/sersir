@@ -134,9 +134,12 @@ type
 
 `{"payload":7,"state":"running"}` and `{"state":"running","payload":7}`
 both decode to `Job[int](phase: running, payload: 7)`. The selector is a
-normal required field unless explicitly defaulted. Use a boolean or a
-contiguous enum (`OrdinalEnum`). Enum values use their `$` strings, not
-ordinals. An `else` arm covers the remaining boolean or enum values.
+normal required field unless explicitly defaulted. Use a boolean or a contiguous enum (`OrdinalEnum`). Default enum serialization
+uses each member's explicit string representation (or exact declared identifier
+when none is given), not ordinals; it ignores custom `$` overloads and rejects
+duplicate string representations at compile time (define an explicit enum codec
+when custom formatting or non-injective mappings are needed). An `else` arm
+covers the remaining boolean or enum values.
 
 The named reader stages fields until all selectors are known. Inactive
 fields are errors, not unknown keys. Nested and independent cases work;
@@ -202,7 +205,8 @@ The reader resolves selectors before computing the record width. For
   read and construct the private field across modules without exporting the
   field to clients.
 - For marked models, importing the outer type and `sersir` suffices for nested
-  types and constructors. Declare and export [hooks](annotations.md#hooks)
-  in the module that owns the annotated field.
+  types and constructors. Declare and export
+  [hooks](annotations.md#hooks-and-explicit-codecs) in the module that owns the
+  annotated field.
 
 [Wire tests](../tests/tmodels.nim) · [Cross-module fixture](../tests/sumtypes.nim)
