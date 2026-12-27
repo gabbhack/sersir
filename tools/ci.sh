@@ -88,6 +88,9 @@ case ${1:-} in
     "${NIMONY:-nimony}" --silentMake check --nimcache:"$tmp/mm" \
       --path:"$SERSIR/src" --path:"$SERSIR/tests" --path:"$json/src" --path:"$msgpack/src" \
       --path:"$SERSIR/bench/compile/mm" "$SERSIR/bench/compile/mm/app.nim"
+    "${NIMONY:-nimony}" --silentMake check -d:sersirLayouts --nimcache:"$tmp/mm_layouts" \
+      --path:"$SERSIR/src" --path:"$SERSIR/tests" --path:"$json/src" --path:"$msgpack/src" \
+      --path:"$SERSIR/bench/compile/mm" "$SERSIR/bench/compile/mm/app.nim"
     "$0" test "$json"
     "$0" test "$msgpack"
     if [[ -n ${4:-} ]]; then "$0" test "$postcard"; fi

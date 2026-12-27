@@ -41,10 +41,8 @@ proc parseModelSpec*(spec: string): ModelSpec {.raises.} =
 
 func generateVariantModel*(spec: ModelSpec; flattenable = false): tuple[header, code: string] =
   let header = "import std/syncio, sersir, sersir_json\n"
-  var body = ""
+  var body = "type\n"
   let partPragma = if flattenable: " {.serde(flattenable).}" else: ""
-  if spec.partCount > 0 or spec.rootCases > 0:
-    body.add "type\n"
   for i in 0 ..< spec.partCount:
     body.add "  Part" & $i & partPragma & " = object\n"
     if spec.plainParts:
@@ -54,14 +52,17 @@ func generateVariantModel*(spec: ModelSpec; flattenable = false): tuple[header, 
       body.add "    of true: pv" & $i & ": int\n"
       body.add "    else: discard\n"
   body.add "  Row {.serde.} = object\n"
+  if spec.rootCases == 0 and spec.partCount == 0:
+    body.add "    id*: int\n"
   for i in 0 ..< spec.rootCases:
     body.add "    case flag" & $i & ": bool\n"
     body.add "    of true: v" & $i & ": int\n"
     body.add "    else: discard\n"
   for i in 0 ..< spec.partCount:
     body.add "    p" & $i & " {.flatten.}: Part" & $i & "\n"
+  let wire = if spec.rootCases == 0 and spec.partCount == 0: "{\"id\":0}" else: "{}"
   body.add "try:\n"
-  body.add "  discard fromJson(\"{}\", Row)\n"
+  body.add "  discard fromJson(" & escapeJson(wire) & ", Row)\n"
   body.add "except SerdeFailure:\n"
   body.add "  discard\n"
   result = (header, header & body)
@@ -234,12 +235,15 @@ proc variants*(cfg: Options) {.raises.} =
           row["target_parts"] = $target.parts
           row["target_total"] = $target.total
           if res.status != 0:
+            let diag = firstDiagnostic(res.text)
+            if "sersir:" notin res.text:
+              fail(logName & ": unexpected compiler failure: " & diag)
             row["status"] = "rejected"
             for col in ["row_ctors", "part_ctors", "total_ctors", "body_bytes", "out_bytes", "sem_bytes",
                         "bin_bytes", "ms", "nimsem", "hexer", "arkham", "cc", "link",
                         "nimsem_mib", "rss_bound_mib", "cc_mib"]:
               row[col] = "0"
-            row["diagnostic"] = firstDiagnostic(res.text)
+            row["diagnostic"] = diag
             var vals: Strings = @[]
             for col in VariantCols.splitWhitespace(): vals.add row[col]
             appendLine(csv, vals.join(","))
