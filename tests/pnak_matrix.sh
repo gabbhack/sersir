@@ -1,7 +1,8 @@
 #!/bin/bash
 # S17: 3 isolated Pnak installs + 4th combined 3-adapter install + bad-pin control (A42, A70).
-# Uses isolated bare git remotes (default /tmp/sersir-1.0/pnak-remotes) and GIT_CONFIG_GLOBAL
-# insteadOf mapping so Pnak resolves standard GitHub URLs deterministically offline,
+# Uses isolated bare git remotes (default: unique per-run temp dir; --remotes-dir DIR
+# creates and cleans up an isolated temp subdir inside DIR without touching existing files)
+# and GIT_CONFIG_GLOBAL insteadOf mapping so Pnak resolves standard GitHub URLs offline,
 # with ZERO --path overrides and ZERO sibling checkouts in any consumer project.
 #
 # By default (real-pins mode), verifies the EXACT unmodified adapter SHAs and real *.nimble
@@ -15,12 +16,12 @@ usage() {
 }
 
 pos=()
-remotes=/tmp/sersir-1.0/pnak-remotes
+remotes_base=""
 logdir=""
 rewrite_pins=0
 while [[ $# -gt 0 ]]; do
   case $1 in
-    --remotes-dir) remotes=$2; shift 2 ;;
+    --remotes-dir) remotes_base=$2; shift 2 ;;
     --log-dir) logdir=$2; shift 2 ;;
     --rewrite-pins) rewrite_pins=1; shift ;;
     -h|--help) usage ;;
@@ -47,10 +48,22 @@ compiler=$(realpath "$(command -v "${NIMONY:-nimony}")")
 pnak=$(dirname "$compiler")/pnak
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+remotes=""
+cleanup() {
+  rm -rf "$tmp"
+  if [[ -n $remotes_base && -n $remotes ]]; then
+    rm -rf "$remotes"
+  fi
+}
+trap cleanup EXIT
 
-rm -rf "$remotes"
-mkdir -p "$remotes"
+if [[ -n $remotes_base ]]; then
+  mkdir -p "$remotes_base"
+  remotes=$(mktemp -d "$remotes_base/pnak-remotes.XXXXXX")
+else
+  remotes="$tmp/remotes"
+  mkdir -p "$remotes"
+fi
 if [[ -n $logdir ]]; then
   mkdir -p "$logdir"
 fi

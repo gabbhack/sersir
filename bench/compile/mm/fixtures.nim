@@ -9,7 +9,7 @@ when defined(sersirLayouts):
   type
     Box[T] {.serde(transparent).} = object
       inner: T
-    Key[T] = object
+    Key[T] {.flattenable.} = object
       id: T
     Value {.serde.} = object
       key {.flatten.}: Key[int]
@@ -17,14 +17,14 @@ when defined(sersirLayouts):
     Flat {.serde.} = ref object
       key {.flatten.}: Key[Box[int]]
       ok: bool
-    Head = object
+    Head {.flattenable.} = object
       key {.flatten.}: Key[int]
       label: Box[string]
     Node {.serde.} = ref object
       head {.flatten.}: Head
       kids: seq[Node]
       ok: bool
-    Pair[T, B] = object
+    Pair[T, B] {.flattenable.} = object
       t: Box[T]
       b: B
     Packet[T, B] {.serde.} = object

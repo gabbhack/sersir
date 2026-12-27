@@ -12,7 +12,7 @@ when defined(sersirLayouts):
   type
     Leases {.serde(transparent).} = object
       values: seq[Lease]
-    Group = object
+    Group {.flattenable.} = object
       items: Leases
     Batch {.serde.} = ref object
       group {.flatten.}: Group

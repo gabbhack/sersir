@@ -7,7 +7,7 @@ set -euo pipefail
 usage() {
   cat >&2 <<'EOF'
 usage:
-  candidate.sh record <manifest> <sersir> <json> <msgpack> <postcard>
+  candidate.sh record <manifest> <sersir> <json> <msgpack> <postcard> [--core-sha SHA]
   candidate.sh observe-main <manifest> <sersir> <json> <msgpack> <postcard>
   candidate.sh check <manifest> <sersir> <json> <msgpack> <postcard> [--check-manifests] [--check-core-ci]
   candidate.sh selftest [sersir] <json> <msgpack> <postcard>
@@ -48,14 +48,33 @@ require_clean_repo() {
 }
 
 write_manifest() {
-  local mode=$1 out=$2 core=$3 json=$4 mp=$5 pc=$6
-  local c_sha j_sha m_sha p_sha nim_sha proto
+  local mode=$1 out=$2 core=$3 json=$4 mp=$5 pc=$6 explicit_core_sha=${7:-}
+  local c_sha j_sha m_sha p_sha nim_sha proto core_pin_sha
   c_sha=$(git -C "$core" rev-parse HEAD)
   j_sha=$(git -C "$json" rev-parse HEAD)
   m_sha=$(git -C "$mp" rev-parse HEAD)
   p_sha=$(git -C "$pc" rev-parse HEAD)
   nim_sha=$(pinned_nimony_sha "$core")
   proto=$(protocol_version_of "$core")
+
+  if [[ -n $explicit_core_sha ]]; then
+    core_pin_sha=$explicit_core_sha
+  else
+    core_pin_sha=$c_sha
+    local parent changed_files j_pin m_pin p_pin
+    parent=$(git -C "$core" rev-parse --verify HEAD~1 2>/dev/null || true)
+    if [[ -n $parent ]]; then
+      changed_files=$(git -C "$core" diff --name-only "$parent" "$c_sha")
+      if [[ $changed_files == ".github/workflows/ci.yml" ]]; then
+        j_pin=$(extract_nimble_core_sha "$json/sersir_json.nimble")
+        m_pin=$(extract_nimble_core_sha "$mp/sersir_msgpack.nimble")
+        p_pin=$(extract_nimble_core_sha "$pc/sersir_postcard.nimble")
+        if [[ $j_pin == "$parent" && $m_pin == "$parent" && $p_pin == "$parent" ]]; then
+          core_pin_sha=$parent
+        fi
+      fi
+    fi
+  fi
 
   if [[ $mode == candidate ]]; then
     require_clean_repo sersir "$core" || return 1
@@ -71,6 +90,7 @@ PROTOCOL_VERSION=$proto
 NIMONY_TRACK=pinned
 NIMONY_SHA=$nim_sha
 SERSIR_SHA=$c_sha
+SERSIR_CORE_SHA=$core_pin_sha
 SERSIR_JSON_SHA=$j_sha
 SERSIR_MSGPACK_SHA=$m_sha
 SERSIR_POSTCARD_SHA=$p_sha
@@ -280,7 +300,7 @@ cmd_selftest() {
   echo "selftest A107 (drifted nimble pin) blocked: $(cat "$tmp/m_nimble_bad.log")"
 
   # Stage B (positive): CI-only bump commit on sersir pinning the 3 adapter SHAs ->
-  # --check-manifests --check-core-ci with SERSIR_CORE_SHA=$mc_sha MUST PASS!
+  # write_manifest detects SERSIR_CORE_SHA=$mc_sha automatically without manual edits!
   mj_sha=$(git -C "$tmp/m_json" rev-parse HEAD)
   mm_sha=$(git -C "$tmp/m_mp" rev-parse HEAD)
   mp_sha=$(git -C "$tmp/m_pc" rev-parse HEAD)
@@ -290,7 +310,7 @@ cmd_selftest() {
   git -C "$tmp/m_core" add .github/workflows/ci.yml
   git -C "$tmp/m_core" commit -q -m "Update adapter pins in ci.yml for S16 verification"
   write_manifest candidate "$tmp/stageB.env" "$tmp/m_core" "$tmp/m_json" "$tmp/m_mp" "$tmp/m_pc"
-  echo "SERSIR_CORE_SHA=$mc_sha" >> "$tmp/stageB.env"
+  grep -Fq "SERSIR_CORE_SHA=$mc_sha" "$tmp/stageB.env"
   cmd_check "$tmp/stageB.env" "$tmp/m_core" "$tmp/m_json" "$tmp/m_mp" "$tmp/m_pc" --check-manifests --check-core-ci
   echo "selftest A107 (Stage B CI-only bump + adapter manifests) PASSED"
 
@@ -299,7 +319,7 @@ cmd_selftest() {
   local new_mj
   new_mj=$(git -C "$tmp/m_json" rev-parse HEAD)
   write_manifest candidate "$tmp/stageB_drift.env" "$tmp/m_core" "$tmp/m_json" "$tmp/m_mp" "$tmp/m_pc"
-  echo "SERSIR_CORE_SHA=$mc_sha" >> "$tmp/stageB_drift.env"
+  grep -Fq "SERSIR_CORE_SHA=$mc_sha" "$tmp/stageB_drift.env"
   if cmd_check "$tmp/stageB_drift.env" "$tmp/m_core" "$tmp/m_json" "$tmp/m_mp" "$tmp/m_pc" --check-core-ci > "$tmp/m_ci_bad.log" 2>&1; then
     echo "selftest FAIL: drifted sersir/ci.yml pin was accepted" >&2
     return 1
@@ -317,8 +337,13 @@ cmd_selftest() {
 
 case ${1:-} in
   record)
-    [[ $# -eq 6 ]] || usage
-    write_manifest candidate "$2" "$3" "$4" "$5" "$6"
+    if [[ $# -eq 6 ]]; then
+      write_manifest candidate "$2" "$3" "$4" "$5" "$6"
+    elif [[ $# -eq 8 && $7 == "--core-sha" ]]; then
+      write_manifest candidate "$2" "$3" "$4" "$5" "$6" "$8"
+    else
+      usage
+    fi
     ;;
   observe-main)
     [[ $# -eq 6 ]] || usage

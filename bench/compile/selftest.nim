@@ -47,9 +47,11 @@ proc plugins() {.raises.} =
       for j, key in ["need", "defer", "stdops", "binding", "flag"]:
         require row[key] == float(ord(j == i)), "Wrong classification: " & key
   writeFile(output, bif([0], @[]))
-  for i, op in ["keyLiteral", "ssHasMarker", "ssRegister", "ssWriteBody", "ssBindExpr", "ssCheckBinding"]:
+  for i, op in ["keyLiteral", "ssHasMarker", "ssRegister", "ssPlanDump", "ssWriteBody", "ssEnumWrite",
+      "ssReadBodyWith", "ssEnumRead", "ssBindExpr", "ssCheckBinding", "ssCheckVia", "ssCheckViaCycle"]:
     writeFile(input, request(op, "EntryPayloadX"))
-    let key = ["key_literal", "marker", "derive", "write", "binding", "binding"][i]
+    let key = ["key_literal", "marker", "derive", "derive", "write", "write",
+      "read", "read", "binding", "binding", "binding", "binding"][i]
     require outputs(@[output])[key] == 1, "Wrong column for " & op
   writeFile(input, request("optSomeOther", "tableStore"))
   rejects: discard operation(output)
@@ -302,6 +304,12 @@ proc variantsCheck() {.raises.} =
       require "Part0 {.serde(flattenable).} = object" in gen.code, "Missing flattenable Part0 in " & label
     let est = estimateMixed(spec.rootCases, spec.partCount)
     require (est.row, est.parts, est.total) == expected[i] and not est.exceeds, "Target mismatch: " & label
+  # Regression (#11): 0+0 must generate a valid type section with Row.
+  let zeroSpec = parseModelSpec("0+0")
+  let zeroGen = generateVariantModel(zeroSpec, flattenable = true)
+  require "type\n  Row {.serde.} = object\n    id*: int\n" in zeroGen.code, "Invalid 0+0 generated model"
+  let zeroEst = estimateMixed(0, 0)
+  require (zeroEst.row, zeroEst.parts, zeroEst.total) == (1, 0, 1) and not zeroEst.exceeds, "Target mismatch: 0+0"
   # A84: saturation without overflow vs linear independent children.
   let huge = estimateMixed(100, 0)
   require huge.saturated and huge.exceeds and huge.row == DefaultConstructorLimit + 1, "Missing A84 saturation"

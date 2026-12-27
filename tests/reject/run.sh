@@ -124,39 +124,75 @@ run_case() {
     return 1
   fi
 
+  # Extract only actual compiler error diagnostics (excluding nifmake/FAILURE
+  # command lines and Trace lines). When `# expect:` includes `Error:` (for
+  # example `file.nim(8, 22) Error: ...`), match against the full error line;
+  # otherwise strip the leading `file(line, col) ` prefix so a bare filename,
+  # directory path, or compiler flag can never cause a false positive.
+  schema_full="$tmp/schema.full.diag"
+  schema_msg="$tmp/schema.msg.diag"
+  nimony_full="$tmp/nimony.full.diag"
+  nimony_msg="$tmp/nimony.msg.diag"
+  : > "$schema_full"
+  : > "$schema_msg"
+  : > "$nimony_full"
+  : > "$nimony_msg"
+  awk -v sfull="$schema_full" -v smsg="$schema_msg" -v nfull="$nimony_full" -v nmsg="$nimony_msg" '
+    BEGIN { mode = 0 }
+    /^nifmake: / || /^FAILURE: / || / Trace: / { mode = 0; next }
+    / Error: / || /^Error: / {
+      full = $0
+      msg = $0
+      sub(/^.*Error: /, "Error: ", msg)
+      if (index(msg, "Error: sersir:") == 1) {
+        mode = 1
+        print full > sfull
+        print msg > smsg
+      } else {
+        mode = 2
+        print full > nfull
+        print msg > nmsg
+      }
+      next
+    }
+    mode == 1 { print $0 > sfull; print $0 > smsg; next }
+    mode == 2 { print $0 > nfull; print $0 > nmsg; next }
+  ' "$log"
+
   case "$h_cat" in
     schema)
-      if ! grep -Fq "Error: sersir:" "$log"; then
+      if [ ! -s "$schema_full" ]; then
         echo "FAIL [$h_id]: expected sersir schema diagnostic, got non-schema compiler error" >&2
+        cat "$log" >&2
+        return 1
+      fi
+      case "$h_expect" in
+        *Error:*) target_diag="$schema_full" ;;
+        *) target_diag="$schema_msg" ;;
+      esac
+      if ! grep -Fq -- "$h_expect" "$target_diag"; then
+        echo "FAIL [$h_id]: diagnostic mismatch (expected: $h_expect)" >&2
         cat "$log" >&2
         return 1
       fi
       ;;
     nimony)
-      if ! grep -F "Error:" "$log" | grep -Fvq "Error: sersir:"; then
+      if [ ! -s "$nimony_full" ]; then
         echo "FAIL [$h_id]: expected nimony compiler error, got sersir schema diagnostic" >&2
+        cat "$log" >&2
+        return 1
+      fi
+      case "$h_expect" in
+        *Error:*) target_diag="$nimony_full" ;;
+        *) target_diag="$nimony_msg" ;;
+      esac
+      if ! grep -Fq -- "$h_expect" "$target_diag"; then
+        echo "FAIL [$h_id]: diagnostic mismatch (expected: $h_expect)" >&2
         cat "$log" >&2
         return 1
       fi
       ;;
   esac
-
-  if ! grep -Fq -- "$h_expect" "$log"; then
-    echo "FAIL [$h_id]: diagnostic mismatch (expected: $h_expect)" >&2
-    cat "$log" >&2
-    return 1
-  fi
-
-  if [ "$h_cat" = schema ] && ! grep -F -- "$h_expect" "$log" | grep -Fq "Error: sersir:"; then
-    echo "FAIL [$h_id]: expected sersir schema diagnostic, matched only non-schema error" >&2
-    cat "$log" >&2
-    return 1
-  fi
-  if [ "$h_cat" = nimony ] && ! grep -F -- "$h_expect" "$log" | grep -Fvq "Error: sersir:"; then
-    echo "FAIL [$h_id]: expected nimony compiler error, matched only sersir schema diagnostic" >&2
-    cat "$log" >&2
-    return 1
-  fi
 
   echo "rejected [$h_cat/$h_mode] $h_id"
 }
@@ -284,6 +320,26 @@ NIM
 discard noSuchIdentifierAnywhere
 NIM
   assert_runner_fails a40InvalidMode "$st/a40InvalidMode.nim" "unsupported mode"
+
+  # A40g: Substring present only in the compiler command line MUST NOT match.
+  cat > "$st/a40CmdLineOnly.nim" <<'NIM'
+# id: a40CmdLineOnly
+# mode: check
+# category: nimony
+# expect: --nimcache:
+discard noSuchIdentifierAnywhere
+NIM
+  assert_runner_fails a40CmdLineOnly "$st/a40CmdLineOnly.nim" "diagnostic mismatch"
+
+  # A40h: Substring present only in the test filename/path MUST NOT match.
+  cat > "$st/a40FilenameOnly.nim" <<'NIM'
+# id: a40FilenameOnly
+# mode: check
+# category: nimony
+# expect: a40FilenameOnly
+discard noSuchIdentifierAnywhere
+NIM
+  assert_runner_fails a40FilenameOnly "$st/a40FilenameOnly.nim" "diagnostic mismatch"
 
   echo "A40 reject runner self-tests passed"
 }
