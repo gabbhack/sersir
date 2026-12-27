@@ -70,3 +70,68 @@ block threeFormatWithAndVia:
   let uPc = must(fromPostcard(must(toPostcard(u)), User))
   assert uPc.fullName == "Lin" and uPc.years == 29
   assert must(toJson(uPc)) == """{"name":"Lin","age":29}"""
+
+
+# 4. PR #24 audit #2: nil ref object with via(int) and with(Tag) on Postcard (0 validator/converter/codec calls).
+var pcValCalls {.threadvar.}: int
+var pcToWireCalls {.threadvar.}: int
+var pcCodecCalls {.threadvar.}: int
+
+proc checkPcVia(x: PcViaRef) {.raises: SerdeFailure.}
+proc checkPcWith(x: PcWithRef) {.raises: SerdeFailure.}
+
+type
+  PcTag = object
+  PcViaRef {.serde(via(int), validate(checkPcVia)).} = ref object
+    n: int
+  PcWithRef {.serde(with(PcTag), validate(checkPcWith)).} = ref object
+    n: int
+  PcHolder {.serde.} = object
+    user: PcViaRef
+    child: PcWithRef
+
+proc checkPcVia(x: PcViaRef) {.raises: SerdeFailure.} =
+  inc pcValCalls
+  if cast[pointer](x) == nil: reject(invalidValue, "nil")
+
+proc checkPcWith(x: PcWithRef) {.raises: SerdeFailure.} =
+  inc pcValCalls
+  if cast[pointer](x) == nil: reject(invalidValue, "nil")
+
+proc toWire*(x: PcViaRef; t: typedesc[int]): int =
+  inc pcToWireCalls
+  result = x.n
+
+proc fromWire*(w: int; t: typedesc[PcViaRef]): PcViaRef =
+  PcViaRef(n: w)
+
+proc serialize*[S: Serializer](s: var S; x: PcWithRef; c: typedesc[PcTag]) {.raises: SerdeFailure.} =
+  inc pcCodecCalls
+  serialize(s, x.n)
+
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[PcWithRef]; c: typedesc[PcTag]): PcWithRef {.
+    raises: SerdeFailure.} =
+  PcWithRef(n: deserialize(d, int))
+
+block postcardNilRefViaWith:
+  let nilVia = cast[PcViaRef](nil)
+  let nilWith = cast[PcWithRef](nil)
+  pcValCalls = 0
+  pcToWireCalls = 0
+  pcCodecCalls = 0
+  let e1 = rejected(toPostcard(PcHolder(user: nilVia, child: PcWithRef(n: 1))))
+  assert e1.kind == invalidValue and e1.path == "/user"
+  assert pcValCalls == 0 and pcToWireCalls == 0 and pcCodecCalls == 0
+
+  let e2 = rejected(toPostcard(PcHolder(user: PcViaRef(n: 5), child: nilWith)))
+  assert e2.kind == invalidValue and e2.path == "/child"
+  assert pcValCalls == 1 and pcToWireCalls == 1 and pcCodecCalls == 0
+
+  pcValCalls = 0
+  pcToWireCalls = 0
+  pcCodecCalls = 0
+  let raw = must(toPostcard(PcHolder(user: PcViaRef(n: 5), child: PcWithRef(n: 9))))
+  assert pcValCalls == 2 and pcToWireCalls == 1 and pcCodecCalls == 1
+  let back = must(fromPostcard(raw, PcHolder))
+  assert back.user.n == 5 and back.child.n == 9
+  assert pcValCalls == 4 and pcToWireCalls == 1 and pcCodecCalls == 1

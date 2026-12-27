@@ -870,10 +870,10 @@ proc construct(c: var Code; m: Layout; lp: LayoutPlan; model: string; indent: in
       reqNames.setLen(0)
       reqPresent.setLen(0)
   if prepared.len == 0:
-    # Step 2a: reject ALL supplied inactive fields (including skipped) before any restore.
+    # Step 2a: reject ALL supplied inactive fields (including skipped and untagged discriminators) before any restore.
     for i, f in m.fields:
       template fp: FieldPlan = lp.fields[i]
-      if fp.gate notin active and not f.opts.untagged:
+      if fp.gate notin active:
         let presentCheck = if fp.readActive: seen(i) else: ignored(i)
         c.line(indent, "if " & presentCheck & ":")
         c.line(indent+2, "atPath(" & c.inputPath(fp, i) & "): reject(invalidValue, \"inactive field\")")
@@ -1002,7 +1002,7 @@ proc constructIndependent(c: var Code; m: Layout; lp: LayoutPlan; model: string)
         c.select(choice, tag, step, "ssActive")
   for i, f in m.fields:
     template fp: FieldPlan = lp.fields[i]
-    if fp.role == Discriminator or fp.gate == Shared: continue
+    if (fp.role == Discriminator and not f.opts.untagged) or fp.gate == Shared: continue
     let active = gate(fp.gate, "ssActive")
     let presentCheck = if fp.readActive: seen(i) else: ignored(i)
     c.line(2, "if not " & active & " and " & presentCheck & ":")
@@ -1261,7 +1261,7 @@ proc generate*(dest: var NifBuilder; m: Schema; plan: SchemaPlan; writing: bool;
   let rootKey = $m.refs & ":" & m.rootSym.symText
   if writing:
     code.line(2, "checkWriteMode(typeof(ssWriter))")
-    if m.refs > 0 and plan.strategy notin {ConvertedNode, CodecNode}:
+    if m.refs > 0:
       code.line(2, "requireNonNil(ssObj)")
     for opts in m.validators: code.validateValue(opts, "ssObj", 2)
     if plan.strategy == CodecNode:
