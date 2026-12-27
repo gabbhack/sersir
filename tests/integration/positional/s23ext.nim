@@ -135,3 +135,77 @@ block postcardNilRefViaWith:
   let back = must(fromPostcard(raw, PcHolder))
   assert back.user.n == 5 and back.child.n == 9
   assert pcValCalls == 4 and pcToWireCalls == 1 and pcCodecCalls == 1
+
+
+# 5. R2 #1: field-level via(int), with(Tag), and transparent ref field nil checks on Postcard.
+var pcFValCalls {.threadvar.}: int
+var pcFToWireCalls {.threadvar.}: int
+var pcFCodecCalls {.threadvar.}: int
+
+type
+  PcFieldTag = object
+  PcFieldUser {.serde.} = ref object
+    id: int
+  PcFieldUserAlias = PcFieldUser
+
+proc checkPcFieldUser(x: PcFieldUser) {.raises: SerdeFailure.} =
+  inc pcFValCalls
+  if cast[pointer](x) == nil or x.id < 0: reject(invalidValue, "bad PcFieldUser")
+
+proc toWire*(x: PcFieldUser; t: typedesc[int]): int =
+  inc pcFToWireCalls
+  result = x.id
+
+proc fromWire*(w: int; t: typedesc[PcFieldUser]): PcFieldUser =
+  PcFieldUser(id: w)
+
+proc serialize*[S: Serializer](s: var S; x: PcFieldUser; c: typedesc[PcFieldTag]) {.raises: SerdeFailure.} =
+  inc pcFCodecCalls
+  serialize(s, x.id)
+
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[PcFieldUser]; c: typedesc[PcFieldTag]): PcFieldUser {.
+    raises: SerdeFailure.} =
+  PcFieldUser(id: deserialize(d, int))
+
+type
+  PcFieldParent {.serde.} = object
+    user {.via(int), validate(checkPcFieldUser).}: PcFieldUser
+    aliased {.with(PcFieldTag), validate(checkPcFieldUser).}: PcFieldUserAlias
+    maybe: Opt[PcFieldUser]
+
+  PcFieldWrap {.serde(transparent).} = object
+    inner {.validate(checkPcFieldUser).}: PcFieldUser
+
+  PcFieldWrapHolder {.serde.} = object
+    wrap: PcFieldWrap
+
+block postcardFieldNilRef:
+  let nilU = cast[PcFieldUser](nil)
+  let nilA = cast[PcFieldUserAlias](nil)
+  let u1 = PcFieldUser(id: 6)
+  let u2 = PcFieldUser(id: 7)
+
+  pcFValCalls = 0
+  pcFToWireCalls = 0
+  pcFCodecCalls = 0
+  let e1 = rejected(toPostcard(PcFieldParent(user: nilU, aliased: u2, maybe: none[PcFieldUser]())))
+  assert e1.kind == invalidValue and e1.path == "/user"
+  assert pcFValCalls == 0 and pcFToWireCalls == 0 and pcFCodecCalls == 0
+
+  let e2 = rejected(toPostcard(PcFieldParent(user: u1, aliased: nilA, maybe: none[PcFieldUser]())))
+  assert e2.kind == invalidValue and e2.path == "/aliased"
+  assert pcFValCalls == 1 and pcFToWireCalls == 1 and pcFCodecCalls == 0
+
+  pcFValCalls = 0
+  let e3 = rejected(toPostcard(PcFieldWrapHolder(wrap: PcFieldWrap(inner: nilU))))
+  assert e3.kind == invalidValue and e3.path == "/wrap" and pcFValCalls == 0
+
+  pcFValCalls = 0
+  pcFToWireCalls = 0
+  pcFCodecCalls = 0
+  let raw = must(toPostcard(PcFieldParent(user: u1, aliased: u2, maybe: none[PcFieldUser]())))
+  assert pcFValCalls == 2 and pcFToWireCalls == 1 and pcFCodecCalls == 1
+  let back = must(fromPostcard(raw, PcFieldParent))
+  assert back.user.id == 6 and back.aliased.id == 7 and back.maybe.isNone
+  let eOpt = rejected(toPostcard(PcFieldParent(user: u1, aliased: u2, maybe: some(nilU))))
+  assert eOpt.kind == invalidValue and eOpt.path == "/maybe"

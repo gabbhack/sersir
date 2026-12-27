@@ -397,6 +397,7 @@ proc writeRecord(c: var Code; m: Layout; lp: LayoutPlan; tag = "") =
       if not fp.writeActive: continue
       let key = c.literal(fp.writeKey)
       c.line(2, "atPath(" & key & "):")
+      if fp.isRef: c.line(4, "requireNonNil(" & c.access(m, f) & ")")
       if fp.validateOnWrite: c.validateValue(f.opts, c.access(m, f), 4)
       c.fieldKey(4, $index, key)
       c.writeValue(m, f, 4, validate = false)
@@ -415,6 +416,7 @@ proc writeRecord(c: var Code; m: Layout; lp: LayoutPlan; tag = "") =
       c.line(2, "var ssWrite" & $i & " = " & includeIf)
       c.line(2, "if ssWrite" & $i & ":")
       c.line(4, "atPath(" & c.literal(fp.writeKey) & "):")
+      if fp.isRef: c.line(6, "requireNonNil(" & c.access(m, f) & ")")
       c.line(6, "ssWrite" & $i & " = not " & call)
     elif fp.missing == RestoreNone:
       c.line(2, "var ssWrite" & $i & " = " & includeIf)
@@ -431,6 +433,7 @@ proc writeRecord(c: var Code; m: Layout; lp: LayoutPlan; tag = "") =
     let key = c.literal(fp.writeKey)
     c.line(2, "if ssWrite" & $i & ":")
     c.line(4, "atPath(" & key & "):")
+    if fp.isRef and not f.opts.predicate.hasMore: c.line(6, "requireNonNil(" & c.access(m, f) & ")")
     if fp.validateOnWrite: c.validateValue(f.opts, c.access(m, f), 6)
     c.fieldKey(6, "ssIndex", key)
     c.writeValue(m, f, 6, validate = false)
@@ -476,10 +479,12 @@ proc emitWriter(c: var Code; schema: Schema; plan: SchemaPlan; path: ForwardPath
   if plan.strategy == TransparentNode:
     template m: Layout = schema.layouts[RootLayout]
     template pf: Field = m.fields[plan.participant]
+    template pfp: FieldPlan = plan.layouts[RootLayout].fields[plan.participant]
     discard c.cycleGuard(path, m, true)
     c.emitViaCycleCheck(c.slot(pf.decl.typ), schema.opts.label, "serialize", rootKey, false, 2)
     c.emitViaChecks(schema.viaChecks, "serialize", rootKey, 2)
-    c.writeValue(m, pf, 2, validate = plan.layouts[RootLayout].fields[plan.participant].validateOnWrite)
+    if pfp.isRef: c.line(2, "requireNonNil(" & c.access(m, pf) & ")")
+    c.writeValue(m, pf, 2, validate = pfp.validateOnWrite)
     return
   c.emitViaChecks(schema.viaChecks, "serialize", rootKey, 2)
   if plan.strategy == RecordNode:
