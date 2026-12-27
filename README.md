@@ -64,6 +64,7 @@ Sersir Postcard does not guarantee wire compatibility with Rust Postcard.
 
 - Put one grouped owner marker (`{.serde(...).}`, `{.serialize(...).}`, or `{.deserialize(...).}`) on the declaring type. For external types, attach a field codec, wrap them in a local nominal type, or write explicit `serialize`/`deserialize` overloads. [See annotations](docs/annotations.md).
 - Named readers skip unknown keys and reject duplicate known keys. Defaults apply only to missing fields.
+- Bare `Opt[T]` describes a nullable value, not an optional key (D1): the key is still required on input (`null`/`nil` decodes `none`, writing `none` keeps the key) unless `omitNone` (named formats) or an explicit default is set.
 - Unexported fields on a public boundary require an explicit owner policy (`included`, `skipped`, or `skipPrivate`).
 - Set finite [decode limits](docs/limits.md) for untrusted input. Use owned data by default; borrowing is experimental.
 

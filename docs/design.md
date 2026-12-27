@@ -131,7 +131,7 @@ verification of the corresponding acceptance checks belong to downstream cards:
 | [numbers](../src/sersir/numbers.nim), [codecs](../src/sersir/codecs.nim) | Scalars, options, collections, scoped reads | Framing and I/O |
 | [core](../src/sersir/core.nim) | One message → value or `SerdeFailure` | Nested codecs |
 | [borrow](../src/sersir/borrow.nim), [binary](../src/sersir/binary.nim) | One input borrow, checked spans and byte-backed text | Owned decoding |
-| [derive](../src/sersir/derive.nim) | Type markers, explicit registration | Schema and code generation |
+| [derive](../src/sersir/derive.nim) | Grouped owner markers (`serde`, `serialize`, `deserialize`) | Schema and code generation |
 | [layout](../src/sersir/layout.nim) | Generated slots, variant and capability helpers | Schema analysis |
 | [keys](../src/sersir/keys.nim), [series](../src/sersir/series.nim), [maps](../src/sersir/maps.nim) | Optional extensions | Baseline adapter contract |
 

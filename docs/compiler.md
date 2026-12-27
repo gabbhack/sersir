@@ -53,8 +53,9 @@ native, clean and reused `--nimcache`):
   `genericHead`. Inactive `when` branches are already eliminated in specialized
   NIF; all reachable `case` branches remain present.
 - **Aliases and cross-module instantiation:** `nimsem` resolves aliases in
-  field types, proc return types and codec instantiations, while `derive*`
-  preserves the alias symbol. Generic codecs are instantiated per calling
+  field types, proc return types and codec instantiations, whereas a
+  macro/syntax pass (such as the pre-1.0 `derive*` probe) saw the alias symbol
+  before resolution. Generic codecs are instantiated per calling
   module, so external use of an unexported type (e.g. through an exported alias)
   is distinguishable from local owner use even after local instantiation.
 - **Owner codec access across modules (`owner -> bridge -> client`):** Without

@@ -3,8 +3,8 @@
 ## (`{.serde(...).}`, `{.serialize(...).}`, or `{.deserialize(...).}`) on the
 ## type declaration. Field pragmas can be combined independently.
 ##
-## Named readers skip unknown keys by default. Fields are required unless
-## optional, excluded or defaulted. Repeating a known key, even via an alias
+## Named readers skip unknown keys by default. Active fields (including bare
+## `Opt[T]`) require their key unless marked `omitNone`, excluded, or defaulted. Repeating a known key, even via an alias
 ## or on a skipped field, fails with `duplicateField` at the second spelling.
 ## Positional formats require the exact active width. Conditional omission,
 ## one-way skips and untagged inference require named fields.

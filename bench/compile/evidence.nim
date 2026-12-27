@@ -27,7 +27,7 @@ func iterations*(name: string; base: int): int =
     result = base * 10
   else: result = base
 
-proc usesExceptions*(source: string): bool {.raises.} =
+proc protocolVersion*(source: string): int {.raises.} =
   for line in source.splitLines():
     var decl = line.strip()
     if decl.startsWith("const "): decl = decl.substr(6)
@@ -35,8 +35,14 @@ proc usesExceptions*(source: string): bool {.raises.} =
     if parts.len == 2 and parts[0].strip() == "SersirProtocolVersion*":
       let version = parts[1].strip()
       require version in ["1", "2", "3", "4"], "Unrecognized protocol: " & version
-      return version != "1"
+      return integer(version)
   fail("Missing protocol version")
+
+proc usesExceptions*(source: string): bool {.raises.} =
+  protocolVersion(source) != 1
+
+proc requiresFlattenable*(source: string): bool {.raises.} =
+  protocolVersion(source) >= 4
 
 proc checkDependencies*(c: Config; deps: string; system = ""; counter = "") {.raises.} =
   for manager in Managers:

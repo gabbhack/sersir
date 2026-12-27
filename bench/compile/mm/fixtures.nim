@@ -6,29 +6,54 @@ from packed import reader, PackedWriter, fromPackedBorrowed
 # The same checks and bytes in all three arms. Value isolates flatten;
 # Flat adds a transparent ID; the recursive model composes both at depth.
 when defined(sersirLayouts):
-  type
-    Box[T] {.serde(transparent).} = object
-      inner: T
-    Key[T] {.flattenable.} = object
-      id: T
-    Value {.serde.} = object
-      key {.flatten.}: Key[int]
-      ok: bool
-    Flat {.serde.} = ref object
-      key {.flatten.}: Key[Box[int]]
-      ok: bool
-    Head {.flattenable.} = object
-      key {.flatten.}: Key[int]
-      label: Box[string]
-    Node {.serde.} = ref object
-      head {.flatten.}: Head
-      kids: seq[Node]
-      ok: bool
-    Pair[T, B] {.flattenable.} = object
-      t: Box[T]
-      b: B
-    Packet[T, B] {.serde.} = object
-      pair {.flatten.}: Pair[T, B]
+  when SersirProtocolVersion >= 4:
+    type
+      Box[T] {.serde(transparent).} = object
+        inner: T
+      Key[T] {.flattenable.} = object
+        id: T
+      Value {.serde.} = object
+        key {.flatten.}: Key[int]
+        ok: bool
+      Flat {.serde.} = ref object
+        key {.flatten.}: Key[Box[int]]
+        ok: bool
+      Head {.flattenable.} = object
+        key {.flatten.}: Key[int]
+        label: Box[string]
+      Node {.serde.} = ref object
+        head {.flatten.}: Head
+        kids: seq[Node]
+        ok: bool
+      Pair[T, B] {.flattenable.} = object
+        t: Box[T]
+        b: B
+      Packet[T, B] {.serde.} = object
+        pair {.flatten.}: Pair[T, B]
+  else:
+    type
+      Box[T] {.serde(transparent).} = object
+        inner: T
+      Key[T] = object
+        id: T
+      Value {.serde.} = object
+        key {.flatten.}: Key[int]
+        ok: bool
+      Flat {.serde.} = ref object
+        key {.flatten.}: Key[Box[int]]
+        ok: bool
+      Head = object
+        key {.flatten.}: Key[int]
+        label: Box[string]
+      Node {.serde.} = ref object
+        head {.flatten.}: Head
+        kids: seq[Node]
+        ok: bool
+      Pair[T, B] = object
+        t: Box[T]
+        b: B
+      Packet[T, B] {.serde.} = object
+        pair {.flatten.}: Pair[T, B]
   template id(x: Value): int = x.key.id
   template id(x: Flat): int = x.key.id.inner
   template id(x: Node): int = x.head.key.id
