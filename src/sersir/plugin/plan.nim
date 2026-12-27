@@ -29,6 +29,7 @@ type
     parent*: RecordId
     gate*: GateId
     role*: FieldRole
+    isRef*: bool
     writeActive*: bool
     validateOnWrite*: bool
     writeKey*: string
@@ -208,6 +209,7 @@ proc buildLayoutPlan(id: LayoutId; m: Layout; hints: PlanHints): LayoutPlan {.ra
       parent: f.parent,
       gate: f.gate,
       role: f.role,
+      isRef: f.isRef,
       writeActive: writeActive,
       validateOnWrite: validateOnWrite,
       writeKey: f.output,

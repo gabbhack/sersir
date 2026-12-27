@@ -41,6 +41,7 @@ type
     transparent*: bool
     flattenable*: bool
     paired*: bool
+    pairedScope*: RecordId
     flatten: bool
     generic, instance: NifCursor
     depth*: int
@@ -62,6 +63,7 @@ type
     parent*: RecordId
     gate*: GateId
     role*: FieldRole
+    isRef*: bool
   Arm* = object
     id*: GateId
     labels*: seq[NifCursor]
@@ -584,7 +586,7 @@ proc declHasMarker(decl: TypeDecl; declarations: NifCursor; origin, name: string
   result = false
 
 proc parts(ctx: Context; hierarchy: seq[TypeDecl]; enforce = true;
-           forcePaired = false): seq[Part] {.raises: SchemaError.} =
+           forcePaired = false; scope = RootRecord): seq[Part] {.raises: SchemaError.} =
   result = @[]
   for i in countdown(hierarchy.high, 0):
     let decl = hierarchy[i]
@@ -607,6 +609,7 @@ proc parts(ctx: Context; hierarchy: seq[TypeDecl]; enforce = true;
     let owner = decl.sourceModule
     var opts = options(decl.pragmas, typeDisplayName(decl), ctx.origin, true, mode = partMode, checkMode = enforce)
     opts.paired = partPaired
+    opts.pairedScope = scope
     opts.source = owner
     opts.ownerNode = decl.name
     opts.reading = ctx.direction == "deserialize"
@@ -641,6 +644,22 @@ proc isOptType(typ, declarations: NifCursor): bool =
       continue
     return false
   result = false
+
+proc isRefType(typ, declarations: NifCursor): bool =
+  var cur = typ
+  var seen: seq[SymId] = @[]
+  while true:
+    if cur.typeKind == RefT: return true
+    if cur.kind != Symbol or cur.symId in seen: return false
+    seen.add cur.symId
+    let node = findTypeDecl(declarations, cur.symId)
+    if not node.hasMore: return false
+    let decl = node.asTypeDecl
+    if decl.body.typeKind == RefT: return true
+    if decl.body.kind == Symbol:
+      cur = decl.body
+      continue
+    return false
 
 proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: GateId;
               role: FieldRole; parent = RootRecord) {.raises: SchemaError.}
@@ -749,8 +768,9 @@ proc expandRecord(m: var Layout; ctx: Context; field: sink Field) {.raises: Sche
   let gate = field.gate
   let fieldTyp = field.decl.typ
   let ownerPaired = field.opts.paired
+  let childScope = if ownerPaired: field.opts.pairedScope else: parent
   m.records.add Record(field: ensureMove(field))
-  let parts = ctx.parts(hierarchy, forcePaired = ownerPaired)
+  let parts = ctx.parts(hierarchy, forcePaired = ownerPaired, scope = childScope)
   if parts.len == 0: bad(loc, "empty flatten hierarchy")
   if isOptType(fieldTyp, ctx.declarations):
     bad(loc, "cannot flatten an optional or variant record on " & label)
@@ -776,6 +796,10 @@ proc expandRecord(m: var Layout; ctx: Context; field: sink Field) {.raises: Sche
       elif item.stmtKind == CaseS:
         seenExplicitCase = true
       skip item
+  if not hasNativeSum:
+    for part in parts:
+      if part.owner.tagging.kind != ExternalTag:
+        bad(loc, "sum layout requires a native sum on " & part.owner.label)
   if hasNativeSum and child.tagging.kind != InferTag:
     let childName = if hierarchy.len > 0: hierarchy[0].sourceName else: label
     let style =
@@ -823,6 +847,7 @@ proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: G
   var o = options(decl.annotations(owner.generic), name, owner.origin, false, prefix, mode = fieldMode,
       checkMode = true)
   o.paired = owner.paired
+  o.pairedScope = owner.pairedScope
   o.specialize(owner.generic, owner.instance)
   o.source = owner.source
   o.ownerNode = if owner.ownerNode.hasMore: owner.ownerNode else: decl.name
@@ -892,17 +917,18 @@ proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: G
       template conflict: string =
         " (first field: " & other.opts.label & "; conflicting field: " & o.label & ") [" &
         formatLoc(other.decl.name.info) & " vs " & formatLoc(decl.name.info) & "]"
-      let bothPaired = o.paired and other.opts.paired
-      if (ctx.mode != ReadOnlyMode or bothPaired) and not other.opts.noWrite and not o.noWrite and
+      let samePaired = o.paired and other.opts.paired and o.pairedScope == other.opts.pairedScope
+      if (ctx.mode != ReadOnlyMode or samePaired) and not other.opts.noWrite and not o.noWrite and
           output == other.output:
         bad(n, "duplicate write name: " & output & conflict)
-      if ctx.mode != WriteOnlyMode or bothPaired:
+      if ctx.mode != WriteOnlyMode or samePaired:
         for key in inputs:
           if key in other.inputs: bad(n, "duplicate read name: " & key & conflict)
   let flatten = o.flatten
   let named = o.noRead != o.noWrite or o.predicate.hasMore or o.missing.kind == RestoreNone
+  let fieldIsRef = not flatten and isRefType(decl.typ, ctx.declarations)
   let field = Field(name: name, decl: decl, opts: o, inputs: inputs, output: output,
-    gate: gate, role: role, parent: parent)
+    gate: gate, role: role, parent: parent, isRef: fieldIsRef)
   if flatten:
     m.expandRecord(ctx, ensureMove(field))
     return

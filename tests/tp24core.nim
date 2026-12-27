@@ -6,7 +6,7 @@
 ## - #6: internal tag collision checks only the active direction on one-sided models.
 {.feature: "assumeSync".}
 import checkcalls
-import std/assertions
+import std/[assertions, opt]
 import sersir
 import sersir/plugin/markers
 import named
@@ -273,3 +273,160 @@ proc testDirectionalInternalTag() =
   else: assert false
 
 testDirectionalInternalTag()
+
+
+# ---------------------------------------------------------------------------
+# R2 #1: field-level via(W), with(C), and transparent ref field nil checks
+# ---------------------------------------------------------------------------
+var fValCalls = 0
+var fToWireCalls = 0
+var fCodecCalls = 0
+
+type
+  FieldTag = object
+  FieldUser {.serde.} = ref object
+    id: int
+  FieldUserAlias = FieldUser
+
+proc checkFieldUser(x: FieldUser) {.raises: SerdeFailure.} =
+  inc fValCalls
+  if cast[pointer](x) == nil or x.id < 0: reject(invalidValue, "bad FieldUser")
+
+proc toWire*(x: FieldUser; t: typedesc[int]): int =
+  inc fToWireCalls
+  result = x.id
+
+proc fromWire*(w: int; t: typedesc[FieldUser]): FieldUser =
+  FieldUser(id: w)
+
+proc serialize*[S: Serializer](s: var S; x: FieldUser; c: typedesc[FieldTag]) {.raises: SerdeFailure.} =
+  inc fCodecCalls
+  serialize(s, x.id)
+
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[FieldUser]; c: typedesc[FieldTag]): FieldUser {.
+    raises: SerdeFailure.} =
+  FieldUser(id: deserialize(d, int))
+
+type
+  FieldParent {.serde.} = object
+    user {.via(int), validate(checkFieldUser).}: FieldUser
+    aliased {.with(FieldTag), validate(checkFieldUser).}: FieldUserAlias
+    maybe: Opt[FieldUser]
+
+  FieldWrap {.serde(transparent).} = object
+    inner {.validate(checkFieldUser).}: FieldUser
+
+  FieldWrapHolder {.serde.} = object
+    wrap: FieldWrap
+
+proc testFieldRefNilChecks() =
+  let nilUser = cast[FieldUser](nil)
+  let nilAlias = cast[FieldUserAlias](nil)
+  let good1 = FieldUser(id: 10)
+  let good2 = FieldUser(id: 20)
+
+  # Field-level via(int) + validate on nil ref -> invalidValue /user, 0 validator / 0 toWire calls.
+  fValCalls = 0
+  fToWireCalls = 0
+  fCodecCalls = 0
+  var w1 = default(KeyWriter)
+  let e1 = rejected(encode(w1, FieldParent(user: nilUser, aliased: good2, maybe: none[FieldUser]())))
+  assert e1.kind == invalidValue and e1.path == "/user"
+  assert fValCalls == 0 and fToWireCalls == 0 and fCodecCalls == 0
+
+  # Field-level with(FieldTag) + validate on nil aliased ref -> invalidValue /aliased, 0 codec calls.
+  fValCalls = 0
+  fToWireCalls = 0
+  fCodecCalls = 0
+  var w2 = default(KeyWriter)
+  let e2 = rejected(encode(w2, FieldParent(user: good1, aliased: nilAlias, maybe: none[FieldUser]())))
+  assert e2.kind == invalidValue and e2.path == "/aliased"
+  assert fValCalls == 1 and fToWireCalls == 1 and fCodecCalls == 0
+
+  # Opt[FieldUser] = some(nil) -> invalidValue /maybe.
+  fValCalls = 0
+  fToWireCalls = 0
+  fCodecCalls = 0
+  var w3 = default(KeyWriter)
+  let e3 = rejected(encode(w3, FieldParent(user: good1, aliased: good2, maybe: some(nilUser))))
+  assert e3.kind == invalidValue and e3.path == "/maybe"
+  assert fValCalls == 2 and fToWireCalls == 1 and fCodecCalls == 1
+
+  # Transparent ref field -> invalidValue at "" (root) and /wrap (nested), 0 validator calls.
+  fValCalls = 0
+  var w4 = default(KeyWriter)
+  let e4 = rejected(encode(w4, FieldWrap(inner: nilUser)))
+  assert e4.kind == invalidValue and e4.path == ""
+  assert fValCalls == 0
+
+  var w5 = default(KeyWriter)
+  let e5 = rejected(encode(w5, FieldWrapHolder(wrap: FieldWrap(inner: nilUser))))
+  assert e5.kind == invalidValue and e5.path == "/wrap"
+  assert fValCalls == 0
+
+  # Positive controls: Opt none succeeds, non-nil transparent succeeds.
+  fValCalls = 0
+  fToWireCalls = 0
+  fCodecCalls = 0
+  var wp = default(PackedWriter)
+  let raw = must(encode(wp, FieldParent(user: good1, aliased: good2, maybe: none[FieldUser]())))
+  assert raw == @[10'u8, 20, 0] and fValCalls == 2 and fToWireCalls == 1 and fCodecCalls == 1
+
+  fValCalls = 0
+  var wp2 = default(PackedWriter)
+  assert must(encode(wp2, FieldWrap(inner: good1))) == @[10'u8] and fValCalls == 1
+
+testFieldRefNilChecks()
+
+# ---------------------------------------------------------------------------
+# R2 #2: two separate paired flattenable children with colliding unused read
+#        aliases are valid inside a write-only {.serialize.} parent.
+# ---------------------------------------------------------------------------
+type
+  AliasLeft {.serde(flattenable).} = object
+    a {.aliases("legacy").}: int
+  AliasRight {.serde(flattenable).} = object
+    b {.aliases("legacy").}: int
+  WriteOnlyAliasEnvelope {.serialize.} = object
+    left {.flatten.}: AliasLeft
+    right {.flatten.}: AliasRight
+
+proc testCrossChildUnusedAliasWriteOnly() =
+  var w = default(KeyWriter)
+  let keys = must(encode(w, WriteOnlyAliasEnvelope(left: AliasLeft(a: 1), right: AliasRight(b: 2))))
+  assert keys == @["a", "b"]
+
+testCrossChildUnusedAliasWriteOnly()
+
+
+# R2 #1 follow-up: nil ref object field with skipSerializeIf must fail with invalidValue
+# before invoking the predicate (no SIGSEGV, no silent omission of bare nil ref).
+var skipPredCalls = 0
+proc isZeroFieldUser(x: FieldUser): bool =
+  inc skipPredCalls
+  result = x.id == 0
+
+type
+  SkipRefHolder {.serialize.} = object
+    u {.skipSerializeIf(isZeroFieldUser).}: FieldUser
+    tag: int
+
+proc testSkipSerializeIfNilRef() =
+  let nilU = cast[FieldUser](nil)
+  skipPredCalls = 0
+  var w1 = default(KeyWriter)
+  let e1 = rejected(encode(w1, SkipRefHolder(u: nilU, tag: 1)))
+  assert e1.kind == invalidValue and e1.path == "/u" and skipPredCalls == 0
+
+  # Positive controls: non-nil id=0 omitted (1 pred call); non-nil id=5 emitted (1 pred call).
+  skipPredCalls = 0
+  var w2 = default(KeyWriter)
+  assert must(encode(w2, SkipRefHolder(u: FieldUser(id: 0), tag: 1))) == @["tag"]
+  assert skipPredCalls == 1
+
+  skipPredCalls = 0
+  var w3 = default(KeyWriter)
+  assert must(encode(w3, SkipRefHolder(u: FieldUser(id: 5), tag: 1))) == @["u", "id", "tag"]
+  assert skipPredCalls == 1
+
+testSkipSerializeIfNilRef()

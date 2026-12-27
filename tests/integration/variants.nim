@@ -339,3 +339,108 @@ block p24AuditIntegration:
   case decM
   of Alpha(k): assert k == 7
   else: assert false
+
+
+# R2 #1 & #2 integration checks (JSON + MessagePack):
+# - field-level via(int), with(Tag), and transparent ref field nil checks (0 validator/converter/codec calls)
+# - write-only parent flattening two paired children with colliding unused read aliases
+var r2ValCalls {.threadvar.}: int
+var r2ToWireCalls {.threadvar.}: int
+var r2CodecCalls {.threadvar.}: int
+
+type
+  R2FieldTag = object
+  R2User {.serde.} = ref object
+    id: int
+  R2UserAlias = R2User
+
+proc checkR2User(x: R2User) {.raises: SerdeFailure.} =
+  inc r2ValCalls
+  if cast[pointer](x) == nil or x.id < 0: reject(invalidValue, "bad R2User")
+
+proc toWire*(x: R2User; t: typedesc[int]): int =
+  inc r2ToWireCalls
+  result = x.id
+
+proc fromWire*(w: int; t: typedesc[R2User]): R2User =
+  R2User(id: w)
+
+proc serialize*[S: Serializer](s: var S; x: R2User; c: typedesc[R2FieldTag]) {.raises: SerdeFailure.} =
+  inc r2CodecCalls
+  serialize(s, x.id)
+
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[R2User]; c: typedesc[R2FieldTag]): R2User {.
+    raises: SerdeFailure.} =
+  R2User(id: deserialize(d, int))
+
+type
+  R2FieldParent {.serde.} = object
+    user {.via(int), validate(checkR2User).}: R2User
+    aliased {.with(R2FieldTag), validate(checkR2User).}: R2UserAlias
+    maybe: Opt[R2User]
+
+  R2Wrap {.serde(transparent).} = object
+    inner {.validate(checkR2User).}: R2User
+
+  R2WrapHolder {.serde.} = object
+    wrap: R2Wrap
+
+  R2Left {.serde(flattenable).} = object
+    a {.aliases("legacy").}: int
+  R2Right {.serde(flattenable).} = object
+    b {.aliases("legacy").}: int
+  R2WriteEnvelope {.serialize.} = object
+    left {.flatten.}: R2Left
+    right {.flatten.}: R2Right
+
+block r2FieldNilAndFlattenIntegration:
+  let nilU = cast[R2User](nil)
+  let nilA = cast[R2UserAlias](nil)
+  let u1 = R2User(id: 3)
+  let u2 = R2User(id: 4)
+
+  # Field-level via(int) nil -> invalidValue /user, 0 validator / 0 toWire calls (JSON & MP).
+  r2ValCalls = 0
+  r2ToWireCalls = 0
+  r2CodecCalls = 0
+  let ej1 = rejected(toJson(R2FieldParent(user: nilU, aliased: u2, maybe: none[R2User]())))
+  assert ej1.kind == invalidValue and ej1.path == "/user"
+  assert r2ValCalls == 0 and r2ToWireCalls == 0 and r2CodecCalls == 0
+
+  let em1 = rejected(toMsgPack(R2FieldParent(user: nilU, aliased: u2, maybe: none[R2User]())))
+  assert em1.kind == invalidValue and em1.path == "/user"
+  assert r2ValCalls == 0 and r2ToWireCalls == 0 and r2CodecCalls == 0
+
+  # Field-level with(R2FieldTag) nil -> invalidValue /aliased, 0 codec calls (JSON & MP).
+  let ej2 = rejected(toJson(R2FieldParent(user: u1, aliased: nilA, maybe: none[R2User]())))
+  assert ej2.kind == invalidValue and ej2.path == "/aliased"
+  assert r2ValCalls == 1 and r2ToWireCalls == 1 and r2CodecCalls == 0
+
+  r2ValCalls = 0
+  r2ToWireCalls = 0
+  r2CodecCalls = 0
+  let em2 = rejected(toMsgPack(R2FieldParent(user: u1, aliased: nilA, maybe: none[R2User]())))
+  assert em2.kind == invalidValue and em2.path == "/aliased"
+  assert r2ValCalls == 1 and r2ToWireCalls == 1 and r2CodecCalls == 0
+
+  # Transparent ref field nil -> invalidValue /wrap, 0 validator calls (JSON & MP).
+  r2ValCalls = 0
+  let ej3 = rejected(toJson(R2WrapHolder(wrap: R2Wrap(inner: nilU))))
+  assert ej3.kind == invalidValue and ej3.path == "/wrap" and r2ValCalls == 0
+  let em3 = rejected(toMsgPack(R2WrapHolder(wrap: R2Wrap(inner: nilU))))
+  assert em3.kind == invalidValue and em3.path == "/wrap" and r2ValCalls == 0
+
+  # Positive controls: Opt none -> null, some(nil) -> invalidValue /maybe.
+  r2ValCalls = 0
+  r2ToWireCalls = 0
+  r2CodecCalls = 0
+  assert must(toJson(R2FieldParent(user: u1, aliased: u2, maybe: none[R2User]()))) ==
+      """{"user":3,"aliased":4,"maybe":null}"""
+  assert r2ValCalls == 2 and r2ToWireCalls == 1 and r2CodecCalls == 1
+  let ejOpt = rejected(toJson(R2FieldParent(user: u1, aliased: u2, maybe: some(nilU))))
+  assert ejOpt.kind == invalidValue and ejOpt.path == "/maybe"
+
+  # R2 #2: two paired flattenable children with colliding unused read aliases inside write-only parent.
+  assert must(toJson(R2WriteEnvelope(left: R2Left(a: 1), right: R2Right(b: 2)))) == """{"a":1,"b":2}"""
+  let mpEnv = must(toMsgPack(R2WriteEnvelope(left: R2Left(a: 1), right: R2Right(b: 2))))
+  assert mpEnv == @[0x82'u8, 0xa1, 97, 1, 0xa1, 98, 2]
