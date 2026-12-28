@@ -138,8 +138,6 @@ proc compareRuntime*(path: string; meta: JsonNode; validateOnly = false) {.raise
   let changes = meta.has("compare_allocations") and meta["compare_allocations"].getBool()
   var sigs = default(Signatures)
   var groups = default(OrderedTable[string, Table[string, float]])
-  # Older runs lack a manifest. Only those may discover case names from CSV.
-  let declared = meta.has("cases")
   var fixtures = default(Table[string, bool])
   for fixture in meta["fixtures"].items:
     require fixture.kind == JArray and fixture.len == 4, "Invalid fixture"
@@ -148,25 +146,21 @@ proc compareRuntime*(path: string; meta: JsonNode; validateOnly = false) {.raise
       if i == 1:
         let name = value.getStr()
         require name.len > 0 and not fixtures.hasKey("c/" & name), "Invalid or duplicate fixture: " & name
-        var cases: Strings = @[]
-        if declared:
-          cases = meta["cases"][name].valuesOf
-          require cases.len > 0 and unique(cases) and "" notin cases, "Invalid runtime cases: " & name
+        let cases = meta["cases"][name].valuesOf
+        require cases.len > 0 and unique(cases) and "" notin cases, "Invalid runtime cases: " & name
         for backend in ["c", "n"]:
           let label = backend & "/" & name
           fixtures[label] = false
           for id in cases: groups[label & "/" & id] = default(Table[string, float])
       inc i
   require fixtures.len > 0, "Missing fixtures"
-  if declared: require meta["cases"].len * 2 == fixtures.len, "Unexpected fixture in case manifest"
+  require meta["cases"].len * 2 == fixtures.len, "Unexpected fixture in case manifest"
   for row in readRows(path, RuntimeCols):
     let label = row["backend"] & "/" & row["fixture"]
     require fixtures.hasKey(label), "Unexpected fixture: " & label
     fixtures[label] = true
     let key = validateOutput(sigs, row, changes)
-    if not groups.hasKey(key):
-      require not declared, "Unexpected runtime case: " & key
-      groups[key] = default(Table[string, float])
+    require groups.hasKey(key), "Unexpected runtime case: " & key
     let rep = integer(row["rep"])
     let id = row["version"] & $rep
     require row["version"] in ["before", "after"] and rep in 1 .. reps and not groups[key].hasKey(id),

@@ -21,23 +21,22 @@ proc commit*(cfg: Options; name, revision: string): string {.raises.} =
   result = command(["git", "-C", root(cfg, name), "rev-parse", "--verify", "--end-of-options", revision & "^{commit}"])
   require result.isHex(40), "Expected a commit: " & revision
 
-proc versions*(cfg: Options; defaults = Pins): Versions {.raises.} =
+proc versions*(cfg: Options): Versions {.raises.} =
   let memory = cfg.action == "memory"
   let paired = cfg.flag("paired") or cfg.action == "runtime"
   let base = if memory: "base-core-ref" else: "base-ref"
   require not cfg.flag(base) or paired, "Base refs require --paired"
   if cfg.flag("base-json-ref") or cfg.flag("base-msgpack-ref"):
     require paired and (memory or (cfg.flag(base) and cfg.flag("base-json-ref") and cfg.flag("base-msgpack-ref"))),
-      "Specify all three baseline refs for a paired protocol comparison"
+      "Specify all three baseline refs for a paired comparison"
   require not cfg.flag("layouts") or paired, "--layouts requires --paired"
   var old, current: Fields = default(Fields)
   for i, repo in Repos:
-    let fallback = if i == 0 and cfg.action == "runtime": "HEAD" else: defaults[i]
-    current[repo] = commit(cfg, repo, cfg.opt(RefNames[i], fallback))
+    current[repo] = commit(cfg, repo, cfg.opt(RefNames[i], "HEAD"))
     if paired:
       let key = if i == 0: base else: "base-" & RefNames[i]
       if not memory and i != 0 and not cfg.flag(key): old[repo] = current[repo]
-      else: old[repo] = commit(cfg, repo, cfg.opt(key, defaults[i]))
+      else: old[repo] = commit(cfg, repo, cfg.opt(key, "HEAD"))
   result = default(Versions)
   if paired:
     result["before"] = old

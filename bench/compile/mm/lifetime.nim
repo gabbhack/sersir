@@ -9,24 +9,14 @@ type
     id: int
     next: nil Lease
 when defined(sersirLayouts):
-  when SersirProtocolVersion >= 4:
-    type
-      Leases {.serde(transparent).} = object
-        values: seq[Lease]
-      Group {.flattenable.} = object
-        items: Leases
-      Batch {.serde.} = ref object
-        group {.flatten.}: Group
-        ok: bool
-  else:
-    type
-      Leases {.serde(transparent).} = object
-        values: seq[Lease]
-      Group = object
-        items: Leases
-      Batch {.serde.} = ref object
-        group {.flatten.}: Group
-        ok: bool
+  type
+    Leases {.serde(transparent).} = object
+      values: seq[Lease]
+    Group {.flattenable.} = object
+      items: Leases
+    Batch {.serde.} = ref object
+      group {.flatten.}: Group
+      ok: bool
   template items(x: Batch): untyped = x.group.items.values
 else:
   type Batch {.serde.} = ref object
@@ -58,13 +48,8 @@ proc failure(e: SerdeError; mode: int; bad: ErrorKind) =
   if mode == 2 and (e.kind != trailingData or e.path != ""): panic "wrong finalization failure"
 
 template check(call, mode, bad: untyped) {.untyped.} =
-  when SersirProtocolVersion == 1:
-    case call
-    of Ok(batch): success(batch, mode)
-    of Err(e): failure(e, mode, bad)
-  else:
-    try: success(call, mode)
-    except SerdeFailure as e: failure(diagnostic(e), mode, bad)
+  try: success(call, mode)
+  except SerdeFailure as e: failure(diagnostic(e), mode, bad)
 
 proc acquire(format, mode: int) =
   const
