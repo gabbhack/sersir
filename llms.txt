@@ -4,7 +4,7 @@
 
 Install an adapter with Pnak. Put `requires "https://github.com/gabbhack/sersir_json"` in the project manifest and run `pnak fetch`. The [cover example](https://gabbhack.github.io/sersir/index.md) also uses `sersir_msgpack`. Keep the adapters on the same core revision. Compile with `nimony c -r file.nim` or `nimony n -r file.nim`.
 
-- Import `sersir` for generated models. Use one grouped owner marker, usually `{.serde.}` on the declaring type. Set an explicit privacy policy for private fields of exported models.
+- For a generated model, import `sersir` and place one marker on the type declaration. Group options inside it, for example `{.serde(renameAll(SnakeCase)).}`. Set an explicit privacy policy for private fields of exported models.
 - Named readers skip unknown keys and reject repeated fields. A bare `Opt[T]` requires a key. Use `omitNone` for optional keys on named formats or supply a default.
 - In a nested codec, delegate exactly one value to `serialize` or `deserialize`. Reserve `encode`, `decode` and finish calls for message boundaries.
 - For a new format, import `sersir/protocol`. Implement the reader and writer beside their types. Let the codecs handle each child. Use `finishRead` to reject trailing input and `finishWrite` to return the encoded result.

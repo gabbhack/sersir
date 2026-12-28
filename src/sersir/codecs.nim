@@ -166,7 +166,7 @@ proc serialize*[S: Serializer; E: OrdinalEnum](s: var S; x: E) {.raises: SerdeFa
   s.writeString(text)
 
 proc serialize*[S: Serializer; E: HoleyEnum](s: var S; x: E) {.raises: SerdeFailure.} =
-  ## Write the holey enum member using its declared string representation or exact member name.
+  ## Gaps in enum ordinals have no wire representation. Emit the declared string or the member name.
   var text = ""
   ssEnumWrite((S, ), (E, ), (x, text))
   s.writeString(text)
@@ -178,7 +178,7 @@ proc deserialize*[D: Deserializer; E: OrdinalEnum](d: var D; t: typedesc[E]): E 
   result = d.applyChars(match)
 
 proc deserialize*[D: Deserializer; E: HoleyEnum](d: var D; t: typedesc[E]): E {.raises: SerdeFailure.} =
-  ## Match a holey enum member's declared string representation or exact member name, or reject with `invalidValue`.
+  ## Look up the wire spelling among declared members, skipping gaps. Unknown names give `invalidValue`.
   proc match(name: openArray[char]): E {.raises: SerdeFailure.} =
     ssEnumRead((D, ), (E, ), name, (result, ))
   result = d.applyChars(match)
