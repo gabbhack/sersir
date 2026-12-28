@@ -1,27 +1,29 @@
-## Register an existing model via `import sersir`. Keep the registering module
-## in scope. To access private fields, register in the declaring module.
+## Opt a nominal model into automatic serialization via a single grouped owner
+## marker on its declaration: `{.serde(...).}`, `{.serialize(...).}`, or
+## `{.deserialize(...).}`.
 ##
 ## ```nim
 ## import sersir
 ##
 ## type
-##   Point = object
-##     x, y: int
-##   Box[T] = object
-##     item: T
-##
-## deriveSerde(Point, Box)
+##   Point* {.serde.} = object
+##     x*, y*: int
+##   Box*[T] {.serde(renameAll(SnakeCase)).} = object
+##     itemValue*: T
 ## ```
 ##
-## A family registration covers every specialization. Use `deriveSerde(Box[int])`
-## instead of `deriveSerde(Box)` to register just one. Aliases of the same type
-## share a registration, but the value and its `ref` can register separately.
+## A marker on a generic declaration covers every specialization. Aliases reuse
+## the target type's codec without separate registration; `ref object` owns its
+## own declaration and rejects `nil` without explicit optionality (such as
+## `Opt[T]`). For external types, attach a field codec, wrap them in a local
+## nominal type, or define explicit `serialize`/`deserialize` overloads.
 ## See [annotations](plugin/markers.html) for naming, defaults and field hooks.
 {.feature: "staticContracts".}
 import sersir/[core, borrow, layout]
 import sersir/plugin/markers
 from sersir/codecs import ssForwarder
-export markers except CodecSite, ssRegister, ssWriteBody, ssReadBody, ssCheckBinding, ssBindExpr, ssHasMarker
+export markers except CodecSite, ssWriteBody, ssReadBody, ssReadBodyWith, ssPlanDump,
+    ssCheckBinding, ssCheckConst, ssBindExpr, ssHasMarker, ssCheckViaCycle, ssCheckVia
 export core, borrow
 
 # Structural concept lookup also considers client procedures. A matching
@@ -61,14 +63,3 @@ proc deserialize*[ssAdapter: Deserializer; T: ReadMarked](ssReader: var ssAdapte
     {.ssForwarder, raises: SerdeFailure.} =
   ## Read one value of a model marked with `serde` or `deserialize`.
   ssReadBody((T, ), "", CodecSite[T], (ssReader, result), (ssAdapter, ))
-
-# Register named types, generic families or individual specializations.
-# Preserve the name of a specialized alias for the typed ssRegister call.
-template deriveSerde*(models: varargs[untyped]) {.plugin: "plugin/derivecodec".}
-  ## Register both directions for one or more types without marking them.
-
-template deriveSerialize*(models: varargs[untyped]) {.plugin: "plugin/derivecodec".}
-  ## Generate writers only. Do not also register the same model for writing.
-
-template deriveDeserialize*(models: varargs[untyped]) {.plugin: "plugin/derivecodec".}
-  ## Generate readers only. Missing fields follow the same rules as for `serde`.

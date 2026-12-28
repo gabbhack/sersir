@@ -1,76 +1,74 @@
-# Sersir
+<h1 align="center">
+  <img src="assets/logo.svg" width="112" height="112" alt=""><br>
+  Sersir
+</h1>
 
-Sersir is a serialization library for [Nimony](https://github.com/nim-lang/nimony).
-Define a model once and read or write it in three formats without building an intermediate tree.
+<p align="center">Typed serialization for Nimony. Define a model once and read or write it in three formats.</p>
+<p align="center">
+  <a href="docs/start.md">Get started</a> ·
+  <a href="examples/README.md">Examples</a> ·
+  <a href="https://gabbhack.github.io/sersir/">Documentation</a> ·
+  <a href="https://gabbhack.github.io/sersir/reference/">API</a> ·
+  <a href="llms.txt">llms.txt</a>
+</p>
 
-**[1.0.0-rc](sersir.nimble)** · [MIT](LICENSE) · [Compatibility](docs/release.md) · [Compiler support](docs/compiler.md)
+## Rename a GitHub issue
 
-| Adapter | Best for | Fields |
-|---|---|---|
-| [JSON](https://github.com/gabbhack/sersir_json) | UTF-8 messages and blocking streams | Named |
-| [MessagePack](https://github.com/gabbhack/sersir_msgpack) | Binary messages with native byte strings | Named |
-| [Sersir Postcard](https://github.com/gabbhack/sersir_postcard) | Compact messages between peers with the same schema | Positional |
+Read an issue and prepare an update that changes only its title.
 
-**Protocol 3** is a source change for adapter authors. Upgrade the core and
-adapters together; see the [migration guide](docs/release.md#moving-from-protocol-2-to-3).
+```nim
+import std/syncio
+import sersir, sersir_json
+
+type IssueTitle {.serde.} = object
+  title: string
+
+let data = """{
+  "number": 42, "title": "Fix search"
+}"""
+try:
+  var edit = fromJson(data, IssueTitle)
+  edit.title = "[Docs] " & edit.title
+  echo toJson(edit)
+except SerdeFailure as failure:
+  echo diagnostic(failure).message
+```
+
+Output: `{"title":"[Docs] Fix search"}`
 
 ## Install
 
-Choose an adapter. [Pnak](https://nimony.org/tools.html#pnak) fetches Sersir
-with it. For the JSON example, run in a new directory with Nimony 0.6.5
-(`e5cbbd77`, Linux x86-64):
+With [Nimony 0.6.5 and Pnak](docs/compiler.md) on Linux x86-64, run the
+following in an empty directory to try the 1.0 release candidate. The JSON
+package installs Sersir for you.
+
+```sh
+echo 'requires "https://github.com/gabbhack/sersir_json#release/1.0-work"' >> app.nimble
+pnak fetch
+```
+
+Once 1.0 reaches `main`, use this in a fresh project instead.
 
 ```sh
 echo 'requires "https://github.com/gabbhack/sersir_json"' >> app.nimble
 pnak fetch
 ```
 
-For the core alone use `requires "https://github.com/gabbhack/sersir"` instead.
-In an existing project add the dependency to its `.nimble` file. If you have a
-`pnak.nif` lockfile, refresh it with `pnak pin` before `pnak fetch`.
+Save the program as `example.nim` and run `nimony c -r example.nim`.
+For an existing project, follow the [installation guide](docs/start.md#install).
 
-## Try JSON
+## Choose a format
 
-Save this as `example.nim`. The reader accepts the old key `name` and defaults
-missing visits to zero. The writer emits the current field names.
+| Format | Choose it for | Record layout |
+| --- | --- | --- |
+| [JSON](https://github.com/gabbhack/sersir_json) | Web APIs, configuration files and streams | Named fields in UTF-8 |
+| [MessagePack](https://github.com/gabbhack/sersir_msgpack) | Binary messages that keep field names | Maps with native binary values |
+| [Sersir Postcard](https://github.com/gabbhack/sersir_postcard) | Compact records between peers with the same schema | Fields in declaration order |
 
-```nim
-import std/syncio
-import sersir, sersir_json
+## Learn by example
 
-type User {.serde.} = object
-  firstName {.aliases("name").}: string
-  visits {.defaultValue: 0.}: int
+- [Read nested records](docs/models.md) · [Rename a key](docs/annotations.md) · [Validate a value](docs/conversions.md)
+- [Write a codec](docs/codecs.md) · [Build a format reader and writer](docs/adapters.md)
+- [Handle errors](docs/limits.md) · [Reuse a buffer](docs/ownership.md) · [Migrate to 1.0](docs/release.md)
 
-try:
-  let user = fromJson("""{"name":"Ada"}""", User)
-  echo toJson(user)
-except SerdeFailure as failure:
-  let e = diagnostic(failure)
-  echo e.path, ": ", e.message
-```
-
-Output: `{"firstName":"Ada","visits":0}`
-
-```sh
-nimony c -r example.nim
-```
-
-For binary output, import the corresponding adapter and call `toMsgPack(user)`
-or `toPostcard(user)`. [See one model in all three formats](tests/integration/positional/reading.nim).
-Sersir Postcard does not guarantee wire compatibility with Rust Postcard.
-
-## Model defaults
-
-- Use `{.serde.}` on your type or `deriveSerde(User)` for an existing type. [Choose one per direction](docs/annotations.md).
-- Named readers skip unknown keys and reject duplicate known keys. Defaults apply only to missing fields.
-- Registering a model in its own module includes private fields. Use `skipped` or `skipPrivate` to exclude them.
-- Set finite [decode limits](docs/limits.md) for untrusted input. Use owned data by default; borrowing is experimental.
-
-## Guides
-
-Run `tools/ci.sh docs` with Nimony and open `nimcache/docs/sersir.html` for the API reference.
-
-- [Annotations and hooks](docs/annotations.md) · [Variants and generics](docs/models.md) · [Validation and conversions](docs/conversions.md)
-- [Maps and streaming](docs/design.md#collections-and-streaming) · [Ownership and buffer reuse](docs/ownership.md) · [Benchmarks](bench/compile/README.md)
-- [Write an adapter](docs/design.md#implement-an-adapter) · [Conformance tests](docs/conformance.md) · [Contributing](CONTRIBUTING.md)
+[1.0.0-rc.1](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)

@@ -1,5 +1,6 @@
 ## Functional checks only. No compilers, live repositories or performance assertions.
-import common, evidence, host, memoryreport, metrics, options, reports, runtime
+import common, evidence, host, memoryreport, metrics, options, reports, runtime, variants
+import ../../src/sersir/plugin/cost
 
 template rejects(body: untyped) {.untyped.} =
   block:
@@ -46,9 +47,11 @@ proc plugins() {.raises.} =
       for j, key in ["need", "defer", "stdops", "binding", "flag"]:
         require row[key] == float(ord(j == i)), "Wrong classification: " & key
   writeFile(output, bif([0], @[]))
-  for i, op in ["keyLiteral", "ssHasMarker", "ssRegister", "ssWriteBody", "ssBindExpr", "ssCheckBinding"]:
+  for i, op in ["keyLiteral", "ssHasMarker", "ssRegister", "ssPlanDump", "ssWriteBody", "ssEnumWrite",
+      "ssReadBodyWith", "ssEnumRead", "ssBindExpr", "ssCheckBinding", "ssCheckVia", "ssCheckViaCycle"]:
     writeFile(input, request(op, "EntryPayloadX"))
-    let key = ["key_literal", "marker", "derive", "write", "binding", "binding"][i]
+    let key = ["key_literal", "marker", "derive", "derive", "write", "write",
+      "read", "read", "binding", "binding", "binding", "binding"][i]
     require outputs(@[output])[key] == 1, "Wrong column for " & op
   writeFile(input, request("optSomeOther", "tableStore"))
   rejects: discard operation(output)
@@ -159,7 +162,9 @@ proc samples() {.raises.} =
 
 proc checks() {.raises.} =
   require not usesExceptions("const SersirProtocolVersion* = 1"), "Protocol 1"
-  for v in ["2", "3"]: require usesExceptions("const\n  SersirProtocolVersion* = " & v), "Protocol " & v
+  for v in ["2", "3", "4"]: require usesExceptions("const\n  SersirProtocolVersion* = " & v), "Protocol " & v
+  for v in ["1", "2", "3"]: require not requiresFlattenable("const SersirProtocolVersion* = " & v), "Pre-1.0 " & v
+  require requiresFlattenable("const\n  SersirProtocolVersion* = 4"), "Protocol 4 flattenable"
   rejects: discard usesExceptions("# SersirProtocolVersion* = 2")
   require spread(delta(@[10.0, 90.0, 20.0], @[100.0, 80.0, 25.0])) == "5 [-10, 90]", "Paired differences"
   require spread(delta(@[100.0, 80.0, 25.0], @[101.0, 90.0, 30.0])) == "5 [1, 10]", "Layout differences"
@@ -273,6 +278,47 @@ printf tail >&2"""
     problem = ""
   require timedOut and readFile(log) == "partial", "Missing timeout or partial output"
 
+proc variantsCheck() {.raises.} =
+  # Synthetic NIF constructor counting: distinguish Row vs Part*, strip lineinfo,
+  # ignore string literals and unrelated types like FieldSlot.
+  let sample = """
+(stmts
+  (let :s . . (str "(oconstr Row.0. (oconstr Part0.0.))"))
+  (oconstr@E ViewReader.0.viei390f2)
+  (oconstr Row.0.
+    (kv a (oconstr Part0.0.@I,7))
+    (kv b (oconstr Part1.0.@I,8)))
+  (oconstr@A Row.0.~2
+    (kv a (oconstr Part.0.)))
+  (oconstr FieldSlot.0.Iicovdv1.~a))
+"""
+  let counts = countConstructors(sample)
+  require counts.row == 2 and counts.parts == 3 and counts.total == 5, "Wrong NIF constructor count"
+  require counts.byType.getOrDefault("FieldSlot") == 1, "Missing unrelated constructor type"
+  require counts.byType.getOrDefault("Part0") == 1 and counts.byType.getOrDefault("Part1") == 1, "Missing Part breakdown"
+  # Five §15 shapes parse, generate and match target estimator counts.
+  let expected = [(1024, 0, 1024), (512, 2, 514), (256, 4, 260), (32, 10, 42), (1, 20, 21)]
+  for i, label in DefaultModels:
+    let spec = parseModelSpec(label)
+    let gen = generateVariantModel(spec, flattenable = true)
+    require "type\n" in gen.code and "Row {.serde.} = object" in gen.code, "Missing Row in " & label
+    if spec.partCount > 0:
+      require "Part0 {.serde(flattenable).} = object" in gen.code, "Missing flattenable Part0 in " & label
+    let est = estimateMixed(spec.rootCases, spec.partCount)
+    require (est.row, est.parts, est.total) == expected[i] and not est.exceeds, "Target mismatch: " & label
+  # Regression (#11): 0+0 must generate a valid type section with Row.
+  let zeroSpec = parseModelSpec("0+0")
+  let zeroGen = generateVariantModel(zeroSpec, flattenable = true)
+  require "type\n  Row {.serde.} = object\n    id*: int\n" in zeroGen.code, "Invalid 0+0 generated model"
+  let zeroEst = estimateMixed(0, 0)
+  require (zeroEst.row, zeroEst.parts, zeroEst.total) == (1, 0, 1) and not zeroEst.exceeds, "Target mismatch: 0+0"
+  # A84: saturation without overflow vs linear independent children.
+  let huge = estimateMixed(100, 0)
+  require huge.saturated and huge.exceeds and huge.row == DefaultConstructorLimit + 1, "Missing A84 saturation"
+  let split = estimateMixed(0, 100)
+  require not split.saturated and not split.exceeds and split.row == 1 and split.parts == 200 and split.total == 201,
+    "Independent children must not multiply"
+
 proc selftest*() {.raises.} =
   processes()
   settings()
@@ -281,4 +327,5 @@ proc selftest*() {.raises.} =
   samples()
   checks()
   offline()
+  variantsCheck()
   echo "Synthetic study checks passed"

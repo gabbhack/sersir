@@ -11,13 +11,17 @@ const v* = 1
 
 let max* = compute
 
+proc makeInfix*(): int = 1 + 2
+proc makeQuoted*(): int = `+`(1, 2)
+proc makePrefix*(): int = -v
+proc makeProduct*(): int = 3 * 4
+proc makeMaximum*(): int = max(3, 4)
+
 type
   Operators* {.serde.} = object
-    infix* {.defaultValue: 1 + 2.}: int
-    quoted* {.defaultValue: `+`(1, 2).}: int
-    prefix* {.defaultValue: -v.}: int
-  RegisteredOps* = object
-    product* {.defaultValue: 3 * 4.}: int
-    maximum* {.defaultValue: max(3, 4).}: int
-
-deriveSerde(RegisteredOps)
+    infix* {.defaultWith(makeInfix).}: int
+    quoted* {.defaultWith(makeQuoted).}: int
+    prefix* {.defaultWith(makePrefix).}: int
+  RegisteredOps* {.serde.} = object
+    product* {.defaultWith(makeProduct).}: int
+    maximum* {.defaultWith(makeMaximum).}: int

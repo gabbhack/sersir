@@ -11,24 +11,47 @@ proc get*[D: Deserializer](d: var D): int {.raises: SerdeFailure.} = deserialize
 
 type
   Shift* = object
-  Number* {.serde(transparent).} = object
-    n* {.serializeWith(put), deserializeWith(get).}: int
-    cache* {.skipped, defaultValue: preset[9]().}: int
-  Head*[N: static[int]] {.serde(renameAll(SnakeCase)).} = object of RootObj
-    userId* {.aliases("old", SnakeCase), deserWith(Shift).}: int
-    count* {.defaultValue: preset[N](), skipSerializeIf(omit).}: int
-  Detail*[N: static[int]] {.serde(defaultValue(N)).} = object of Head[N]
-    local: int
+  Number* {.serde(with(Shift)).} = object
+    n*: int
+    cache*: int
+  Head*[N: static[int]] {.deserialize(renameAll(SnakeCase)).} = object of RootObj
+    userId* {.aliases("old"), with(Shift).}: int
+    count* {.defaultWith(preset[N]).}: int
+  Detail*[N: static[int]] {.deserialize(flattenable, defaultValue(N)).} = object of Head[N]
+    local {.included.}: int
     number* {.defaultValue.}: Number
-  Nested*[T] {.serde.} = object
+  Nested*[T] {.flattenable.} = object
     detail* {.flatten.}: Detail[7]
     token*: T
-  Envelope*[T] {.serde(denyUnknownFields, renameAll(KebabCase)).} = object
+  Envelope*[T] {.deserialize(denyUnknownFields, renameAll(KebabCase)).} = object
     rowId*: int
-    nested {.flatten.}: Nested[T]
+    nested {.flatten, included.}: Nested[T]
+  HeadOut*[N: static[int]] {.serialize(renameAll(SnakeCase)).} = object of RootObj
+    userId* {.with(Shift).}: int
+    count* {.skipSerializeIf(omit).}: int
+  DetailOut*[N: static[int]] {.flattenable.} = object of HeadOut[N]
+    local {.included.}: int
+    number*: Number
+  NestedOut*[T] {.flattenable.} = object
+    detail* {.flatten.}: DetailOut[7]
+    token*: T
+  EnvelopeOut*[T] {.serialize(renameAll(KebabCase)).} = object
+    rowId*: int
+    nested {.flatten, included.}: NestedOut[T]
 
-proc serialize*[S: Serializer](t: typedesc[Shift]; v: int; s: var S) {.raises: SerdeFailure.} = put(v, s)
-proc deserialize*[D: Deserializer](t: typedesc[Shift]; d: var D): int {.raises: SerdeFailure.} = get(d)
+proc serialize*[S: Serializer](s: var S; v: int; t: typedesc[Shift]) {.raises: SerdeFailure.} = put(v, s)
+proc deserialize*[D: Deserializer](d: var D; target: typedesc[int]; t: typedesc[Shift]): int {.raises: SerdeFailure.} =
+  get(d)
+proc serialize*[S: Serializer](s: var S; v: Number; t: typedesc[Shift]) {.raises: SerdeFailure.} = put(v.n, s)
+proc deserialize*[D: Deserializer](d: var D; target: typedesc[Number]; t: typedesc[
+    Shift]): Number {.raises: SerdeFailure.} =
+  Number(n: get(d), cache: preset[9]())
+func toOut*[T](e: Envelope[T]): EnvelopeOut[T] =
+  let d = e.nested.detail
+  EnvelopeOut[T](rowId: e.rowId,
+    nested: NestedOut[T](
+      detail: DetailOut[7](userId: d.userId, count: d.count, local: d.local, number: d.number),
+      token: e.nested.token))
 func valid*[T](e: Envelope[T]; n: int): bool =
   let d = e.nested.detail
   result = e.rowId == 1 and d.userId == 2 and d.number.n == 3 and d.number.cache == 9 and

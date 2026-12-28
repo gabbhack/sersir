@@ -1,14 +1,14 @@
 import checkcalls
 import sersir, named, std/assertions
 from settings import localSettings
-from shadow import Entry, Other, check, local, serialize, deserialize
+from shadow import Entry, Other, OtherOut, check, local, serialize, deserialize
 
 localSettings()
 local()
 var empty = script(@[], @[])
 check(must(decode(empty, Entry)), must(decode(empty, Other)))
 var keys: KeyWriter
-assert must(encode(keys, Other(visible: 1))) == @["visible"]
+assert must(encode(keys, OtherOut(visible: 1))) == @["visible"]
 
 from mixedowner import Mixed, Registered, calls, deserialize
 from std/opt import get
@@ -17,6 +17,8 @@ type Id = distinct int
 func len*(v: Id): int = 98
 func len*[T](v: Id): int = 99
 func `+`*(x: Id; y: int): int = 97
+func makePlain*[T](): int = 98
+func makeOperator*[T](): int = 97
 
 try:
   let m = decode(empty, Mixed[Id])

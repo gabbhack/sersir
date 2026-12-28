@@ -3,9 +3,7 @@ import std/[assertions, opt]
 import sersir
 from packed import PackedWriter, reader
 
-var unknownKeys {.threadvar.}: seq[string]
 var calls {.threadvar.}: int
-proc report(model, key: string) = unknownKeys.add model & "." & key
 proc isZero(i: int): bool =
   inc calls
   result = i == 0
@@ -13,28 +11,31 @@ func defaultFor[T: HasDefault](): T =
   when T is int: result = 42
   else: result = default(T)
 
-proc writeShift[S: Serializer](v: int; s: var S) {.raises: SerdeFailure.} = serialize(s, v + 1)
-proc readShift[D: Deserializer](d: var D): int {.raises: SerdeFailure.} = deserialize(d, int) - 1
-
 type Offset = object
-proc serialize*[S: Serializer](codec: typedesc[Offset]; v: int; s: var S) {.raises: SerdeFailure.} = writeShift(v, s)
-proc deserialize*[D: Deserializer](codec: typedesc[Offset]; d: var D): int {.raises: SerdeFailure.} = readShift(d)
+proc serialize*[S: Serializer](s: var S; v: int; codec: typedesc[Offset]) {.raises: SerdeFailure.} = serialize(s, v + 1)
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[int]; codec: typedesc[Offset]): int {.raises: SerdeFailure.} =
+  deserialize(d, int) - 1
 
 type
-  Profile* {.serde(renameAll(SnakeCase), skipPrivate, onUnknownKeys(report)).} = object
+  Profile* {.serialize(renameAll(SnakeCase), skipPrivate).} = object
     firstName* {.aliases("name", SnakeCase).}: string
     id* {.renamed("user-id").}: int
     quota* {.defaultValue: 3, skipSerializeIf(isZero).}: int
     memo* {.skipped.}: string
     secret: string
-  Flags {.serde(defaultValue(defaultFor[int]())).} = object
+  FlagsIn {.deserialize(defaultWith(defaultFor[int])).} = object
     writeOnly {.skipDeserializing.}: int
-    readOnly {.skipSerializing.}: int
-    oldName {.renameSerialize("new"), renameDeserialize("old").}: int
+    readOnly: int
+    oldName {.renameDeserialize("old").}: int
     note {.defaultValue.}: int
+  FlagsOut {.serialize.} = object
+    writeOnly: int
+    readOnly {.skipSerializing.}: int
+    oldName {.renameSerialize("new").}: int
+    note: int
   Event {.serde.} = object
-    stamp {.deserWith(Offset).}: int
-    delta {.serializeWith(writeShift), deserializeWith(readShift).}: int
+    stamp {.with(Offset).}: int
+    delta {.with(Offset).}: int
     `type`: string
   Answer {.serde.} = object
     case success {.untagged.}: bool
@@ -47,26 +48,27 @@ let encoded = must(encode(w, e))
 assert encoded == @[2'u8, 4, 2, 111, 107]
 var d = reader(encoded)
 assert must(decode(d, Event)) == e
-var unsupported = default(PackedWriter)
-assert rejected(encode(unsupported, u)).kind == unsupportedValue
 from nested import One
 var emptyWriter = default(PackedWriter)
 assert must(encode(emptyWriter, default(One))).len == 0
 let empty: seq[byte] = @[]
 var emptyReader = reader(empty)
 discard must(decode(emptyReader, One))
-proc writeNote[S: Serializer](v: Opt[string]; s: var S) {.raises: SerdeFailure.} = serialize(s, v)
-proc readNote[D: Deserializer](d: var D): Opt[string] {.raises: SerdeFailure.} = deserialize(d, Opt[string])
+type NoteCodec = object
+proc serialize[S: Serializer](s: var S; v: Opt[string]; c: typedesc[NoteCodec]) {.raises: SerdeFailure.} = serialize(s, v)
+proc deserialize[D: Deserializer](d: var D; t: typedesc[Opt[string]]; c: typedesc[NoteCodec]): Opt[
+    string] {.raises: SerdeFailure.} =
+  deserialize(d, Opt[string])
 
 type
-  Redacted {.serde(skipPrivateSerializing).} = object
+  Redacted {.serialize(skipPrivateSerializing).} = object
     title*: string
     private: int
-  PublicInput {.serde(skipPrivateDeserializing).} = object
+  PublicInput {.deserialize(skipPrivateDeserializing).} = object
     title*: string
     private: int
   Notes {.serde.} = object
-    note {.serializeWith(writeNote), deserializeWith(readNote).}: Opt[string]
+    note {.with(NoteCodec).}: Opt[string]
     more: seq[Opt[string]]
   Flag {.serde.} = object
     case hasValue {.untagged.}: bool
@@ -94,10 +96,11 @@ assert must(encode(styleWriter, default(Names))) == styles
 var styleReader = script(styles, newSeq[int](styles.len))
 discard must(decode(styleReader, Names))
 var flags = script(@["old", "unknown", "readOnly", "writeOnly"], @[4, 6, 7, 8])
-let f = must(decode(flags, Flags))
+let f = must(decode(flags, FlagsIn))
 assert f.oldName == 4 and f.note == 0 and f.readOnly == 7 and f.writeOnly == 42
 var namesWriter = default(KeyWriter)
-assert must(encode(namesWriter, f)) == @["writeOnly", "new", "note"]
+assert must(encode(namesWriter, FlagsOut(writeOnly: f.writeOnly, readOnly: f.readOnly,
+                                         oldName: f.oldName, note: f.note))) == @["writeOnly", "new", "note"]
 var answer = script(@["value"], @[9])
 let found = must(decode(answer, Answer))
 assert found.success and found.value == 9
@@ -105,8 +108,9 @@ var noKeys = script(@[], @[])
 assert not must(decode(noKeys, Flag)).hasValue
 var priv = default(KeyWriter)
 assert must(encode(priv, default(Redacted))) == @["title"]
-var pub = default(KeyWriter)
-assert must(encode(pub, default(PublicInput))) == @["title", "private"]
+var pub = script(@["title", "private"], @[9], @["ok"])
+let pubVal = must(decode(pub, PublicInput))
+assert pubVal.title == "ok" and pubVal.private == 0
 let notes = Notes(note: some("memo"), more: @[some("text"), none[string]()])
 var notesWriter = default(PackedWriter)
 let data = must(encode(notesWriter, notes))
@@ -117,12 +121,14 @@ assert after.note.get("") == "memo" and after.more.len == 2 and after.more[1].is
 # A successful field decode already owns a sequence. Staging and extracting a
 # required field must transfer that buffer, not duplicate it via std/opt.
 var payloadAddress {.threadvar.}: uint
-proc readPayload[D: Deserializer](d: var D): seq[byte] {.raises: SerdeFailure.} =
+type PayloadCodec = object
+proc deserialize[D: Deserializer](d: var D; t: typedesc[seq[byte]]; c: typedesc[PayloadCodec]): seq[
+    byte] {.raises: SerdeFailure.} =
   result = deserialize(d, seq[byte])
   if result.len > 0: payloadAddress = cast[uint](addr result[0])
 
-type WithPayload {.serde.} = object
-  payload {.deserializeWith(readPayload).}: seq[byte]
+type WithPayload {.deserialize.} = object
+  payload {.with(PayloadCodec).}: seq[byte]
   count: int
 let frame = [3'u8, 1, 2, 3, 10]
 var full = reader(frame)

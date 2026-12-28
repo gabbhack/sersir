@@ -22,6 +22,7 @@
 ## `diagnostic(failure)`. See [diagnostics](errors.html).
 {.feature: "staticContracts".}
 import sersir/[protocol, codecs]
+from sersir/fields import checkWriteMode, checkReadMode
 export protocol
 export codecs except ssForwarder
 
@@ -29,6 +30,7 @@ proc encode*[O; S: Encoder[O]; T: Serializable[S]](s: var S; value: T): O {.rais
   ## Write one value and return the adapter's `finishWrite` result.
   ## Discard the writer on failure. Bytes already sent to a stream cannot be
   ## recalled.
+  checkWriteMode(S)
   serialize(s, value)
   result = s.finishWrite()
 
@@ -36,6 +38,7 @@ proc decode*[D: Decoder; T: Deserializable[D]](d: var D; t: typedesc[T]): T {.ra
   ## Read one value and validate the tail with `finishRead` before returning.
   ## On failure no partial value escapes. Discard the reader; any earlier
   ## callback effects remain visible.
+  checkReadMode(D)
   let value = deserialize(d, T)
   d.finishRead()
   result = ensureMove(value)

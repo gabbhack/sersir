@@ -1,23 +1,65 @@
 # Changelog
 
-## Unreleased · Protocol 3 (breaking)
+## 1.0.0-rc.1 · Protocol 4
 
-- [Migrate](docs/release.md#moving-from-protocol-2-to-3) all adapters together:
-  typed event positions, container sizes and separate known/planned key results.
-  No protocol marker is written to messages.
+- Add [a first model](docs/start.md), [a codec tutorial](docs/codecs.md),
+  [runnable examples](examples/README.md) and [llms.txt](llms.txt).
+  Build [one handbook and API reference](site/README.md) for all four packages.
+- Fix writing exported fields inside flattened variant payloads. Reject a
+  supplied `untagged` discriminator and validate staged fields before construction.
+- Resolve qualified `with` and `via` types across modules. Check conversion
+  cycles in the selected direction and respect inherited codec policies.
+- Expand enum and boolean case ranges when counting constructors. Diagnose
+  non-defaultable reference slots and reject nil results from custom hooks
+  for required references. Apply the record mode check to `decodeBorrowed`.
+- Check expected diagnostics and coordinated dependency pins in CI.
+
+- **Protocol 4 (`SersirProtocolVersion = 4`):** Static `NamedLayout` /
+  `PositionalLayout` record modes, non-parametric base `Deserializer`,
+  `NamedDeserializer` (`NamedField`) / `PositionalDeserializer` (`PositionalField`),
+  single optional `nextMatchedField` accelerator, optional `KindReader` (`peekKind`
+  returning `ValueKind`), and compile-time rejection of named-only layouts on
+  positional adapters. See [migration guide](docs/release.md#moving-from-protocol-3-to-4).
+- **Unified owner-marker API:** Single grouped `{.serde(...).}`, `{.serialize(...).}`,
+  or `{.deserialize(...).}` on declaring `object` / `ref object` types; removed
+  competing `deriveSerde`/`deriveSerialize`/`deriveDeserialize`/`serdeOptions`/`configured`.
+  Explicit owner privacy (`included`, `skipped`, `skipPrivate`) with D2/D2+ checks
+  and controlled `invalidValue` rejection of bare `nil` `ref object`.
+- **Validated schema plan & local PAIR:** Compile-time `SchemaPlan` / `LayoutPlan`
+  validating paired `{.serde.}` consistency on declarations without instantiating
+  unused directional bodies; unambiguous default enum string mapping; additive
+  `aliases`, D1 `Opt[T]` (`omitNone` for named absence), and RFC 6901 error paths
+  from actual received spellings.
+- **Extensions & composition:** Replaced legacy hook pragmas with `with(C)`,
+  `via(W)` (`toWire`/`fromWire` with sink/effect checks and static multi-hop cycle
+  guards), `onUnknownKeys(report(key))`, `validate(check)` ordering, `{.framedPresence.}`
+  cycle guards, `flattenable` structural export, non-Cartesian constructor graph for
+  independent `case` children, and direct `flatten` of `flattenable, untagged` native sums.
+- **Verification & tooling:** Shared `sersir/binary.takeBytes`, pure Nimony
+  file-based `tests/reject/runner.nim` (`tests/reject/{schema,nimony}/`) with A40
+  meta-checks, `.s.nif` constructor-parity checker `tests/check_ctors.nim`,
+  coordinated 4-SHA `tools/candidate.nim` (`tools/ci.sh candidate`), and 4-consumer
+  Pnak install matrix `tests/pnak_matrix.nim` (`tools/ci.sh pnak`).
+
+## Historical pre-1.0 · Protocol 3 (breaking, superseded by Protocol 4)
+
+- Pre-1.0 Protocol 2 → 3 adapter break (superseded in 1.0 by
+  [Moving from Protocol 3 to 4](docs/release.md#moving-from-protocol-3-to-4)):
+  introduced typed event positions, container sizes and separate known/planned
+  key results. No protocol marker is written to messages.
 - Use checked generics, explicit annotation expressions and model-first name
   resolution. Remove speculative overload probes and the dispatch module.
 - Check bounds and effects, make live owners non-copyable, move decoded
   sequence elements and field slots, and guard ownership in integration CI.
 
-## 1.0 release candidate
+## Historical 1.0.0-rc · Protocol 2 (superseded)
 
-- Add optional [schema plans](docs/design.md#optional-schema-plans) for
+- Add optional [schema plans](docs/design.md#generated-key-dispatch-and-optional-accelerator) for
   static field writers and fast named readers. Existing Protocol 2 adapters
-  keep their current operations.
+  kept their operations in this candidate.
 
 - Define [source, protocol and wire compatibility](docs/release.md).
-  The public source contract targets Nimony `e5cbbd77` and Protocol 2.
+  This candidate targeted Nimony `e5cbbd77` and Protocol 2.
 - Preserve the supplied alias for an inactive field in a variant.
   Accept distinct wire subtypes and reject recursive conversions through
   optional wrappers. Custom conversion chains must remain acyclic.

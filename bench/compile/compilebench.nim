@@ -127,8 +127,8 @@ proc scaling(arm: var Arm; trial: Trial) {.raises.} =
     var evicted = 0
     for file in fresh:
       let remove = case phase
-        of "flags": operation(file).endsWith("Flag")
-        of "bodies": operation(file).endsWith("Body")
+        of "flags": column(operation(file)) == "flag"
+        of "bodies": column(operation(file)) in ["read", "write"]
         of "need": header(readFile(file)) == "needtypes"
         else: phase == "miss"
       if remove:

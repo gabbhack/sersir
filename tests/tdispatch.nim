@@ -3,7 +3,7 @@ import sersir, sersir/maps, std/[assertions, tables]
 from dispatchadapter import PackedWriter, PackedReader, reader, Named, KeyWriter, script
 from operationmodel import failure
 
-when declared(writeSequence) or declared(requireNamed) or declared(writeSchemaField):
+when declared(writeSequence) or declared(requireNamedWriter) or declared(requireNamedReader) or declared(writeSchemaField):
   {.error: "the adapter decoys must not be imported".}
 
 var writer: PackedWriter
@@ -28,7 +28,7 @@ type
     case
     of First: discard
     of Second: discard
-  Registered = object
+  Registered {.serde.} = object
     case
     of Start: discard
     of Stop: discard
@@ -40,11 +40,15 @@ type
     case
     of Item: id: int
     of Done: discard
-  NamedOnly {.serde.} = object
+  NamedOnlyOut {.serialize.} = object
+    a {.skipSerializeIf(isZero).}: int
+    b: int
+  NamedOnlyIn {.deserialize.} = object
     a {.skipDeserializing, defaultValue: 7.}: int
     b: int
 
-deriveSerde(Registered)
+func isZero(x: int): bool = x == 0
+
 var constructorKeys, tagKeys, contentKeys: KeyWriter
 assert must(encode(constructorKeys, Marked.First())) == @["First"]
 assert must(encode(tagKeys, Internal.Full(id: 1))) == @["type", "id"]
@@ -61,10 +65,6 @@ var r = reader([0'u8])
 case must(decode(r, Registered))
 of Start(): discard
 of Stop(): panic "changed explicit variant"
-var w: PackedWriter
-failure(rejected(encode(w, NamedOnly(b: 42))), unsupportedValue, "")
-var d = reader([42'u8])
-failure(rejected(decode(d, NamedOnly)), unsupportedValue, "")
 var namedInput = script(@["extra", "b"], @[9, 42])
-let row = must(decode(namedInput, NamedOnly))
+let row = must(decode(namedInput, NamedOnlyIn))
 assert row.a == 7 and row.b == 42 and namedInput.skipped == 1

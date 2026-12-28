@@ -1,0 +1,78 @@
+site_name: Sersir
+site_url: https://gabbhack.github.io/sersir/
+site_description: Typed serialization for Nimony. Read and write JSON, MessagePack and Sersir Postcard.
+repo_url: https://github.com/gabbhack/sersir
+repo_name: gabbhack/sersir
+edit_uri: ""
+copyright: Sersir · MIT license
+theme:
+  name: material
+  custom_dir: overrides
+  font: false
+  logo: guide/logo.svg
+  favicon: guide/logo.svg
+  palette:
+    scheme: default
+    primary: white
+    accent: deep orange
+  features:
+    - navigation.footer
+    - navigation.top
+    - content.code.copy
+plugins:
+  - search
+extra_css:
+  - sersir.css
+markdown_extensions:
+  - toc:
+      permalink: true
+  - tables
+  - pymdownx.highlight
+  - pymdownx.superfences:
+      custom_fences:
+        - { name: nim, class: nim, format: fences.render }
+        - { name: nimony, class: nim, format: fences.render }
+        - { name: nimrod, class: nim, format: fences.render }
+        - { name: sh, class: sh, format: fences.render }
+        - { name: bash, class: sh, format: fences.render }
+validation:
+  nav:
+    omitted_files: warn
+  links:
+    anchors: warn
+nav:
+  - Home: index.md
+  - Guide:
+    - Get started: guide/start.md
+    - Models and fields: guide/models.md
+    - Write a codec: guide/codecs.md
+    - Error handling: guide/limits.md
+    - Write a format adapter: guide/adapters.md
+    - Annotations: guide/annotations.md
+    - Validation and conversions: guide/conversions.md
+    - Ownership and buffers: guide/ownership.md
+  - Formats:
+    - JSON:
+      - JSON guide: json/index.md
+      - Nested models: json/models.md
+      - Recipes: json/recipes.md
+      - Streams and limits: json/architecture.md
+      - Reuse output buffers: json/performance.md
+    - MessagePack:
+      - MessagePack guide: msgpack/index.md
+      - Recipes: msgpack/recipes.md
+      - Wire contract: msgpack/wire.md
+    - Postcard:
+      - Postcard guide: postcard/index.md
+  - Examples:
+    - Models and codecs: guide/examples/index.md
+    - JSON: json/examples/index.md
+    - MessagePack: msgpack/examples/index.md
+    - Postcard: postcard/examples/index.md
+  - Reference:
+    - API reference: reference.md
+    - Protocol 4: guide/design.md
+    - Adapter conformance: guide/conformance.md
+    - Compatibility: guide/release.md
+    - Compiler support: guide/compiler.md
+  - llms.txt: llms.txt

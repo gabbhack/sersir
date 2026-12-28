@@ -28,33 +28,83 @@ jobs:
       - run: sersir/tools/ci.sh test sersir
 
   integration:
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           path: sersir
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: gabbhack/sersir_json
-          ref: b3bdb6316f85d7ae16f528728769dc7f31129e43
+          ref: 449d5061542d3c81beb183b1ef8fd777b12fdbd3
           path: sersir_json
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: gabbhack/sersir_msgpack
-          ref: 5c9716c14ba7470790bf647697d536a56379d0fc
+          ref: bdfe7610c025674158fa4f7a77ba04e2d5c8f3a7
           path: sersir_msgpack
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: gabbhack/sersir_postcard
-          ref: 173b26a3edc22a331781160c02aa8cb7d18476bf
+          ref: 43c85285f1ce9f68c8717ecb181ea5b9ce224a1e
           path: sersir_postcard
+          fetch-depth: 0
           persist-credentials: false
       - uses: ./sersir/.github/actions/nimony
         with:
           track: pinned
+      - name: Build the guides, examples and API reference
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zensical"
+          source "$RUNNER_TEMP/zensical/bin/activate"
+          python3 -m pip install zensical==0.1.8
+          sersir/tools/ci.sh site sersir_json sersir_msgpack sersir_postcard
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: sersir/nimcache/site
+          retention-days: 7
       - run: sersir/tools/ci.sh integration sersir_json sersir_msgpack sersir_postcard
+      - name: Check release tools and coordinated pins
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          GIT_AUTHOR_NAME: Sersir CI
+          GIT_COMMITTER_NAME: Sersir CI
+          GIT_AUTHOR_EMAIL: ci@example.invalid
+          GIT_COMMITTER_EMAIL: ci@example.invalid
+          GIT_ALLOW_PROTOCOL: file
+        run: |
+          # Integration tested the merge. Release pins point at the actual PR commits.
+          if [[ -n "$PR_HEAD" ]]; then git -C sersir checkout --detach "$PR_HEAD"; fi
+          repos=(sersir sersir_json sersir_msgpack sersir_postcard)
+          sersir/tools/ci.sh candidate selftest "${repos[@]}"
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]] ||
+            git -C sersir diff HEAD^ HEAD -- .github/workflows/ci.yml | grep '^+ *ref: '
+          then
+            manifest="$RUNNER_TEMP/candidate.env"
+            sersir/tools/ci.sh candidate record "$manifest" "${repos[@]}"
+            sersir/tools/ci.sh candidate check "$manifest" "${repos[@]}" --check-manifests --check-core-ci
+            sersir/tools/ci.sh pnak "${repos[@]}"
+          fi
+
+  pages:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'gabbhack/sersir'
+    needs: [verify, integration]
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency: pages
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

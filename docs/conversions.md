@@ -1,70 +1,137 @@
 # Validation and conversions
 
-Use a typed conversion when the wire type already has a codec. Use a
-[codec hook](annotations.md#hooks) when you need the adapter itself.
+Use `validate` to check a value, `via` to convert it through another type,
+or [`with`](codecs.md) when a codec needs direct access to the adapter.
 
-Use `fromWire` on input and `into` on output, or `tryFrom` and `tryInto`
-when the conversion can raise `SerdeFailure`. Use `validate` for checks
-that do not change the representation. See the [declarations](../src/sersir/plugin/markers.nim).
+## Reject an empty title
 
-`from` is a Nimony keyword. Use `fromWire` for a non-raising conversion.
-Name an ordinary one-argument routine. Specialize generic routines explicitly
-when necessary. Read conversions accept a consuming input such as
-`sink seq[byte]`. Write projections should take a read-only argument so
-the caller retains the model. Never retain a view into a temporary value.
-Names follow the [model-module lookup rules](annotations.md#hooks).
+The validator runs on both reads and writes. The error path uses the
+spelling that arrived in the request, even when it was an alias.
 
 ```nim
 import sersir, sersir_json
-import std/assertions
+import std/syncio
+
+proc requireTitle(title: string) {.raises: SerdeFailure.} =
+  if title.len == 0:
+    reject(invalidValue, "Expected a title")
+
+type Draft {.serde.} = object
+  title {.aliases("subject"), validate(requireTitle).}: string
+
+try:
+  discard fromJson("""{"subject":""}""", Draft)
+except SerdeFailure as failure:
+  let error = diagnostic(failure)
+  echo error.path, " ", error.message
+```
+
+Output: `/subject Expected a title`
+
+Missing fields use the canonical name. Writes use the emitted key. A
+model validator reports the enclosing value. Use `atPath("field")` inside
+it to identify a specific member. Transparent wrappers add no path segment.
+
+## Convert a port to an integer
+
+Keep a dedicated `Port` type in the application and send a plain number.
+`via(int)` uses the adapter's integer codec.
+
+```nim
+import sersir, sersir_json
+import std/syncio
 
 type
-  Port {.serde(fromWire(int, portFrom), into(portNumber), validate(inRange)).} = object
+  Port {.serde(via(int), validate(checkPort)).} = object
     number: int
   Endpoint {.serde.} = object
     port: Port
-  Config {.serde.} = object
-    items: seq[Endpoint]
 
-func portFrom(n: int): Port = Port(number: n)
-func portNumber(p: Port): int = p.number
-proc inRange(p: Port) {.raises: SerdeFailure.} =
-  if p.number < 1 or p.number > 65535: reject(outOfRange, "invalid port")
+func fromWire(n: int; t: typedesc[Port]): Port = Port(number: n)
+func toWire(port: Port; t: typedesc[int]): int = port.number
+
+proc checkPort(port: Port) {.raises: SerdeFailure.} =
+  if port.number < 1 or port.number > 65535:
+    reject(outOfRange, "Expected a port from 1 to 65535")
 
 try:
-  let config = fromJson("""{"items":[{"port":443}]}""", Config)
-  assert toJson(config) == """{"items":[{"port":443}]}"""
-  discard fromJson("""{"items":[{"port":0}]}""", Config)
-  assert false
+  let endpoint = fromJson("""{"port":443}""", Endpoint)
+  echo toJson(endpoint)
 except SerdeFailure as failure:
-  let e = diagnostic(failure)
-  assert e.kind == outOfRange and e.path == "/items/0/port"
+  panic diagnostic(failure).message
 ```
 
-- **Input.** Convert each supplied value once. A missing field uses its
-  model-typed default, never a conversion. Construct the selected branch,
-  check its fields in declaration order, then run model checks base first.
-  This includes missing options and excluded inputs with defaults. A missing
-  required field or malformed member prevents validation of that record.
-  A nested value may already have passed its checks. Validation also runs
-  before the adapter checks for trailing data. Keep callbacks free of side
-  effects that would need to be rolled back.
-- **Output.** Check the model first, then each emitted field immediately
-  before projection or serialization. A skipped or inactive field emits
-  nothing. Discard a failed writer. A stream can already contain a prefix.
-- **Errors.** A field error uses the actual input spelling, the first
-  accepted spelling for a missing value, or the emitted key on write.
-  A model error names the enclosing value. Transparent wrappers add no key.
-  Use `atPath("field")` inside a model check to identify a specific member.
-- **Composition.** Choose one operation per direction. A conversion excludes
-  codec hooks and skips in that direction. A whole-model conversion replaces
-  the record codec in its direction. Keep field annotations and layout options
-  on the wire model. Use a model validator for invariants on the domain value.
-  A validated or converted model cannot be flattened.
-- **Recursion.** Use an acyclic chain of wire types. A model or its
-  transparent field cannot convert to the enclosing type, even inside
-  `Opt`. On JSON and MessagePack a present option can leave the cursor in
-  place. A subtype with a distinct codec is valid. As with custom codecs,
-  avoid indirect cycles through other models or callbacks.
+Output: `{"port":443}`
 
-See the [conversion examples](../tests/tconvert.nim) and [cleanup tests](../tests/tconversioncleanup.nim).
+Apply `via(W)` on one field or the whole type. For example, the
+[retry policy](../examples/retry_policy.nim) converts just one field
+between seconds and milliseconds.
+
+| Direction | Conversion | Ownership |
+|---|---|---|
+| Read | `fromWire(w, T): T` | `w: W` or `w: sink W` can take the freshly decoded value. |
+| Write | `toWire(value, W): W` | `value: T` or `value: sink T` leaves the caller's model intact. |
+
+Only the active direction needs an overload. Use a `func`, a non-raising
+`proc` or a `proc` raising `SerdeFailure`. Never retain a view into a
+temporary. Export conversion functions and wire types from the model
+module. See [cross-module hooks](annotations.md#hooks-and-explicit-codecs)
+for `Opt`, tables and imported types.
+
+## Check a retry delay
+
+The scheduler uses milliseconds. A numeric `Retry-After` header needs
+whole seconds. Check the conversion before sending a response so that
+1500 ms never turns into a one-second wait.
+
+```nim
+import std/syncio
+
+let delayMs = 1500
+if delayMs < 0 or delayMs > 86_400_000:
+  echo "Retry within one day"
+elif delayMs mod 1000 != 0:
+  echo "Expected whole seconds"
+else:
+  echo "Retry-After: ", delayMs div 1000
+```
+
+Output: `Expected whole seconds`
+
+[Run in Playground](https://nimplay.eu.org/#b=aW1wb3J0IHN0ZC9zeW5jaW8KCmxldCBkZWxheU1zID0gMTUwMAppZiBkZWxheU1zIDwgMCBvciBkZWxheU1zID4gODZfNDAwXzAwMDoKICBlY2hvICJSZXRyeSB3aXRoaW4gb25lIGRheSIKZWxpZiBkZWxheU1zIG1vZCAxMDAwICE9IDA6CiAgZWNobyAiRXhwZWN0ZWQgd2hvbGUgc2Vjb25kcyIKZWxzZToKICBlY2hvICJSZXRyeS1BZnRlcjogIiwgZGVsYXlNcyBkaXYgMTAwMAo&v=nimony-0.6.5)
+
+Change `delayMs` to `2000` and press **Run** to get `Retry-After: 2`.
+You can test the conversion in NimPlay without installing Sersir.
+The retry policy uses the same checks in `toWire`, where Sersir adds
+the field path to errors.
+
+## Validation order
+
+**On read**, convert each supplied value once. A missing field uses its
+model-typed default without calling `fromWire`. Check active input fields,
+including defaults, in declaration order. Construct the record, then run
+its validators base first. Missing required fields or malformed members
+prevent these checks for that record.
+
+**On write**, check the model before omission predicates. Validate each
+emitted field immediately before writing it. Skipped, omitted and inactive
+fields bypass field validation.
+
+Stop at the first failure and discard the failed reader or writer.
+
+## Recursive conversions
+
+Choose one representation per value. A whole-model `via(W)` or `with(C)`
+replaces the record codec and excludes record options and field annotations.
+A model with a validator, conversion or explicit codec cannot be flattened.
+
+Sersir checks conversion cycles separately for reads and writes. A
+write-only type can end a read chain with a manual reader, and vice versa.
+Cycles such as `A → via(B) → via(A)` fail at compile time, including
+cycles through `Opt` or `transparent`.
+
+A transparent `Chain` wrapping `Opt[Chain]` needs a reader that consumes
+a presence flag to continue. JSON and MessagePack accept null but reject
+a non-null value with `unsupportedValue` because the same token would
+be read again. Sersir Postcard can read finite chains. See
+[option framing](design.md#structural-annotations).

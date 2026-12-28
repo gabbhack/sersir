@@ -75,7 +75,8 @@ proc gate(b: Build) {.raises.} =
   if mode == "release":
     b.sizes("check", "runtime")
     discard command(["rm", "-rf", "--", b.dir / "build"])
-    let p = project("imports", layouts = b.config.version == "layouts")
+    let protocol = readFile(work() / b.config.version / "sersir/src/sersir/protocol.nim")
+    let p = project("imports", layouts = b.config.version == "layouts", flattenable = requiresFlattenable(protocol))
     writeFile(b.dir / "domain.nim", p.domain)
     writeFile(b.dir / "client.nim", Client & p.app)
     discard b.compile("seed")
@@ -90,7 +91,7 @@ proc logRow(csv: string; c: Config; rep, name: string; values: Fields) {.raises.
 
 proc builds(b: Build; csv, rep: string) {.raises.} =
   let protocol = readFile(work() / b.config.version / "sersir/src/sersir/protocol.nim")
-  let p = project("both", usesExceptions(protocol), b.config.version == "layouts")
+  let p = project("both", usesExceptions(protocol), b.config.version == "layouts", requiresFlattenable(protocol))
   let cache = b.dir / "build"
   for phase in Phases:
     if phase in ["clean", "first"]:
