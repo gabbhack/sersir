@@ -1,7 +1,7 @@
 # id: pairCodecWrongWriteSig
 # mode: check
 # category: nimony
-# expect: Type mismatch
+# expect: serialize(ssWriter, ssObj.n, BadCodec)
 import sersir, packed
 type
   BadCodec = object

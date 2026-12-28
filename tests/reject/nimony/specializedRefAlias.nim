@@ -1,7 +1,7 @@
 # id: specializedRefAlias
 # mode: check
 # category: nimony
-# expect: Type mismatch
+# expect: ref Payload[int64] not nil does not match constraint T
 import sersir, packed
 type
   Payload[T] {.serde.} = object

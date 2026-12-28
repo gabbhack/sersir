@@ -1,7 +1,7 @@
 # id: aliasGenericPolicy
 # mode: check
 # category: nimony
-# expect: Type mismatch
+# expect: Box[int64] does not match constraint T
 import sersir, packed
 type
   Box*[T] = object

@@ -1,7 +1,7 @@
 # id: invalidHandler
 # mode: check
 # category: nimony
-# expect: Type mismatch
+# expect: expected: string but got: PackedWriter
 import sersir, packed
 type BadCodec = object
 proc serialize(s: string) = discard

@@ -1,7 +1,7 @@
 # id: transparentAlias
 # mode: check
 # category: nimony
-# expect: Type mismatch
+# expect: Payload does not match constraint T
 import sersir, packed
 type
   Payload = object

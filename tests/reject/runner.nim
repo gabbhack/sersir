@@ -11,6 +11,11 @@ type
     mode: string
     category: string
     expect: string
+    allowed: seq[string]
+
+  Diagnostic = object
+    schema: bool
+    location, message: string
 
   RunResult = object
     ok: bool
@@ -54,7 +59,7 @@ proc parseHeader(file: string; hdr: var CaseHeader; err: var string): bool {.rai
   else:
     err = "FAIL [" & file & "]: line 3 must be '# category: <schema|nimony>'"
     return false
-  if lines[3].startsWith("# expect: "): hdr.expect = lines[3][10 .. ^1]
+  if lines[3].startsWith("# expect: "): hdr.expect = lines[3][10 .. ^1].strip()
   else:
     err = "FAIL [" & file & "]: line 4 must be '# expect: <diagnostic substring>'"
     return false
@@ -62,6 +67,13 @@ proc parseHeader(file: string; hdr: var CaseHeader; err: var string): bool {.rai
   if hdr.id.len == 0 or hdr.mode.len == 0 or hdr.category.len == 0 or hdr.expect.len == 0:
     err = "FAIL [" & file & "]: incomplete reject metadata header"
     return false
+  for i in 4 ..< lines.len:
+    if not lines[i].startsWith("# allow: "): break
+    let extra = lines[i][9 .. ^1].strip()
+    if extra.len == 0:
+      err = "FAIL [" & file & "]: empty allowed diagnostic"
+      return false
+    hdr.allowed.add extra
   let stem = splitFile(file).name
   if hdr.id != stem:
     err = "FAIL [" & file & "]: id '" & hdr.id & "' does not match filename stem '" & stem & "'"
@@ -74,42 +86,26 @@ proc parseHeader(file: string; hdr: var CaseHeader; err: var string): bool {.rai
     return false
   result = true
 
-proc extractDiagnostics(logText: string; schemaFull, schemaMsg, nimonyFull, nimonyMsg: var seq[string]) =
-  ## Extract only actual compiler Error: diagnostic blocks, excluding
-  ## nifmake/FAILURE command invocations and Trace lines.
-  schemaFull = @[]
-  schemaMsg = @[]
-  nimonyFull = @[]
-  nimonyMsg = @[]
-  var mode = 0 # 0 = none, 1 = schema, 2 = nimony
-  for rawLine in logText.splitLines():
-    let line = rawLine.strip(leading = false, trailing = true, chars = {'\r'})
+func diagnostics(logText: string): seq[Diagnostic] =
+  ## Keep overload details together with their error, excluding source paths
+  ## and the compiler command. A few tests explicitly match the primary location.
+  result = @[]
+  var active = false
+  for line in logText.splitLines():
     if line.startsWith("nifmake: ") or line.startsWith("FAILURE: ") or " Trace: " in line:
-      mode = 0
+      active = false
       continue
-    var errIdx = -1
-    if line.startsWith("Error: "):
-      errIdx = 0
-    else:
-      let pos = line.find(" Error: ")
-      if pos >= 0: errIdx = pos + 1
-    if errIdx >= 0:
-      let msg = line[errIdx .. ^1]
-      if msg.startsWith("Error: sersir:"):
-        mode = 1
-        schemaFull.add line
-        schemaMsg.add msg
-      else:
-        mode = 2
-        nimonyFull.add line
-        nimonyMsg.add msg
-      continue
-    if mode == 1:
-      schemaFull.add line
-      schemaMsg.add line
-    elif mode == 2:
-      nimonyFull.add line
-      nimonyMsg.add line
+    var text = line
+    for suffix in [" (declared in ", " [in code expanded from "]:
+      let at = text.find(suffix)
+      if at >= 0: text.setLen(at)
+    let start = text.find("Error: ")
+    if start == 0 or (start > 0 and text[start - 1] == ' '):
+      let msg = text[start .. ^1]
+      result.add Diagnostic(schema: msg.startsWith("Error: sersir:"), location: text[0 ..< start], message: msg)
+      active = true
+    elif active:
+      result[^1].message.add "\n" & text
 
 proc runCase(compiler, root, cache, file: string; enforceDir: bool; quiet = false): RunResult {.raises.} =
   var hdr = default(CaseHeader)
@@ -130,25 +126,28 @@ proc runCase(compiler, root, cache, file: string; enforceDir: bool; quiet = fals
     return RunResult(ok: false, message: "FAIL [" & hdr.id & "]: unexpected compile success (expected " &
       hdr.category & " diagnostic: " & hdr.expect & ")\n" & logText)
 
-  var schemaFull, schemaMsg, nimonyFull, nimonyMsg: seq[string] = @[]
-  extractDiagnostics(logText, schemaFull, schemaMsg, nimonyFull, nimonyMsg)
+  var found = false
+  var matched = false
+  var unexpected = false
+  for diag in diagnostics(logText):
+    if diag.schema == (hdr.category == "schema"):
+      found = true
+      let target = if "Error:" in hdr.expect: diag.location & diag.message else: diag.message
+      if hdr.expect in target: matched = true
+    else:
+      var allowed = false
+      for extra in hdr.allowed:
+        if extra in diag.message: allowed = true
+      if not allowed: unexpected = true
 
-  if hdr.category == "schema":
-    if schemaFull.len == 0:
-      return RunResult(ok: false, message: "FAIL [" & hdr.id &
-        "]: expected sersir schema diagnostic, got non-schema compiler error\n" & logText)
-    let target = (if "Error:" in hdr.expect: schemaFull else: schemaMsg).join("\n")
-    if hdr.expect notin target:
-      return RunResult(ok: false, message: "FAIL [" & hdr.id & "]: diagnostic mismatch (expected: " &
-        hdr.expect & ")\n" & logText)
-  else:
-    if nimonyFull.len == 0:
-      return RunResult(ok: false, message: "FAIL [" & hdr.id &
-        "]: expected nimony compiler error, got sersir schema diagnostic\n" & logText)
-    let target = (if "Error:" in hdr.expect: nimonyFull else: nimonyMsg).join("\n")
-    if hdr.expect notin target:
-      return RunResult(ok: false, message: "FAIL [" & hdr.id & "]: diagnostic mismatch (expected: " &
-        hdr.expect & ")\n" & logText)
+  let prefix = "FAIL [" & hdr.id & "]: "
+  if not found:
+    let wanted = if hdr.category == "schema": "sersir schema diagnostic" else: "nimony compiler error"
+    return RunResult(message: prefix & "expected " & wanted & "\n" & logText)
+  if not matched:
+    return RunResult(message: prefix & "diagnostic mismatch (expected: " & hdr.expect & ")\n" & logText)
+  if unexpected:
+    return RunResult(message: prefix & "unexpected diagnostic from the other category\n" & logText)
 
   if not quiet:
     echo "rejected [", hdr.category, "/", hdr.mode, "] ", hdr.id
@@ -292,10 +291,43 @@ discard noSuchIdentifierAnywhere
 """)
   assertRunnerFails(compiler, root, cache, "a40FilenameOnly", filenameOnly, "diagnostic mismatch")
 
+  let blank = st / "a40Blank.nim"
+  const ControlMessage = "sersir: skipSerializeIf is not allowed in paired schema Row.n"
+  let control = readFile(controlSchema)
+  writeFile(blank, control.replace("a40ControlSchema", "a40Blank").replace(ControlMessage, "  "))
+  assertRunnerFails(compiler, root, cache, "a40Blank", blank, "incomplete reject metadata header")
+
+  let mixed = control & "discard unrelatedTypo\n"
+  for name in ["a40MixedSchema", "a40MixedNimony", "a40ExtraError"]:
+    let file = st / (name & ".nim")
+    var body = mixed.replace("a40ControlSchema", name)
+    if name == "a40MixedNimony":
+      body = body.replace("# category: schema", "# category: nimony")
+      body = body.replace(ControlMessage, "unrelatedTypo")
+    elif name == "a40ExtraError":
+      body = body.replace(ControlMessage, ControlMessage & "\n# allow: unrelatedTypo")
+      body.add "discard anotherTypo\n"
+    writeFile(file, body)
+    assertRunnerFails(compiler, root, cache, name, file, "unexpected diagnostic from the other category")
+
+  let overloadPath = st / "a40OverloadPath.nim"
+  writeFile(overloadPath, """# id: a40OverloadPath
+# mode: check
+# category: nimony
+# expect: a40OverloadPath
+proc needNumber(n: int) = discard
+needNumber("hello")
+""")
+  assertRunnerFails(compiler, root, cache, "a40OverloadPath", overloadPath, "diagnostic mismatch")
+
+  let expanded = diagnostics("core.nim(2, 1) Error: invalid result [in code expanded from caller.nim(4, 1)]")
+  if expanded.len != 1 or expanded[0].message != "Error: invalid result":
+    fail("A40 SELF-TEST FAILED: source of expansion leaked into the diagnostic")
+
   echo "A40 reject runner self-tests passed"
 
 proc main() {.raises.} =
-  let root = absolutePath(getEnv("SERSIR", getCurrentDir()))
+  let root = if fileExists("sersir.nimble"): getCurrentDir() else: absolutePath(getEnv("SERSIR", getCurrentDir()))
   let compiler = getEnv("NIMONY", "nimony")
   var selfTestOnly = false
   var skipSelfTest = false

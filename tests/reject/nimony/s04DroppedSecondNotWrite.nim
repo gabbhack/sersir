@@ -1,7 +1,7 @@
 # id: s04DroppedSecondNotWrite
 # mode: check
 # category: nimony
-# expect: Type mismatch
+# expect: Model does not match constraint T
 import sersir, packed
 type Model {.deserialize, serialize.} = object
   id*: int

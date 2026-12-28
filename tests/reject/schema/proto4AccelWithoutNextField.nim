@@ -17,7 +17,5 @@ proc nextMatchedField(d: var AccelOnly; index: RecordPosition; names: openArray[
     plan: openArray[KeyPlanEntry]; canSkip: bool): MatchedField = MatchEnd()
 proc closeRecord(d: var AccelOnly) = discard
 proc finishRead(d: var AccelOnly) = discard
-type Row {.serde.} = object
-  a: int
 var d: AccelOnly
-discard decode(d, Row)
+discard decode(d, int)

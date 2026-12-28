@@ -15,7 +15,5 @@ proc openRecord(d: var NoMode) = discard
 proc nextField(d: var NoMode; index: RecordPosition; count: int): NamedField = NameEnd()
 proc closeRecord(d: var NoMode) = discard
 proc finishRead(d: var NoMode) = discard
-type Row {.serde.} = object
-  a: int
 var d: NoMode
-discard decode(d, Row)
+discard decode(d, int)

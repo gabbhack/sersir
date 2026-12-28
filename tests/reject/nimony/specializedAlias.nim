@@ -1,7 +1,7 @@
 # id: specializedAlias
 # mode: check
 # category: nimony
-# expect: Type mismatch
+# expect: Payload[int64] does not match constraint T
 import sersir, packed
 type
   Payload[T] = object

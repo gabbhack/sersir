@@ -1,7 +1,7 @@
 # id: badCheck
 # mode: check
 # category: nimony
-# expect: check(result.n)
+# expect: expected: string but got: int64
 import sersir, packed
 proc check(x: string) = discard
 type X {.serde.} = object

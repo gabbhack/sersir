@@ -1,7 +1,7 @@
 # id: missingExplicitWriter
 # mode: check
 # category: nimony
-# expect: Type mismatch
+# expect: serialize(ssWriter, ssObj.n, MissingCodec)
 import sersir, packed
 from settings import Unimplemented
 var w: PackedWriter

@@ -1,7 +1,7 @@
 # id: aliasPolicySerdeFirst
 # mode: check
 # category: nimony
-# expect: Type mismatch
+# expect: Data does not match constraint T
 import sersir, packed
 template foreignTag() {.pragma.}
 type

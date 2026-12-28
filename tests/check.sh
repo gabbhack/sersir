@@ -2,6 +2,7 @@
 # Run from any directory. Point NIMONY at a specific compiler if needed.
 set -eu
 cd "$(dirname "$0")/.."
+export SERSIR=$PWD
 case "${1:-}" in
   --check-only) semantic=true ;;
   '') semantic=false ;;
