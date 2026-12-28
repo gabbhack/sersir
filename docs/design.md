@@ -163,8 +163,8 @@ object codec that might expose unregistered private fields.
 
 ## Implement an adapter
 
-Start with [Write a format reader](adapters.md) for a working parser and a
-walkthrough of how a model consumes a document.
+Start with [Write a format adapter](adapters.md). Implement a parser and a
+writer, then use them to read, modify and save a document.
 
 The [concept declarations](../src/sersir/protocol.nim) are normative. Export
 procedures beside the adapter type; use `raises: SerdeFailure` or a subset.

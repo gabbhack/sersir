@@ -3,7 +3,7 @@ import std/[parseutils, strutils]
 import sersir/protocol
 
 when SersirProtocolVersion != 4:
-  {.error: "This reader requires Sersir Protocol 4".}
+  {.error: "This adapter requires Sersir Protocol 4".}
 
 type Words* = object
   tokens: seq[string]
@@ -72,25 +72,63 @@ proc closeRecord*(d: var Words) {.raises: SerdeFailure.} =
 proc finishRead*(d: var Words) {.raises: SerdeFailure.} =
   if d.pos != d.tokens.len: reject(trailingData, "extra input after document")
 
+type WordWriter* = object
+  tokens: seq[string]
+  pendingSome: bool
+
+proc emit(s: var WordWriter; token: string) =
+  s.tokens.add(token)
+  s.pendingSome = false
+
+proc writeBool*(s: var WordWriter; x: bool) = s.emit($x)
+proc writeInt*(s: var WordWriter; x: int64) = s.emit($x)
+
+proc writeString*(s: var WordWriter; x: string) {.raises: SerdeFailure.} =
+  for c in x:
+    if c in Whitespace: reject(unsupportedValue, "strings cannot contain whitespace")
+  s.emit(":" & x)
+
+proc writePresence*(s: var WordWriter; present: bool) {.raises: SerdeFailure.} =
+  if present: s.pendingSome = true
+  elif s.pendingSome: reject(unsupportedValue, "some(none) would look like none")
+  else: s.emit("null")
+
+proc beginSeq*(s: var WordWriter; count: int) = s.emit("[")
+# finishWrite separates every pair of tokens.
+proc writeElement*(s: var WordWriter; index: ElementPosition) = discard
+proc endSeq*(s: var WordWriter) = s.emit("]")
+
+func recordMode*(s: WordWriter): NamedLayout = NamedLayout()
+proc beginRecord*(s: var WordWriter; count: int) = s.emit("{")
+proc writeField*(s: var WordWriter; index: RecordPosition; name: string) {.raises: SerdeFailure.} =
+  s.writeString(name)
+
+proc endRecord*(s: var WordWriter) = s.emit("}")
+proc finishWrite*(s: var WordWriter): string = s.tokens.join(" ")
+
 when isMainModule:
   import std/[assertions, opt, syncio]
   import sersir
 
-  type Room {.deserialize(denyUnknownFields).} = object
+  type Room {.serde(denyUnknownFields).} = object
     label: string
     open: Opt[bool]
     seats: seq[uint16]
 
   try:
-    var reader = initWords("{ :label :A3 :open true :seats [ 7 11 ] }")
+    let sample = Room(label: "A3", open: some(true), seats: @[7'u16, 11])
+    var writer = WordWriter()
+    let text = encode(writer, sample)
+    assert text == "{ :label :A3 :open true :seats [ 7 11 ] }"
+    var reader = initWords(text)
     let room = decode(reader, Room)
-    assert room.label == "A3" and room.open.get(false)
-    assert room.seats == @[7'u16, 11]
-    echo room.label, " has ", room.seats.len, " free seats"
+    assert room.label == sample.label and room.open.get(false)
+    assert room.seats == sample.seats
+    echo text
   except SerdeFailure as failure:
     panic diagnostic(failure).message
 
-  proc expectError(input: string; kind: ErrorKind; path: string) =
+  proc expectReadError(input: string; kind: ErrorKind; path: string) =
     try:
       var reader = initWords(input)
       discard decode(reader, Room)
@@ -99,7 +137,22 @@ when isMainModule:
       let e = diagnostic(failure)
       assert e.kind == kind and e.path == path
 
-  expectError("{ :label :A3 :open null :seats [ 7 -1 ] }", outOfRange, "/seats/1")
-  expectError("{ :label :A3 :open null :seats [ :A ] }", wrongType, "/seats/0")
-  expectError("{ :label :A3 :open null :seats [", invalidSyntax, "/seats")
-  expectError("{ :label :A3 :open null :seats [ ] } true", trailingData, "")
+  expectReadError("{ :label :A3 :open null :seats [ 7 -1 ] }", outOfRange, "/seats/1")
+  expectReadError("{ :label :A3 :open null :seats [ :A ] }", wrongType, "/seats/0")
+  expectReadError("{ :label :A3 :open null :seats [", invalidSyntax, "/seats")
+  expectReadError("{ :label :A3 :open null :seats [ ] } true", trailingData, "")
+
+  try:
+    var writer = WordWriter()
+    discard encode(writer, Room(label: "A 3", open: none[bool](), seats: @[]))
+    panic "expected whitespace to fail"
+  except SerdeFailure as failure:
+    let e = diagnostic(failure)
+    assert e.kind == unsupportedValue and e.path == "/label"
+
+  try:
+    var writer = WordWriter()
+    discard encode(writer, some(none[int]()))
+    panic "expected an ambiguous null to fail"
+  except SerdeFailure as failure:
+    assert diagnostic(failure).kind == unsupportedValue

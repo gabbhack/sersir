@@ -1,17 +1,17 @@
 # Sersir examples
 
-## Write a format reader
+## Write a format adapter
 
-[reader.nim](reader.nim) parses a small text format into a typed record
-and checks four error cases. Run it from the Sersir checkout with the core
-library alone.
+[words.nim](words.nim) writes a record in a small text format, checks the
+exact output and reads it back. It also checks errors in both directions.
+Run it from the Sersir checkout with the core library alone.
 
 ```sh
-nimony c -r --path:src examples/reader.nim
+nimony c -r --path:src examples/words.nim
 ```
 
-Follow [Write a format reader](../docs/adapters.md) to connect your own
-parser or document tree.
+Follow [Write a format adapter](../docs/adapters.md) to connect your own
+parser and writer.
 
 ## Use JSON with model codecs
 

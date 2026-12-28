@@ -37,11 +37,17 @@ open `nimcache/docs/api.html`. That step runs without Zensical.
 - [The template](main.html) shares chapter links between each cover and its
   margins. Keep the [full contents](index.md.in) and [API directory](reference.md.in)
   in sync with them. The Dagon pages share the same [stylesheet](sersir.css)
-  and [theme switch](paper.js).
+  and [theme switch](paper.js). The running header identifies the volume
+  for guides and API pages alike.
+- [The code formatter](fences.py) extends the Pygments lexers included with
+  Zensical. Use `nim` for runnable Nimony examples and `nimrod` for fragments
+  such as manifest lines and deliberately rejected declarations.
 - Each book uses its repository's `assets/logo.svg`. The paper tape shows
   one column per byte of [the Reading fixture](../tests/integration/positional/reading.nim).
   The core and JSON covers use the JSON bytes. Match the plate color in the
-  stylesheet to the background of the corresponding SVG.
+  stylesheet to the background of the corresponding SVG. Only the main
+  cover requests `logo.svg#read` for one pass along the tape. Readers who
+  prefer reduced motion get the same static image as the README.
 
 ## Publish
 

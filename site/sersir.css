@@ -8,8 +8,8 @@
   --paper: #f8f5ea;
   --ink: #211e17;
   --quiet: #625e52;
-  --accent: #ae3015;
-  --wash: #ede9dc;
+  --press: #d03a1c;
+  --accent: #a62a12;
   --rule: #a5a092;
   --measure: 1100px;
 }
@@ -19,15 +19,21 @@
   --ink: #f8f3e5;
   --quiet: #c5beaa;
   --accent: #ff9074;
-  --wash: #343128;
   --rule: #777267;
 }
-body[data-md-color-scheme] {
+/* One ink per book, including its generated API pages. */
+body:has(.running.json) { --press: #234f9b; --accent: light-dark(#204888, #a5c7ff); }
+body:has(.running.msgpack) { --press: #116253; --accent: light-dark(#09594a, #80debf); }
+body:has(.running.postcard) { --press: #843451; --accent: light-dark(#81294c, #ffa1c4); }
+body[data-md-color-scheme], body.api {
+  --wash: color-mix(in srgb, var(--accent) 8%, var(--paper));
   --md-default-bg-color: var(--paper);
   --md-default-fg-color: var(--ink);
   --md-default-fg-color--light: var(--quiet);
   --md-primary-fg-color: var(--accent);
   --md-accent-fg-color: var(--accent);
+  --md-accent-fg-color--transparent: var(--wash);
+  --md-accent-bg-color: var(--paper);
   --md-typeset-a-color: var(--accent);
   --md-code-bg-color: var(--wash);
   --md-code-fg-color: var(--ink);
@@ -46,7 +52,6 @@ body, body.api {
 
 /* Each jacket is a full spread. Keep the four inks in sync with assets/logo.svg. */
 .cover {
-  --press: #d03a1c;
   --gutter: clamp(32px, 5.2vw, 90px);
   display: grid;
   grid-template-columns: 44% minmax(0, 1fr);
@@ -54,9 +59,6 @@ body, body.api {
   background: var(--paper);
   font-family: var(--serif);
 }
-.cover.json { --press: #234f9b; --accent: light-dark(#234f9b, #9fbfff); }
-.cover.msgpack { --press: #116253; --accent: light-dark(#116253, #81d6bc); }
-.cover.postcard { --press: #843451; --accent: light-dark(#843451, #ffa1c4); }
 .cover figure {
   margin: 0;
   display: flex;
@@ -109,6 +111,7 @@ body, body.api {
   letter-spacing: .13em;
 }
 .folio a:nth-child(2) { margin-left: auto; }
+.folio a:first-child, .running .wordmark { color: var(--accent); }
 .tone {
   display: grid;
   place-items: center;
@@ -271,39 +274,68 @@ body, body.api {
 }
 .md-typeset h2, .api h2 { font: bold 1.26em/1.25 var(--serif); letter-spacing: -.018em; margin: 1.65em 0 .4em; }
 .md-typeset h3 { font: bold 1.08em/1.35 var(--serif); }
+.md-typeset :is(h1,h2,h3,h4) .headerlink { color: var(--accent); }
 .md-typeset p { margin: .65em 0 1em; }
 .md-typeset :is(h1,h2,h3,h4), .api [id] { scroll-margin-top: 85px; }
 .md-typeset a, .api a { color: var(--accent); text-underline-offset: .16em; }
 .md-typeset a:hover, .api a:hover { text-decoration: underline; }
-.md-typeset code, .api code, .api pre {
-  font: normal .84em/1.5 var(--mono);
+/* Inline names stay with the prose. Examples use reversed type. */
+.md-typeset code, .api code {
+  font: .85em/1.45 var(--mono);
   color: var(--ink);
-  background: transparent;
-  padding: 0;
+  background: var(--wash);
+  padding: .08em .26em;
+  box-decoration-break: slice;
   border-radius: 0;
 }
+.md-typeset pre { color: inherit; margin: 0; }
 .md-typeset .highlight, .api pre.code {
-  margin-inline: 0;
-  border-block: 1px solid var(--rule);
-  padding: .8em 0;
+  --listing: color-mix(in srgb, var(--press) 12%, light-dark(#191916, #090908));
+  --ink: #fff9e9;
+  --quiet: #c6c0b3;
+  --md-code-hl-keyword-color: #ffb585;
+  --md-code-hl-name-color: var(--ink);
+  --md-code-hl-constant-color: #a5caff;
+  --md-code-hl-function-color: var(--md-code-hl-constant-color);
+  --md-code-hl-variable-color: var(--md-code-hl-constant-color);
+  --md-code-hl-string-color: #a0e2b5;
+  --md-code-hl-special-color: #f8afd6;
+  --md-code-hl-number-color: var(--md-code-hl-special-color);
+  --md-code-hl-comment-color: var(--quiet);
+  --md-code-hl-operator-color: var(--ink);
+  --md-code-hl-punctuation-color: var(--ink);
+  color: var(--ink);
+  background: var(--listing);
+  border-left: 3px solid var(--accent);
   border-radius: 0;
-  background: none;
+  margin: 1em 0;
+  padding: .95em 1.1em;
 }
-.md-typeset pre { margin: 0; }
-.md-typeset pre > code, .api pre.sig, .api pre.code {
+.md-typeset pre > code, .api pre.code, .api pre.sig, .api .decls > li > code {
+  font: clamp(14px, 1.33vw, 16px)/1.58 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: normal;
-  padding: 0;
-  font: clamp(13px, 1.42vw, 16px)/1.56 var(--mono);
-  background: transparent;
-  color: var(--ink);
 }
-.md-typeset pre > code { padding-right: 1.55rem; }
-.md-typeset .highlight .md-code__button { color: var(--quiet); background-color: var(--paper); top: 0; right: 0; }
-.md-typeset .highlight span { color: inherit; }
-.md-typeset .highlight :is(.k, .kn, .kd, .kr, .kc, .s, .s1, .s2, .mi, .mf, .se), .api :is(.kw, .prim, pre.code .num, pre.code .esc, pre.code .str) { color: var(--accent); }
-.md-typeset .highlight :is(.c,.c1,.cm), .api pre.code .com, .api .op { font-style: italic; color: var(--quiet); }
+.md-typeset pre > code { color: inherit; background: none; padding: 0 1.55rem 0 0; }
+.md-typeset .highlight .md-code__nav { top: 0; right: 0; padding: 0; background: var(--listing); }
+.md-typeset .highlight .md-code__button { color: var(--quiet); --md-default-fg-color: var(--ink); }
+.md-typeset .highlight .md-code__button:is(:hover, :focus-visible) { color: var(--ink); outline-color: currentColor; }
+.md-typeset .highlight :is(.k,.kn,.kd,.kr,.nb,.nf) { font-weight: 600; }
+.md-typeset .highlight .nd, .api pre.code :is(.num,.esc) { color: var(--md-code-hl-special-color); }
+.md-typeset .highlight :is(.c,.c1,.cm,.sd), .api pre.code .com { font-style: italic; color: var(--quiet); }
+.api pre.code .kw { color: var(--md-code-hl-keyword-color); }
+.api pre.code .str { color: var(--md-code-hl-string-color); }
+.api pre.sig, .api .decls > li > code {
+  display: block;
+  background: var(--wash);
+  padding: .55em .85em;
+  border-left: 3px solid var(--accent);
+}
+.api .kw { color: var(--accent); }
+.api :is(.prim,.typeref) { color: light-dark(#184a90, #a5caff); }
+.api .lit { color: light-dark(#82234e, #f8afd6); }
+.api .op { color: inherit; }
 .md-typeset table:not([class]), .api table {
   font: .9em/1.4 var(--serif);
   border: 0;
@@ -351,11 +383,11 @@ body.api {
 .api nav a { color: var(--ink); white-space: nowrap; text-decoration: none; }
 .api .running a:not(.wordmark) { font-style: italic; }
 .api h1 { margin-top: .6em; border-bottom: none; }
-.api :is(ul.decls > li, th, td) { border-color: var(--rule); }
+.api :is(th, td) { border-color: var(--rule); }
+.api ul.decls > li { border: 0; padding: .35em 0; }
 .api .name { color: var(--ink); }
 .api .moduledoc, .api :target { background: var(--wash); border-color: var(--accent); }
 .api .doc { margin-left: 0; }
-.api pre.code { padding-block: .8em; }
 @media (max-width: 700px) {
   .cover { display: flex; flex-direction: column; min-height: 100svh; }
   .cover figure { min-height: clamp(210px, 33svh, 380px); padding: 0; }
@@ -396,8 +428,9 @@ body.api {
   .on-page[open] { width: 100%; padding-block: .7em; }
   .md-typeset h1, .api h1 { font-size: 38px; }
   .md-typeset, .api .doc, .api .moduledoc { font-size: 17px; }
-  .md-typeset pre > code, .api pre.code, .api pre.sig { font-size: 13px; }
-  .md-typeset pre > code { padding-right: 1.2rem; }
+  .md-typeset pre > code, .api pre.code, .api pre.sig, .api .decls > li > code { font-size: 13px; }
+  .md-typeset .highlight, .api pre.code, .api pre.sig { padding: .8em; }
+  .md-typeset pre > code { padding-right: 1.15rem; }
   .md-typeset table:not([class]) { overflow-wrap: normal; }
   .md-typeset table:not([class]) :is(th,td) { min-width: 7em; }
   .md-typeset table:not([class]) code { overflow-wrap: anywhere; }

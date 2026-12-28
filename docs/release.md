@@ -24,7 +24,7 @@ in effect.
   has a codec, and constrain self-describing lookahead codecs on `D: KindReader`
   (`peekKind(d): ValueKind`). Local PAIR checks validate generated schemas; manual
   `serialize`/`deserialize` overloads remain the codec author's responsibility.
-- **Format author (`import sersir/protocol`).** Start with [a small reader](adapters.md).
+- **Format author (`import sersir/protocol`).** Start with [a small reader and writer](adapters.md).
   Implement `Serializer` /
   `Deserializer` with one static `recordMode` (`NamedLayout` + `NamedField`, or
   `PositionalLayout` + `PositionalField`), optional `nextMatchedField` via

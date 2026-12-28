@@ -72,8 +72,10 @@ proc stageApi(docs, html: string) {.raises.} =
     let dest = docs / "api" / rel
     createDir(path(parentDir(dest)))
     let root = "../".repeat(rel.count('/') + 1)
+    let volume = rel.split('/')[0].replace(".html", "").replace("sersir_", "")
     let nav = "<script src=\"" & root & "paper.js\"></script>" &
-      "<nav class=\"running\" aria-label=\"API\"><a class=\"wordmark\" href=\"" & root & "\">Sersir</a>" &
+      "<nav class=\"running " & volume & "\" aria-label=\"API\">" &
+      "<a class=\"wordmark\" href=\"" & root & "\">Sersir</a>" &
       "<a class=\"contents\" href=\"" & root & "reference/\">API</a>" &
       "<a href=\"" & root & "api/theindex.html\">Symbol index</a>" &
       "<button type=\"button\" class=\"tone\" aria-label=\"Switch color theme\"></button></nav>"
@@ -105,7 +107,8 @@ proc main() {.raises.} =
   createDir(path(docs))
   createDir(path(work / "overrides"))
   copyFile(path(src / "main.html"), path(work / "overrides/main.html"))
-  copyFile(path(src / "mkdocs.yml"), path(work / "mkdocs.yml"))
+  for name in ["mkdocs.yml", "fences.py"]:
+    copyFile(path(src / name), path(work / name))
   for asset in ["sersir.css", "paper.js"]:
     copyFile(path(src / asset), path(docs / asset))
   for name in ["index.md", "reference.md"]:
@@ -115,7 +118,7 @@ proc main() {.raises.} =
   stagePackage(docs, args[3], "msgpack")
   stagePackage(docs, args[4], "postcard")
   stageApi(docs, work / "html")
-  echo run("zensical build --strict", work)
+  echo run("env PYTHONPATH=. zensical build --strict", work)
   # Also ship Markdown so llms.txt clients can read the guides without parsing HTML.
   for file in walkDirRec(path(docs), relative = true, checkDir = true):
     let rel = $file
