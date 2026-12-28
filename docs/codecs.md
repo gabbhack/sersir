@@ -28,61 +28,47 @@ except SerdeFailure as failure:
 
 Output: `"A17"`
 
-For a change of units, use `via(int)`. The reader decodes an integer and
-calls `fromWire(seconds, Delay)`. The writer calls `toWire(delay, int)` and
-encodes the returned integer. The [retry policy](../examples/retry_policy.nim)
-checks the range before multiplying and rejects fractional seconds on write
-to avoid losing precision.
-
 ## 2. Define a pair of overloads
 
-For a distinct product code, give the type its own codec. Pass the adapter
-as `var` so every call advances the same cursor. The reader takes a
-`typedesc` to select the result type. Delegate to the string codec in both
-directions.
+A drawing program uses named color channels. Its JSON files store each
+color as an array of three integers. Delegate to `array[3, uint8]` so
+Sersir checks both the length and the range of each channel.
 
 ```nim
-import sersir, sersir_json
 import std/syncio
+import sersir, sersir_json
 
-type Sku* = distinct string
+type Color* = object
+  red*, green*, blue*: uint8
 
-proc checkCode(code: string) {.raises: SerdeFailure.} =
-  if code.len == 0:
-    reject(invalidValue, "empty product code")
+proc serialize*[S: Serializer](s: var S; color: Color) {.raises: SerdeFailure.} =
+  serialize(s, [color.red, color.green, color.blue])
 
-proc serialize*[S: Serializer](s: var S; sku: Sku) {.raises: SerdeFailure.} =
-  checkCode(string(sku))
-  serialize(s, string(sku))
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[Color]): Color
+    {.raises: SerdeFailure.} =
+  let rgb = deserialize(d, array[3, uint8])
+  Color(red: rgb[0], green: rgb[1], blue: rgb[2])
 
-proc deserialize*[D: Deserializer](d: var D; t: typedesc[Sku]): Sku {.raises: SerdeFailure.} =
-  let code = deserialize(d, string)
-  checkCode(code)
-  Sku(code)
+type Theme {.serde.} = object
+  accent: Color
 
-type Line {.serde.} = object
-  sku: Sku
-  count: int
-
-let input = """[{"sku":"P42","count":3}]"""
 try:
-  let lines = fromJson(input, seq[Line])
-  echo toJson(lines)
+  var theme = fromJson("""{"accent":[32,64,96]}""", Theme)
+  theme.accent.red = 255
+  echo toJson(theme)
 except SerdeFailure as failure:
   let error = diagnostic(failure)
-  echo error.path, " ", error.message
+  echo error.kind, " at ", error.path
 ```
 
-Output: `[{"sku":"P42","count":3}]`
+Output: `{"accent":[255,64,96]}`
 
-Change `"P42"` to `""`. The same program now prints
-`/0/sku empty product code`. The array supplies the index and the
-record supplies the key.
+Change `64` to `256` to get `outOfRange at /accent/1`. The generated
+`Theme` codec supplies the field name. The array codec supplies the index.
 
-The generated `Line` codec handles the key `sku` and calls the overload for
-`Sku`. The string codec consumes just the product code, leaving `count`
-for the next field. Calling `serialize(s, sku)` here would call the same
-overload recursively.
+Pass the adapter as `var` to advance the same cursor. The reader's
+`typedesc[Color]` selects the overload. Calling `serialize(s, color)`
+inside that overload would recurse.
 
 ## 3. Choose where the codec applies
 
@@ -90,25 +76,14 @@ overload recursively.
 |---|---|---|
 | An object with named fields | `{.serde.}` | [Order](../examples/orders.nim) |
 | A wrapper that travels as its single field | `{.serde(transparent).}` | [Order ID](../examples/orders.nim) |
-| A conversion to a type that already has a codec | `via(W)` | [Seconds and milliseconds](../examples/retry_policy.nim) |
+| A conversion to a type that already has a codec | [`via(W)`](conversions.md#convert-a-port-to-an-integer) | [Seconds and milliseconds](../examples/retry_policy.nim) |
 | A different codec for one field | `with(C)` | [A legacy yes/no flag](../examples/legacy_flag.nim) |
 | A reusable codec for your own type | `serialize` and `deserialize` overloads | [Booking windows](../examples/booking.nim) |
 
-- **A type.** Put the overloads beside the type and export them with `*`.
-  A module containing only manual codecs can import `sersir/core`. Import
-  `sersir` where you declare or use generated models. The overloads above
-  give `Sku` its codec without a marker or a registration call.
-- **A field.** In the [preferences example](../examples/legacy_flag.nim),
-  `paperInvoice {.with(YesNo).}: bool` uses strings while `emailAlerts`
-  stays a boolean. Declare `YesNo` as an empty object type and add a third
-  parameter `tag: typedesc[YesNo]` to both overloads. Sersir calls
-  `serialize(s, enabled, YesNo)` and `deserialize(d, bool, YesNo)`.
-- **A shared module.** Export the hooks and types used by the model. Re-export
-  a codec tag or wire type imported from another module. If `inventory.nim`
-  exports `Item`, a client can use `from inventory import Item` alongside
-  `import sersir, sersir_json`.
-  For a type owned by a dependency, attach a field codec or declare a local
-  wrapper. See [registration and visibility](models.md#registration-and-visibility).
+Put the overloads beside the type and export them with `*`. A standalone
+codec module can import `sersir/core`. Import `sersir` for generated
+models. For a type owned by a dependency, declare a local wrapper or
+[attach a codec to one field](annotations.md#hooks-and-explicit-codecs).
 
 ## 4. Compose values and report errors
 
@@ -122,11 +97,6 @@ When an end time precedes the start, the window codec calls `reject` inside
 `/Reserve/window/1`. Pass one unescaped key or index to `atPath`. Propagate
 nested failures so the caller receives the original path and kind.
 
-Catch `SerdeFailure` at the message boundary and use `diagnostic(failure)`.
-Branch on `kind`, show `path` and `message` to the caller, and discard the
-failed reader or writer. Reserve `fromJson`, `toJson`, `decode`, `encode`,
-`finishRead` and `finishWrite` for complete messages. A nested codec leaves
-the document open for its caller.
-
-See [validation order and conversions](conversions.md), [field hooks](annotations.md#hooks-and-explicit-codecs)
-and [how to write a format adapter](adapters.md).
+Leave [document finalization](architecture.md#document) and
+[error handling](limits.md#find-the-failing-field) to the caller.
+To change how all types are written, [implement a format adapter](adapters.md).

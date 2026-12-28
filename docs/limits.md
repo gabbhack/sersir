@@ -35,9 +35,9 @@ value. Indices start at zero. The root path is `""`. In a path segment,
 | `unsupportedValue` | The adapter cannot represent the value or perform the requested operation. |
 | `ioFailure` | The transport failed. |
 
-The [booking example](../examples/booking.nim) shows how a custom codec
-reports `/Reserve/window/1` with [`atPath`](codecs.md). Discard a failed
-reader or writer. Earlier stream callbacks and writes cannot be undone.
+Discard a failed reader or writer. Earlier stream callbacks and writes
+cannot be undone. In a custom codec, [add a path segment](codecs.md#4-compose-values-and-report-errors)
+when rejecting part of a value.
 
 ## Bound a decode
 
@@ -85,8 +85,8 @@ distinguish the limit from end of input.
 
 - `DecodeLimits()` and `DefaultDecodeLimits` set depth to 128 and leave
   the other settings at `high(int)`. The three adapters cap depth at 128.
-- For Sersir Postcard, start from `DefaultPostcardLimits` to retain its
-  `maxTotalItems` of 1,000,000. Passing `DecodeLimits()` removes that cap.
+- When reading Postcard, begin with `DefaultPostcardLimits` to keep
+  that adapter's total item budget.
 - Read limits apply to ordinary input, [views and borrowed documents](ownership.md)
   and streams. Budget separately for allocations, retained input and work
   in callbacks. Writers have their own format constraints.

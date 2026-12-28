@@ -13,6 +13,7 @@ Install an adapter with Pnak. Put `requires "https://github.com/gabbhack/sersir_
 ## Start here
 
 - [Installation and first model](https://gabbhack.github.io/sersir/guide/start.md)
+- [Architecture and the path of a value](https://gabbhack.github.io/sersir/guide/architecture.md)
 - [Field annotations](https://gabbhack.github.io/sersir/guide/annotations.md)
 - [Variants, generics and registration](https://gabbhack.github.io/sersir/guide/models.md)
 - [Write a codec](https://gabbhack.github.io/sersir/guide/codecs.md)

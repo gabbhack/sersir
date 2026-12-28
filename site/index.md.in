@@ -8,34 +8,6 @@ hide:
 
 <!-- cover -->
 
-Cache a GitHub issue as MessagePack and serve it as JSON.
-
-```nim
-import std/[opt, syncio]
-import sersir, sersir_json, sersir_msgpack
-
-type Ticket {.serde(renameAll(SnakeCase)).} = object
-  issueNumber {.aliases("number").}: int
-  title: string
-  queue {.defaultValue: "triage".}: string
-  closedAt {.omitNone.}: Opt[string]
-
-let reply = """{
-  "number": 42, "title": "Dark mode",
-  "state": "open", "closed_at": null
-}"""
-try:
-  let ticket = fromJson(reply, Ticket)
-  let cached = toMsgPack(ticket)
-  echo toJson(fromMsgPack(cached, Ticket))
-except SerdeFailure as failure:
-  echo diagnostic(failure).message
-```
-
-Output: `{"issue_number":42,"title":"Dark mode","queue":"triage"}`
-
-<!-- cover -->
-
 [Download the example](guide/examples/issue_cache.nim) and
 [try a closed issue](guide/start.md#try-the-cache).
 
@@ -56,7 +28,8 @@ Output: `{"issue_number":42,"title":"Dark mode","queue":"triage"}`
 
 ## Add a format
 
-[Build a reader and writer](guide/adapters.md) for a small text format.
+[Explore the architecture](guide/architecture.md) or
+[build a reader and writer](guide/adapters.md) for a small text format.
 Then check the [adapter contract](guide/design.md) and
 [test your implementation](guide/conformance.md).
 

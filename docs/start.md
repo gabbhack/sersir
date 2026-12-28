@@ -1,135 +1,77 @@
 # Get started
 
-Use a saved [GitHub issue](https://docs.github.com/en/rest/issues/issues#get-an-issue)
-to cache a ticket or build an [update request](https://docs.github.com/en/rest/issues/issues#update-an-issue).
-Both examples run offline.
+Pick the formats you need, then try the cache from the cover or
+read a list of issues. Both programs run offline.
 
 ## Install
 
-With [Nimony 0.6.5 and Pnak](compiler.md) on Linux x86-64, run the
-following in an empty directory. Both adapters share the same Sersir core.
+Set up [Nimony and Pnak](compiler.md). Create `app.nimble` in an empty
+directory. The issue cache uses JSON and MessagePack together. For a
+single format, keep just its line.
 
-```sh
-echo 'requires "https://github.com/gabbhack/sersir_json"' >> app.nimble
-echo 'requires "https://github.com/gabbhack/sersir_msgpack"' >> app.nimble
-pnak fetch
+```nimrod
+requires "https://github.com/gabbhack/sersir_json"
+requires "https://github.com/gabbhack/sersir_msgpack"
 ```
 
-For a JSON-only project, omit `sersir_msgpack`. If your module only
-declares models, depend on `sersir` directly.
+For the Postcard device examples, use this dependency instead.
 
-## Try the cache
+```nimrod
+requires "https://github.com/gabbhack/sersir_postcard"
+```
 
-Save [the cover example](../examples/issue_cache.nim) as `example.nim`.
+The adapters install their shared core. For a project that only declares
+models or implements its own format, use `requires "https://github.com/gabbhack/sersir"`.
+
+Save the program you want to run as `example.nim` in the same directory.
 
 ```sh
+pnak fetch
 nimony c -r example.nim
 ```
 
-Output: `{"issue_number":42,"title":"Dark mode","queue":"triage"}`
+## Try the cache
 
-The same `Ticket` type reads the GitHub response and the MessagePack
-cache. Try changing the input and run the program again.
+Download [issue_cache.nim](../examples/issue_cache.nim). Change one field
+in the saved [GitHub response](https://docs.github.com/en/rest/issues/issues#get-an-issue)
+and run it again.
 
-| Change in `reply` | What you get |
+| Change in `reply` | What to look for |
 | --- | --- |
-| Leave `"number": 42` as is | `aliases` reads `number` and `renameAll` writes `issue_number`. |
 | Add `"queue": "design"` | The supplied queue replaces the `"triage"` default. |
-| Replace `null` with `"2026-04-14T09:30:00Z"` | The output includes `closed_at`. `omitNone` skips a missing or null date. |
-| Add `"issue_number": 43` alongside `"number": 42` | The reader rejects two keys for the same field. |
+| Replace `null` with `"2026-04-14T09:30:00Z"` | The output includes `closed_at`. |
+| Add `"issue_number": 43` alongside `"number": 42` | The reader rejects two names for the same field. |
 
-See [field annotations](annotations.md) for the rules. Extra fields
-such as `state` are ignored by default.
+See [names and aliases](annotations.md#names) and
+[missing fields](annotations.md#presence-and-visibility) for the rules.
 
-## Rename an issue
+## Read a page of issues
 
-To update only the title, leave the other fields out of the model.
-Replace the contents of `example.nim` with this program.
+For a JSON-only project, read an array directly into `seq[Issue]`.
+Print the number of each open issue.
 
 ```nim
 import std/syncio
 import sersir, sersir_json
 
-type IssueTitle {.serde.} = object
-  title: string
+type Issue {.deserialize.} = object
+  number: int
+  state: string
 
-let data = """{
-  "number": 42, "title": "Fix search"
-}"""
+let page = """[
+  {"number":42, "state":"open", "title":"Fix search"},
+  {"number":43, "state":"closed"}
+]"""
 try:
-  var edit = fromJson(data, IssueTitle)
-  edit.title = "[Docs] " & edit.title
-  echo toJson(edit)
+  for issue in fromJson(page, seq[Issue]):
+    if issue.state == "open":
+      echo "#", issue.number
 except SerdeFailure as failure:
   echo diagnostic(failure).message
 ```
 
-Output: `{"title":"[Docs] Fix search"}`
+Output: `#42`
 
-```sh
-nimony c -r example.nim
-```
-
-Try replacing `"Fix search"` with `null`. A `string` field requires a
-string. [Error handling](limits.md) shows how to report which field failed.
-
-## Use different request and response types
-
-To build the URL as well, read `number` from the response. A separate
-`Update` type keeps the request body small. Save this version as
-[github_issue.nim](../examples/github_issue.nim).
-
-```nim
-import std/syncio
-import sersir, sersir_json
-
-type
-  Issue {.deserialize.} = object
-    number: int
-    title: string
-  Update {.serialize.} = object
-    title: string
-
-let reply = """{"number":42,"title":"Fix search","state":"open"}"""
-try:
-  let issue = fromJson(reply, Issue)
-  let body = toJson(Update(title: "[Docs] " & issue.title))
-  echo "PATCH /repos/octocat/Hello-World/issues/", issue.number
-  echo body
-except SerdeFailure as failure:
-  let err = diagnostic(failure)
-  panic err.path & ": " & err.message
-```
-
-```text
-PATCH /repos/octocat/Hello-World/issues/42
-{"title":"[Docs] Fix search"}
-```
-
-## Model defaults
-
-| What you want | What to declare |
-| --- | --- |
-| Read and write the same type | `{.serde.}` |
-| Read a response or write a request | `{.deserialize.}` or `{.serialize.}` |
-| Ignore extra keys in a named record | Declare only the fields you need. Use `denyUnknownFields` to reject extra keys. |
-| Accept a missing key | Use `omitNone` in a named record or [supply a default](annotations.md#presence-and-visibility). A bare `Opt[T]` accepts null and still requires the key. |
-| Handle an older name | [Declare an alias](annotations.md). Sending both keys fails as a duplicate. |
-
-Keep owned strings and [set limits](limits.md#bound-a-decode) for external input.
-Next, [read the issue author's login](models.md) from a nested object.
-
-## Change the format
-
-Choose the package for each project. A module that declares a model
-can import just `sersir`.
-
-| Package | Use it for | Read | Write |
-| --- | --- | --- | --- |
-| [sersir_json](https://github.com/gabbhack/sersir_json) | Web APIs, configuration files and streams | `fromJson` | `toJson` |
-| [sersir_msgpack](https://github.com/gabbhack/sersir_msgpack) | Named records, binary data and timestamps | `fromMsgPack` | `toMsgPack` |
-| [sersir_postcard](https://github.com/gabbhack/sersir_postcard) | Devices with a shared schema | `fromPostcard` | `toPostcard` |
-
-Postcard relies on field order and types. Both peers must agree on the
-record definition. [Version the schema](conformance.md#schema-driven-messages) outside
-the payload before changing its layout.
+[Read a nested author](models.md) or
+[prepare an update request](../examples/README.md#prepare-an-issue-update).
+For external input, [set decode limits](limits.md#bound-a-decode).

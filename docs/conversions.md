@@ -134,4 +134,4 @@ A transparent `Chain` wrapping `Opt[Chain]` needs a reader that consumes
 a presence flag to continue. JSON and MessagePack accept null but reject
 a non-null value with `unsupportedValue` because the same token would
 be read again. Sersir Postcard can read finite chains. See
-[option framing](design.md#structural-annotations).
+[option framing](design.md#recursive-options).

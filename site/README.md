@@ -29,8 +29,8 @@ open `nimcache/docs/api.html`. That step runs without Zensical.
 - Edit guides in the owning repository's `docs/`. Add pages to [the navigation](mkdocs.yml).
   Links to guides and examples stay local. Source links use the checkout's commit.
 - Add a runnable `examples/*.nim` file and list it in `examples/README.md`.
-  The build prints the sources in the order you link them and publishes
-  the original files.
+  The site publishes every file for download. Use `<!-- example: name.nim -->`
+  where the index should show a program in full.
   Run [the example tests](../CONTRIBUTING.md#verification) before sending a change.
 - Update the relevant [llms.txt](https://llmstxt.org/) index. The published
   [core index](../llms.txt) links to the adapters. Each adapter has its own
@@ -43,11 +43,12 @@ open `nimcache/docs/api.html`. That step runs without Zensical.
   for guides and API pages alike.
 - [The code formatter](fences.py) extends the Pygments lexers included with
   Zensical. Use `nim` for runnable Nimony examples and `nimrod` for fragments
-  such as manifest lines and deliberately rejected declarations.
-- In [the main contents](index.md.in) and each adapter's `docs/guide.md`,
-  enclose the opening sentence, executable example and expected output in
-  two `<!-- cover -->` comments on their own lines. The template places that
-  section on the cover. The example stays in the Markdown for offline readers.
+  such as the two paths on the [architecture map](../docs/architecture.md).
+  Use `json` for a complete JSON document.
+- Mark the opening sentence, program and output with two `<!-- cover -->`
+  comments in the [core README](../README.md) or the adapter’s `docs/guide.md`.
+  The build checks the core example against [issue_cache.nim](../examples/issue_cache.nim)
+  and inserts it at the matching marker in [the main contents](index.md.in).
 - Each book uses its repository's `assets/logo.svg`. Match the plate color
   in the stylesheet to the background of the corresponding SVG. The main
   cover embeds the tape so its CSS animation starts once per page load.

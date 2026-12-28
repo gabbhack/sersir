@@ -27,13 +27,15 @@ Output: `{"display_name":"Octocat"}`
 | Remove a wrapper or expose nested fields | [Transparent wrappers and flat records](#transparent-wrappers-and-flat-records) |
 | Reject or log extra keys | [Unknown keys](#unknown-keys) |
 | Change one field's representation | [Hooks and explicit codecs](#hooks-and-explicit-codecs) |
+| Validate a value or convert a type | [Validation and conversions](conversions.md) |
 | Identify a branch by its fields | [Untagged variants](#untagged) |
 
 ## Paired and directional declarations
 
-Put one marker on the original type. Group all type options inside it.
-Nimony 0.6.5 can drop custom type pragmas after the first. Field pragmas
-are independent, including inside the selected arm of a generic `when`.
+On the original declaration, put a single unqualified marker first and
+group the type options inside it. Nimony 0.6.5 can drop later custom type
+pragmas. Field pragmas are independent, including inside the selected
+arm of a generic `when`.
 
 | Marker | Use | Options |
 |---|---|---|
@@ -61,12 +63,8 @@ except SerdeFailure as failure:
 
 Output: `{"state":"closed"}`
 
-The predicate runs once per active field. If request and response rules
-differ, use separate types. A paired declaration rejects directional
-options and one-way children, even inside `seq[Child]`. Sersir checks the
-[paired schema](design.md#paired-schema-boundary) when you instantiate a
-codec. Test both directions for every adapter, especially with manual
-overloads whose behavior only your application can verify.
+The predicate runs once per active field. A paired declaration rejects
+directional options. See [the checks on nested types](design.md#paired-schema-boundary).
 
 ## Names
 
@@ -153,10 +151,8 @@ keeps the presence flags separate.
 
 ### Private fields
 
-Choose `skipPrivate` on the declaring type, `skipped` on a field or
-`included` to keep a private field in messages. Local private fields
-participate by default. See [registration and visibility](models.md#registration-and-visibility)
-for exported and nested models.
+A private model can use all of its fields locally. For an exported model,
+[choose a visibility policy](models.md#registration-and-visibility) on each declaring type.
 
 ## Transparent wrappers and flat records
 
@@ -249,11 +245,6 @@ The callback receives the key once. Return to skip its value or call
 `reject(unknownField, message)` to stop before reading it. The two
 policies are mutually exclusive. Skipped fields are known, even in strict
 mode. Repeating one gives `duplicateField` without calling the hook.
-
-## Validation and conversions
-
-Use [`validate(check)` or `via(W)`](conversions.md) to check a value or
-convert it through a supported type.
 
 ## Hooks and explicit codecs
 

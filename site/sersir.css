@@ -437,3 +437,78 @@ body.api {
   .md-typeset table:not([class]) code { overflow-wrap: anywhere; }
   .colophon { font-size: 14px; gap: 12px; }
 }
+
+/* Read the JSON path in either direction. Each cell links to its explanation. */
+.flow {
+  --read: light-dark(#204888, #a5c7ff);
+  --line: 1px solid color-mix(in srgb, var(--ink) 24%, var(--paper));
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-block: 2px solid var(--ink);
+  margin: 1.3em 0;
+}
+.flow > p, .flow > div > p {
+  margin: 0;
+  color: var(--accent);
+  font: 600 12px/1.5 var(--sans);
+  text-transform: uppercase;
+  letter-spacing: .1em;
+}
+.flow > p {
+  grid-column: 1/-1;
+  display: flex;
+  justify-content: space-between;
+  padding: .8em;
+}
+.flow > div {
+  position: relative;
+  padding: .65em .8em;
+  border-top: var(--line);
+}
+.flow > div:nth-of-type(odd):not(:first-of-type) { border-left: var(--line); }
+.flow > div:nth-of-type(odd) a, .flow strong + strong { color: var(--read); }
+.flow > div:is(:first-of-type, :last-of-type) {
+  grid-column: 1/-1;
+  display: grid;
+  grid-template-columns: 6em minmax(0, 1fr);
+  align-items: center;
+  background: var(--wash);
+}
+.flow > div:is(:first-of-type, :last-of-type) a {
+  font: 1rem var(--serif);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink);
+}
+.md-typeset .flow a { text-decoration: none; }
+.flow a::after { content: ""; position: absolute; inset: 0; z-index: 1; }
+.flow a:is(:hover, :focus-visible)::after { outline: 2px solid currentColor; outline-offset: -2px; }
+.flow .md-code__nav { display: none; }
+.md-typeset .flow .highlight {
+  --ink: inherit;
+  --quiet: inherit;
+  --md-code-hl-keyword-color: var(--accent);
+  --md-code-hl-name-color: var(--ink);
+  --md-code-hl-string-color: light-dark(#165d40, #98dfae);
+  --md-code-hl-special-color: light-dark(#88204a, #ffadd1);
+  --md-code-hl-constant-color: var(--read);
+  --md-code-hl-punctuation-color: var(--ink);
+  color: var(--ink);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.flow .highlight :is(.nt,.nb) { color: var(--read); }
+.flow .highlight .n:has(+ .p) { color: var(--read); }
+.flow .highlight pre > code { font: 15px/1.55 var(--mono); }
+@media (max-width: 720px) {
+  .flow > div { padding: .6em .35em; }
+  .flow > div:is(:first-of-type, :last-of-type) { grid-template-columns: 1fr; }
+  .flow .highlight pre > code { font-size: 13px; letter-spacing: -.035em; }
+  .flow > p, .flow > div > p { font-size: 11px; }
+  .flow .s { white-space: nowrap; }
+}
+@media (max-width: 360px) {
+  .flow .highlight pre > code { font-size: 12px; letter-spacing: -.05em; }
+}

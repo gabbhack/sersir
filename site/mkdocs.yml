@@ -26,6 +26,7 @@ extra_css:
 markdown_extensions:
   - toc:
       permalink: true
+  - md_in_html
   - tables
   - pymdownx.highlight
   - pymdownx.superfences:
@@ -44,6 +45,7 @@ nav:
   - Home: index.md
   - Guide:
     - Get started: guide/start.md
+    - Architecture: guide/architecture.md
     - Models and fields: guide/models.md
     - Write a codec: guide/codecs.md
     - Error handling: guide/limits.md

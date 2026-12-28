@@ -1,12 +1,7 @@
 ## Protocol 4 is the contract between model codecs and format adapters.
 ## Import `sersir/protocol` for the concepts, limits and diagnostics without
-## the model generator. Check the version when importing an adapter:
-##
-## ```nim
-## import sersir/protocol
-## when SersirProtocolVersion != 4:
-##   {.error: "This adapter requires Sersir Protocol 4".}
-## ```
+## the model generator. Each adapter should check `SersirProtocolVersion`
+## at compile time before using these declarations.
 ##
 ## Every adapter declares exactly one static record mode via `recordMode`:
 ## `NamedLayout` (with `nextField -> NamedField`) or `PositionalLayout`
