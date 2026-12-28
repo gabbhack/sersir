@@ -118,7 +118,8 @@ proc main() {.raises.} =
   stagePackage(docs, args[3], "msgpack")
   stagePackage(docs, args[4], "postcard")
   stageApi(docs, work / "html")
-  echo run("env PYTHONPATH=. zensical build --strict", work)
+  # Run beside fences.py so the Markdown formatter is importable.
+  echo run("python3 -m zensical build --strict", work)
   # Also ship Markdown so llms.txt clients can read the guides without parsing HTML.
   for file in walkDirRec(path(docs), relative = true, checkDir = true):
     let rel = $file
