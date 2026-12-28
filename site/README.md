@@ -49,9 +49,10 @@ open `nimcache/docs/api.html`. That step runs without Zensical.
   two `<!-- cover -->` comments on their own lines. The template places that
   section on the cover. The example stays in the Markdown for offline readers.
 - Each book uses its repository's `assets/logo.svg`. Match the plate color
-  in the stylesheet to the background of the corresponding SVG. Only the main
-  cover requests `logo.svg#read` for one pass along the tape. Readers who
-  prefer reduced motion get the same static image as the README.
+  in the stylesheet to the background of the corresponding SVG. The main
+  cover embeds the tape so its CSS animation starts once per page load.
+  Reload the page with a warm cache to check playback. With reduced motion
+  enabled, the cover stays still.
 
 ## Publish
 

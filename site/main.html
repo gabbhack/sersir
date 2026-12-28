@@ -60,16 +60,17 @@
   <script src="{{ base_url }}/paper.js"></script>
   {% if cover %}
     <section class="cover {{ volume }}" id="cover" aria-label="{{ name }} handbook">
-      <picture class="plate">
-        {% if not home %}
-          <source media="(prefers-reduced-motion: no-preference)" srcset="{{ base_url }}/guide/logo.svg#read">
+      <div class="plate">
+        {% if home %}
+          <img width="650" height="650" src="{{ base_url }}/{{ volume }}/logo.svg" alt="Punched paper tape folded into an S">
+        {% else %}
+          {% include "tape.html" %}
         {% endif %}
-        <img width="650" height="650" src="{{ base_url }}/{{ volume }}/logo.svg" alt="Punched paper tape folded into an S">
-      </picture>
+      </div>
       <div class="title-page">
         <div class="folio">
           <a href="{{ base_url }}/#contents">{{ 'Sersir' if home else 'User guide' }}</a>
-          <a href="{{ base_url }}/guide/release/">1.0.0-rc.1</a>
+          <a href="{{ config.repo_url }}/blob/main/CHANGELOG.md">1.0.0-rc.1</a>
           <button type="button" class="tone" aria-label="Switch color theme"></button>
         </div>
         <div class="mast">
