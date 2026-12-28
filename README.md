@@ -3,7 +3,7 @@
 Sersir is a serialization library for [Nimony](https://github.com/nim-lang/nimony).
 Define a model once and read or write it in three formats without building an intermediate tree.
 
-**[1.0.0-rc](sersir.nimble)** · [MIT](LICENSE) · [Compatibility](docs/release.md) · [Compiler support](docs/compiler.md)
+**[1.0.0-rc.1](sersir.nimble)** · [MIT](LICENSE) · [Compatibility](docs/release.md) · [Compiler support](docs/compiler.md)
 
 | Adapter | Best for | Fields |
 |---|---|---|

@@ -2,10 +2,10 @@
 # Shared entry point; use the checked-out core, not a package installed globally.
 set -euo pipefail
 export SERSIR=$(cd "$(dirname "$0")/.." && pwd)
-bench_check() {
+bench_check() (
   local pkg=$1 tmp
   tmp=$(mktemp -d)
-  trap 'rm -rf "$tmp"' RETURN
+  trap 'rm -rf "$tmp"' EXIT
   local name=""
   if [[ -f "$pkg/sersir.nimble" ]]; then name=sersir
   elif [[ -f "$pkg/sersir_json.nimble" ]]; then name=sersir_json
@@ -50,11 +50,12 @@ bench_check() {
       ;;
   esac
   echo "bench-check OK: $name"
-}
+)
 
 case ${1:-} in
   test)
     cd "${2:-$SERSIR}"
+    if [[ -f sersir.nimble ]]; then export SERSIR=$PWD; fi
     "$SERSIR/tools/format.sh" --check "$PWD"
     # Each suite runs check, C and native in debug/release, then negative cases.
     tests/check.sh
@@ -106,6 +107,7 @@ case ${1:-} in
     (cd "$tmp/src" && "${NIMONY:-nimony}" --silentMake doc --path:. --nimcache:../cache --outdir:../html api.nim)
     test -s "$tmp/html/theindex.html"
     grep -q 'class="moduledoc"' "$tmp/html/sersir.html"
+    grep -q 'class="moduledoc"' "$tmp/html/sersir/plugin/markers.html"
     for module in binary borrow codecs conformance core derive errors keys maps numbers plugin/markers protocol series; do
       grep -q 'class="doc"' "$tmp/html/sersir/$module.html" || { echo "Missing API docs: $module" >&2; exit 1; }
     done

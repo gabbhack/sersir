@@ -2,6 +2,7 @@
 ## Strictly separates exact candidate verification from 4-main observation and
 ## `latest` compiler checks. Never mutates repository manifests.
 import std/[cmdline, envvars, os, osproc, strutils, syncio, tables]
+import releasepins
 from std/dirs import createDir, removeDir, walkDir
 from std/paths import path, `$`
 
@@ -17,12 +18,6 @@ func shell(args: openArray[string]): string =
   for a in args:
     if result.len > 0: result.add ' '
     result.add quoteShellPosix(a)
-
-func isHex(s: string; width: int): bool =
-  if s.len != width: return false
-  for c in s:
-    if c notin {'0'..'9', 'a'..'f'}: return false
-  result = true
 
 var
   problem {.threadvar.}: string
@@ -59,8 +54,8 @@ proc pinnedNimonySha(core: string): string {.raises.} =
     let s = line.strip()
     if s.startsWith("pinned) revision="):
       let tail = s["pinned) revision=".len .. ^1]
-      if tail.len >= 40 and isHex(tail[0 .. 39], 40):
-        return tail[0 .. 39]
+      let parts = tail.splitWhitespace()
+      if parts.len > 0 and isSha(parts[0]): return parts[0]
   result = ""
 
 proc protocolVersionOf(core: string): string {.raises.} =
@@ -98,30 +93,6 @@ proc adapterProtocolOf(repo: string; err: var string): string {.raises.} =
         else: break
       if digits.len > 0: return digits
   err = "missing SersirProtocolVersion check in " & boundary
-  result = ""
-
-proc extractWorkflowRef(ymlPath, repoSlug: string): string {.raises.} =
-  let text = readFile(ymlPath)
-  var found = false
-  for line in text.splitLines():
-    let s = line.strip()
-    if s == "repository: " & repoSlug:
-      found = true
-      continue
-    if found and s.startsWith("ref: "):
-      let tail = s["ref: ".len .. ^1].strip()
-      if tail.len >= 40 and isHex(tail[0 .. 39], 40):
-        return tail[0 .. 39]
-  result = ""
-
-proc extractNimbleCoreSha(nimblePath: string): string {.raises.} =
-  let text = readFile(nimblePath)
-  const Needle = "sersir#"
-  for line in text.splitLines():
-    let pos = line.find(Needle)
-    if pos >= 0 and pos + Needle.len + 40 <= line.len:
-      let sha = line[pos + Needle.len ..< pos + Needle.len + 40]
-      if isHex(sha, 40): return sha
   result = ""
 
 proc requireCleanRepo(name, repo: string; err: var string): bool {.raises.} =
@@ -231,6 +202,9 @@ proc checkManifest(manifest, core, json, mp, pc: string; checkManifests, checkCo
     return false
 
   let actualNim = pinnedNimonySha(core)
+  if not isSha(actualNim):
+    err = "candidate: invalid compiler pin in tools/nimony.sh"
+    return false
   if not checkShaMatch("nimony(tools/nimony.sh)", nimSha, actualNim, err): return false
 
   let actualProto = protocolVersionOf(core)
@@ -259,8 +233,11 @@ proc checkManifest(manifest, core, json, mp, pc: string; checkManifests, checkCo
   # Acyclic release pin verification:
   # - Stage A (--check-manifests): all 3 adapters (*.nimble & ci.yml) pin expected core SHA.
   # - Stage B (--check-core-ci): sersir/.github/workflows/ci.yml pins the 3 adapter SHAs.
-  if checkManifests:
-    let expectedCorePin = if sersirCoreSha.len > 0: sersirCoreSha else: sersirSha
+  let expectedCorePin = if sersirCoreSha.len > 0: sersirCoreSha else: sersirSha
+  if checkManifests or checkCoreCi:
+    if not isSha(expectedCorePin):
+      err = "candidate: invalid core pin: " & expectedCorePin
+      return false
     if expectedCorePin != sersirSha:
       let (_, ancCode) = gitTry(core, ["merge-base", "--is-ancestor", expectedCorePin, sersirSha])
       if ancCode != 0:
@@ -272,6 +249,11 @@ proc checkManifest(manifest, core, json, mp, pc: string; checkManifests, checkCo
         err = "candidate: core CI bump changed non-CI files (" & changedFiles & ") between " &
           expectedCorePin & " and " & sersirSha
         return false
+      let (before, code) = gitTry(core, ["show", expectedCorePin & ":.github/workflows/ci.yml"])
+      if code != 0 or not onlyAdapterPinsChanged(before, readFile(core / ".github/workflows/ci.yml")):
+        err = "candidate: only adapter refs may change in the core CI bump"
+        return false
+  if checkManifests:
     for pair in [("sersir_json", json), ("sersir_msgpack", mp), ("sersir_postcard", pc)]:
       let (name, repo) = pair
       if not checkShaMatch(name & "/ci.yml->sersir", expectedCorePin,
@@ -294,32 +276,6 @@ proc checkManifest(manifest, core, json, mp, pc: string; checkManifests, checkCo
     echo "candidate OK: protocol=", protoVer, " nimony=", nimSha, " sersir=", sersirSha,
       " json=", jsonSha, " msgpack=", mpSha, " postcard=", pcSha
   result = true
-
-proc replaceNimblePin(path, newSha: string) {.raises.} =
-  let text = readFile(path)
-  let oldSha = extractNimbleCoreSha(path)
-  if oldSha.len == 40:
-    writeFile(path, text.replace("sersir#" & oldSha, "sersir#" & newSha))
-
-proc replaceWorkflowRef(path, repoSlug, newSha: string) {.raises.} =
-  let lines = readFile(path).splitLines()
-  var outLines: seq[string] = @[]
-  var found = false
-  for line in lines:
-    if found:
-      let s = line.strip()
-      if s.startsWith("ref: "):
-        let prefixLen = line.find("ref: ") + 5
-        let tail = line[prefixLen .. ^1]
-        if tail.len >= 40 and isHex(tail[0 .. 39], 40):
-          outLines.add line[0 ..< prefixLen] & newSha & tail[40 .. ^1]
-          found = false
-          continue
-      found = false
-    if line.strip() == "repository: " & repoSlug:
-      found = true
-    outLines.add line
-  writeFile(path, outLines.join("\n"))
 
 proc cmdSelftest(core, json, mp, pc: string) {.raises.} =
   let tmp = mkTempDir()
@@ -370,12 +326,25 @@ proc cmdSelftest(core, json, mp, pc: string) {.raises.} =
     if code != 0: fail("selftest clone failed: " & outStr)
 
   let mcSha = gitOut(mCore, ["rev-parse", "HEAD"])
+  let fixture = tmp / "test.nimble"
+  const Req = "requires \"https://github.com/gabbhack/sersir#"
+  let pinned = Req & mcSha & "\"\n"
+  writeFile(fixture, "# " & pinned & Req & "main\"\n")
+  if extractNimbleCoreSha(fixture) != "" or not replaceNimblePin(fixture, mcSha) or
+      readFile(fixture) != "# " & pinned & pinned:
+    fail("selftest FAIL: expected to rewrite only the active #main dependency")
+  writeFile(fixture, pinned & pinned)
+  if extractNimbleCoreSha(fixture) != "": fail("selftest FAIL: duplicate dependency accepted")
+  writeFile(fixture, Req & mcSha & "a\"\n")
+  if extractNimbleCoreSha(fixture) != "": fail("selftest FAIL: overlong dependency pin accepted")
+  writeFile(fixture, "repository: gabbhack/sersir\nref: " & mcSha & "a\n")
+  if extractWorkflowRef(fixture, "gabbhack/sersir") != "": fail("selftest FAIL: overlong workflow ref accepted")
   for pair in [(mJson, "sersir_json"), (mMp, "sersir_msgpack"), (mPc, "sersir_postcard")]:
     let (dir, pkg) = pair
-    replaceNimblePin(dir / (pkg & ".nimble"), mcSha)
+    if not replaceNimblePin(dir / (pkg & ".nimble"), mcSha): fail("selftest: cannot pin " & pkg)
     replaceWorkflowRef(dir / ".github/workflows/ci.yml", "gabbhack/sersir", mcSha)
     discard gitOut(dir, ["add", pkg & ".nimble", ".github/workflows/ci.yml"])
-    discard gitOut(dir, ["commit", "-q", "-m", "Update core pins for S16 verification"])
+    discard gitOut(dir, ["commit", "--allow-empty", "-q", "-m", "Update core pins for S16 verification"])
 
   if not writeManifest("candidate", tmp / "stageA.env", mCore, mJson, mMp, mPc, "", err): fail(err)
   if not checkManifest(tmp / "stageA.env", mCore, mJson, mMp, mPc, true, false, "", err): fail(err)
@@ -385,7 +354,7 @@ proc cmdSelftest(core, json, mp, pc: string) {.raises.} =
   let mJsonDrift = tmp / "m_json_drift"
   discard execCmdEx(shell(["git", "clone", "-q", mJson, mJsonDrift]))
   const FakeCoreSha = "1111111111111111111111111111111111111111"
-  replaceNimblePin(mJsonDrift / "sersir_json.nimble", FakeCoreSha)
+  if not replaceNimblePin(mJsonDrift / "sersir_json.nimble", FakeCoreSha): fail("selftest: cannot drift JSON")
   discard gitOut(mJsonDrift, ["add", "sersir_json.nimble"])
   discard gitOut(mJsonDrift, ["commit", "-q", "-m", "Drift nimble core pin for S16 verification"])
   if not writeManifest("candidate", tmp / "stageA_drift.env", mCore, mJsonDrift, mMp, mPc, "", err): fail(err)
@@ -401,9 +370,12 @@ proc cmdSelftest(core, json, mp, pc: string) {.raises.} =
   let mmSha = gitOut(mMp, ["rev-parse", "HEAD"])
   let mpSha = gitOut(mPc, ["rev-parse", "HEAD"])
   let coreCi = mCore / ".github/workflows/ci.yml"
+  let before = readFile(coreCi)
   replaceWorkflowRef(coreCi, "gabbhack/sersir_json", mjSha)
   replaceWorkflowRef(coreCi, "gabbhack/sersir_msgpack", mmSha)
   replaceWorkflowRef(coreCi, "gabbhack/sersir_postcard", mpSha)
+  if onlyAdapterPinsChanged(before, readFile(coreCi) & "# another change\n"):
+    fail("selftest FAIL: accepted unrelated workflow edits in the pin bump")
   discard gitOut(mCore, ["add", ".github/workflows/ci.yml"])
   discard gitOut(mCore, ["commit", "-q", "-m", "Update adapter pins in ci.yml for S16 verification"])
   if not writeManifest("candidate", tmp / "stageB.env", mCore, mJson, mMp, mPc, "", err): fail(err)

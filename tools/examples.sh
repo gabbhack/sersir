@@ -33,9 +33,15 @@ while IFS= read -r -d '' doc; do
   ' "$doc" > "$work/lines"
   while read -r line; do
     example="$dir/example$line"
-    if [[ $PWD == "$core" && $# == 0 ]] && grep -q 'import sersir, sersir_json' "$example.nim"; then
-      echo "$doc:$line: JSON example belongs to integration (--json PATH)"
-      continue
+    if [[ $PWD == "$core" ]]; then
+      if grep -q 'import sersir, sersir_json' "$example.nim"; then
+        if [[ $# == 0 ]]; then
+          echo "$doc:$line: JSON example belongs to integration (--json PATH)"
+          continue
+        fi
+      elif [[ $# != 0 ]]; then
+        continue
+      fi
     fi
     echo "$doc:$line"
     for backend in c n; do
