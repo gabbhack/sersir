@@ -3,57 +3,35 @@
 import sersir, sersir_json, sersir_msgpack
 from packed import reader, PackedWriter, fromPackedBorrowed
 
-# The same checks and bytes in all three arms. Value isolates flatten;
+when SersirProtocolVersion != 4:
+  {.error: "The memory benchmarks require Sersir Protocol 4".}
+
+# All layouts use identical inputs. Value isolates flatten.
 # Flat adds a transparent ID; the recursive model composes both at depth.
 when defined(sersirLayouts):
-  when SersirProtocolVersion >= 4:
-    type
-      Box[T] {.serde(transparent).} = object
-        inner: T
-      Key[T] {.flattenable.} = object
-        id: T
-      Value {.serde.} = object
-        key {.flatten.}: Key[int]
-        ok: bool
-      Flat {.serde.} = ref object
-        key {.flatten.}: Key[Box[int]]
-        ok: bool
-      Head {.flattenable.} = object
-        key {.flatten.}: Key[int]
-        label: Box[string]
-      Node {.serde.} = ref object
-        head {.flatten.}: Head
-        kids: seq[Node]
-        ok: bool
-      Pair[T, B] {.flattenable.} = object
-        t: Box[T]
-        b: B
-      Packet[T, B] {.serde.} = object
-        pair {.flatten.}: Pair[T, B]
-  else:
-    type
-      Box[T] {.serde(transparent).} = object
-        inner: T
-      Key[T] = object
-        id: T
-      Value {.serde.} = object
-        key {.flatten.}: Key[int]
-        ok: bool
-      Flat {.serde.} = ref object
-        key {.flatten.}: Key[Box[int]]
-        ok: bool
-      Head = object
-        key {.flatten.}: Key[int]
-        label: Box[string]
-      Node {.serde.} = ref object
-        head {.flatten.}: Head
-        kids: seq[Node]
-        ok: bool
-      Pair[T, B] = object
-        t: Box[T]
-        b: B
-      Packet[T, B] {.serde.} = object
-        pair {.flatten.}: Pair[T, B]
+  type
+    Box[T] {.serde(transparent).} = object
+      inner: T
+    Key[T] {.flattenable.} = object
+      id: T
+    Value {.serde.} = object
+      key {.flatten.}: Key[int]
+      ok: bool
+    Flat {.serde.} = ref object
+      key {.flatten.}: Key[Box[int]]
+      ok: bool
+    Head {.flattenable.} = object
+      key {.flatten.}: Key[int]
+      label: Box[string]
+    Node {.serde.} = ref object
+      head {.flatten.}: Head
+      kids: seq[Node]
+      ok: bool
+    Pair[T, B] {.flattenable.} = object
+      t: Box[T]
+      b: B
+    Packet[T, B] {.serde.} = object
+      pair {.flatten.}: Pair[T, B]
   template id(x: Value): int = x.key.id
   template id(x: Flat): int = x.key.id.inner
   template id(x: Node): int = x.head.key.id
@@ -158,48 +136,25 @@ proc checkWire[T](actual, expected: openArray[T]): int {.untyped.} =
   if actual.len != expected.len or cmpMem(addr actual[0], addr expected[0], actual.len) != 0: panic "wrong bytes"
   result = actual.len + ord(actual[0]) + ord(actual[actual.len - 1])
 
-# Only the invocation differs between revisions. Keep the same oracles in
-# the timed loop, including address checks and the failure diagnostic.
-when SersirProtocolVersion == 1:
-  proc unpack[T](wire: openArray[byte]; t: typedesc[T]): Result[T, SerdeError] {.untyped.} =
-    var d = reader(wire)
-    result = decode(d, T)
+proc unpack[T](wire: openArray[byte]; t: typedesc[T]): T {.untyped, raises: SerdeFailure.} =
+  var d = reader(wire)
+  result = decode(d, T)
 
-  proc pack[T](x: T): Result[seq[byte], SerdeError] {.untyped.} =
-    var w = default(PackedWriter)
-    result = encode(w, x)
+proc pack[T](x: T): seq[byte] {.untyped, raises: SerdeFailure.} =
+  var w = default(PackedWriter)
+  result = encode(w, x)
 
-  template checked(name, call, body: untyped) {.untyped.} =
-    case call
-    of Ok(v):
-      template name: untyped = v
-      body
-    of Err(e): panic e.message
+template checked(name, call, body: untyped) {.untyped.} =
+  try:
+    let name = call
+    body
+  except SerdeFailure as e: panic diagnostic(e).message
 
-  template rejected(call, kind: untyped): int {.untyped.} =
-    case call
-    of Ok(v): panic "expected failure"
-    of Err(e): checkError(e, kind, badPath)
-else:
-  proc unpack[T](wire: openArray[byte]; t: typedesc[T]): T {.untyped, raises: SerdeFailure.} =
-    var d = reader(wire)
-    result = decode(d, T)
-
-  proc pack[T](x: T): seq[byte] {.untyped, raises: SerdeFailure.} =
-    var w = default(PackedWriter)
-    result = encode(w, x)
-
-  template checked(name, call, body: untyped) {.untyped.} =
-    try:
-      let name = call
-      body
-    except SerdeFailure as e: panic diagnostic(e).message
-
-  template rejected(call, kind: untyped): int {.untyped.} =
-    try:
-      discard call
-      panic "expected failure"
-    except SerdeFailure as e: checkError(diagnostic(e), kind, badPath)
+template rejected(call, kind: untyped): int {.untyped.} =
+  try:
+    discard call
+    panic "expected failure"
+  except SerdeFailure as e: checkError(diagnostic(e), kind, badPath)
 
 proc coreValue*(): int =
   checked(x, unpack(flatCore, Value)): result = checkFlat(x.id, x.ok)

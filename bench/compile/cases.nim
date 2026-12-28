@@ -24,12 +24,11 @@ func imports(name: string): string =
   for fmt in formats(name): result.add ", sersir_" & fmt.toLowerAscii()
   result.add "\n"
 
-proc project*(name: string; exceptions = true; layouts = false; flattenable = true): Project {.raises.} =
+proc project*(name: string; layouts = false): Project {.raises.} =
   result = Project(domain: readFile(here() / "domain.nim"), app: "import std/syncio, domain\n")
   if layouts:
-    let contactDecl = if flattenable: "  Contact* {.flattenable.} = object" else: "  Contact* = object"
     result.domain = result.domain.replace("  Customer* {.serde.} = object\n    id*: int",
-        contactDecl).replace(
+      "  Contact* {.flattenable.} = object").replace(
       "    address*: Address", "\n  Id* {.serde(transparent).} = object\n    value*: int\n" &
       "  Customer* {.serde.} = object\n    id*: Id\n    contact* {.flatten.}: Contact\n    address*: Address")
   if name in ["plain", "tiny", "parser", "core"]:
@@ -52,12 +51,8 @@ echo page.items.len
 """
   var calls = ""
   for fmt in formats(name):
-    if exceptions:
-      calls.add "try:\n  let wire = to" & fmt & "(page)\n  let p = from" & fmt & "(wire, Page[Order])\n" &
-        "  echo wire.len, \":\", p.items[0].items[0].units\nexcept SerdeFailure as e: echo diagnostic(e).message\n"
-    else:
-      calls.add "case to" & fmt & "(page)\nof Ok(wire):\n  case from" & fmt & "(wire, Page[Order])\n" &
-        "  of Ok(p): echo wire.len, \":\", p.items[0].items[0].units\n  of Err(e): echo e.message\nof Err(e): echo e.message\n"
+    calls.add "try:\n  let wire = to" & fmt & "(page)\n  let p = from" & fmt & "(wire, Page[Order])\n" &
+      "  echo wire.len, \":\", p.items[0].items[0].units\nexcept SerdeFailure as e: echo diagnostic(e).message\n"
   if name in ["local", "split"]:
     let wrapper = "proc exchange*(page: Page[Order]) =\n" & calls.strip().indent(2) & "\n"
     if name == "split":

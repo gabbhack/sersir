@@ -8,7 +8,7 @@ type Options* = object
 const
   Roots = "sersir sersir-json sersir-msgpack "
   Refs = Roots & "base-ref core-ref json-ref msgpack-ref base-json-ref base-msgpack-ref "
-  Switches = "paired cc-o0 compare-allocations check-only layouts flattenable"
+  Switches = "paired cc-o0 compare-allocations check-only layouts"
   Lists = "cases backends fixtures managers phase case cols models"
 
 proc parse*(args: Strings): Options {.raises.} =
@@ -35,7 +35,7 @@ proc parse*(args: Strings): Options {.raises.} =
     allowed = Roots
     limit = 0
   of "variants":
-    allowed = Refs & "models backends jobs reps flattenable"
+    allowed = Refs & "models backends jobs reps"
     limit = 1
   of "test": limit = 0
   else: fail("Unknown study command: " & result.action)

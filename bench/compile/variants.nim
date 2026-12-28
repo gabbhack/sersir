@@ -1,6 +1,5 @@
-## S11 variant-cost benchmark harness (A28, A84).
 ## Measures Row/Part constructor counts, NIF sizes, compile time, peak RSS and
-## binary size across the five mixed models from §15 (10+0, 9+1, 8+2, 5+5, 0+10).
+## binary size across the five mixed models (10+0, 9+1, 8+2, 5+5, 0+10).
 import common, host, metrics, options, reports
 import ../../src/sersir/plugin/cost
 import std/osproc
@@ -39,12 +38,11 @@ proc parseModelSpec*(spec: string): ModelSpec {.raises.} =
   let m = counter(right)
   result = ModelSpec(label: spec, rootCases: k, partCount: m, plainParts: plain)
 
-func generateVariantModel*(spec: ModelSpec; flattenable = false): tuple[header, code: string] =
+func generateVariantModel*(spec: ModelSpec): tuple[header, code: string] =
   let header = "import std/syncio, sersir, sersir_json\n"
   var body = "type\n"
-  let partPragma = if flattenable: " {.serde(flattenable).}" else: ""
   for i in 0 ..< spec.partCount:
-    body.add "  Part" & $i & partPragma & " = object\n"
+    body.add "  Part" & $i & " {.serde(flattenable).} = object\n"
     if spec.plainParts:
       body.add "    pv" & $i & ": int\n"
     else:
@@ -170,7 +168,6 @@ proc variants*(cfg: Options) {.raises.} =
   let backends = cfg.subset("backends", @["check", "c", "n"])
   let jobs = cfg.count("jobs", 4)
   let reps = cfg.count("reps", 3)
-  let flattenable = cfg.flag("flattenable")
   let exe = compiler()
   let versions = cfg.versions()
   let pins = versions["single"]
@@ -190,7 +187,6 @@ proc variants*(cfg: Options) {.raises.} =
   meta["backends"] = strings(backends)
   meta["jobs"] = $jobs
   meta["reps"] = $reps
-  meta["flattenable"] = $flattenable
   writeFile(outDir / "meta.json", objectText(meta) & "\n")
 
   # Prime stdlib + plugin build once per backend with an import-only seed.
@@ -213,7 +209,7 @@ proc variants*(cfg: Options) {.raises.} =
     for backend in backends:
       for spec in specs:
         let target = targetFor(spec)
-        let generated = generateVariantModel(spec, flattenable)
+        let generated = generateVariantModel(spec)
         for phase in ["cold", "warm"]:
           let logName = [$rep, backend, spec.label, phase].join("-")
           if phase == "cold":

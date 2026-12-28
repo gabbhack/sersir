@@ -5,7 +5,7 @@ const Usage = """Usage: bench/compile/study.sh COMMAND [arguments] [options]
   runtime OUT                        Alternate two revisions of --fixtures
   memory OUT                         Compare --managers; use --check-only for preflight
   gcc-probe                          Profile generated C code
-  variants OUT                       Measure Row/Part constructors and variant build costs (§15)
+  variants OUT                       Measure Row/Part constructors and variant build costs
   summary DIR...                     Summarize builds by --phase, --case and --cols
   compare BEFORE AFTER               Compare build samples (--column ms)
   compare DIR                        Compare a paired runtime run

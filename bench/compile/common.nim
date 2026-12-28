@@ -9,8 +9,6 @@ type
 const
   Revision* = "e5cbbd7794d574cfa4be22057ba1f9c851d80b74"
   Repos* = ["sersir", "sersir_json", "sersir_msgpack"]
-  Pins* = ["04bd9c8718e2cd415cfd23434e9f70331131fe33", "dee690a24fd93d781e7d66ad1a7637ca4a903ec2",
-    "10e800b4807b3c09a75a87f027ece8dbb9b6b243"]
 
 var problem* {.threadvar.}: string
 
