@@ -73,6 +73,5 @@ nav:
     - API reference: reference.md
     - Protocol 4: guide/design.md
     - Adapter conformance: guide/conformance.md
-    - Compatibility: guide/release.md
     - Compiler support: guide/compiler.md
   - llms.txt: llms.txt

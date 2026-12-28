@@ -8,32 +8,36 @@ hide:
 
 <!-- cover -->
 
-Change only the title of a GitHub issue.
+Cache a GitHub issue as MessagePack and serve it as JSON.
 
 ```nim
-import std/syncio
-import sersir, sersir_json
+import std/[opt, syncio]
+import sersir, sersir_json, sersir_msgpack
 
-type IssueTitle {.serde.} = object
+type Ticket {.serde(renameAll(SnakeCase)).} = object
+  issueNumber {.aliases("number").}: int
   title: string
+  queue {.defaultValue: "triage".}: string
+  closedAt {.omitNone.}: Opt[string]
 
-let data = """{
-  "number": 42, "title": "Fix search"
+let reply = """{
+  "number": 42, "title": "Dark mode",
+  "state": "open", "closed_at": null
 }"""
 try:
-  var edit = fromJson(data, IssueTitle)
-  edit.title = "[Docs] " & edit.title
-  echo toJson(edit)
+  let ticket = fromJson(reply, Ticket)
+  let cached = toMsgPack(ticket)
+  echo toJson(fromMsgPack(cached, Ticket))
 except SerdeFailure as failure:
   echo diagnostic(failure).message
 ```
 
-Output: `{"title":"[Docs] Fix search"}`
+Output: `{"issue_number":42,"title":"Dark mode","queue":"triage"}`
 
 <!-- cover -->
 
-[Get started](guide/start.md) with the GitHub example or
-[download a complete program](guide/examples/github_issue.nim).
+[Download the example](guide/examples/issue_cache.nim) and
+[try a closed issue](guide/start.md#try-the-cache).
 
 ## Choose a format
 
@@ -58,5 +62,5 @@ Then check the [adapter contract](guide/design.md) and
 
 ## Reference
 
-[Compiler setup](guide/compiler.md) · [Compatibility](guide/release.md) ·
+[Compiler setup](guide/compiler.md) ·
 [Documentation for AI tools](llms.txt)

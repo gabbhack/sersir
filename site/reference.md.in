@@ -69,7 +69,7 @@ to get the kind, field path and message. A custom codec can add an
 - [Conformance tests](api/sersir/conformance.html)
 
 [All symbols](api/theindex.html) includes dependencies and internal helpers.
-See [compatibility](guide/release.md#choose-a-boundary) for the public entry points.
+Use the [modules above](#models-and-codecs) as entry points.
 
 ## Machine-readable documentation
 

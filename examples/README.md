@@ -20,7 +20,8 @@ Download one file and run it the same way. Use `nimony n -r` for native code.
 
 | File | What to try |
 |---|---|
-| [github_issue.nim](github_issue.nim) | Read the issue number and send only the new title |
+| [issue_cache.nim](issue_cache.nim) | [Cache an issue](../docs/start.md#try-the-cache) as MessagePack and read it back as JSON. Install both adapters. |
+| [github_issue.nim](github_issue.nim) | Read the issue number and prepare a title update |
 | [orders.nim](orders.nim) | Accept an old key, supply a missing quantity and validate a line item |
 | [retry_policy.nim](retry_policy.nim) | Convert whole seconds to milliseconds and prevent lossy writes |
 | [legacy_flag.nim](legacy_flag.nim) | Encode one boolean as `"Y"` or `"N"` with a field codec |

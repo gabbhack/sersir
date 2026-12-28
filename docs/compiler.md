@@ -7,19 +7,18 @@ same build.
 ## Install the tools
 
 In a fresh Bash session, use the [setup script](../tools/nimony.sh)
-from the release candidate. It needs Git, curl, tar, xz, a C toolchain
+from Sersir. It needs Git, curl, tar, xz, a C toolchain
 and a working internet connection for the first build.
 
 ```bash
-git clone --depth 1 --branch release/1.0-work https://github.com/gabbhack/sersir.git
+git clone --depth 1 https://github.com/gabbhack/sersir.git
 source sersir/tools/nimony.sh pinned
 export PATH="${NIMONY%/*}:$PATH"
 nimony --version
 command -v pnak
 ```
 
-After 1.0 reaches `main`, omit `--branch release/1.0-work`. If you already
-have the matching checkout, start at `source`. The script caches the
+If you already have the matching checkout, start at `source`. The script caches the
 compiler under `~/.cache/sersir-compiler` by default. Repeat the `source`
 and `export` lines in new shells.
 
@@ -44,5 +43,5 @@ LLVM is unsupported for this release.
   be lost on this compiler.
 - If a type mixes a native sum and an explicit `case` selector, put the
   [native sum first](models.md#choose-a-named-sum-layout).
-- If the failure began after upgrading, check the exact compiler
-  revision and [update the adapters together](release.md#moving-from-protocol-3-to-4).
+- Check that Nimony matches the revision above and that the adapters
+  share the same Sersir dependency.
