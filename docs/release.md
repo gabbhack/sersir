@@ -9,14 +9,15 @@ in effect.
 
 ## Three reader guides
 
-- **Model author (`import sersir`):** Start with [README](../README.md#model-defaults),
+- **Model author (`import sersir`):** Start with [model defaults](start.md#model-defaults),
   [annotations](annotations.md), [layouts & variants](models.md), and
   [validation & conversions](conversions.md). Declare one grouped owner marker
   (`{.serde(...).}`, `{.serialize(...).}`, or `{.deserialize(...).}`) on your
   `object` / `ref object`, set an explicit owner privacy policy (`included`,
   `skipped`, `skipPrivate`) for private fields on exported boundaries, and mark
   structural children `flattenable` before using `flatten`.
-- **Codec author (`import sersir/core`):** Write single-value `serialize` and
+- **Codec author (`import sersir/core`):** Follow the [codec tutorial](codecs.md).
+  Write single-value `serialize` and
   `deserialize` overloads beside the nominal type, attach per-field or whole-model
   custom codecs with `with(C)` (`serialize(s, x, C)` / `deserialize(d, T, C): T`),
   use `via(W)` (`toWire(x, W): W` / `fromWire(w, T): T`) when a wire type already
@@ -34,7 +35,7 @@ in effect.
 
 | Client | Import | Contract |
 |---|---|---|
-| Application model | `sersir` | [Registration](../README.md#model-defaults), [annotations](annotations.md), [layouts](models.md) and [conversions](conversions.md) |
+| Application model | `sersir` | [Registration](start.md#model-defaults), [annotations](annotations.md), [layouts](models.md) and [conversions](conversions.md) |
 | Manual codec | `sersir/core` | `serialize` and `deserialize` handle one value. `encode` and `decode` finish one message. |
 | Format adapter | `sersir/protocol` | [Protocol 4](design.md#compatibility-boundary), diagnostics and [decode limits](limits.md) |
 | Optional capability | `sersir/maps`, `sersir/series`, `sersir/keys` | Native maps, incremental sequences and static key matching |

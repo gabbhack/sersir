@@ -12,7 +12,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 status=0
 set -- src tests bench
-if [ -d tools ]; then set -- "$@" tools; fi
+for dir in tools examples; do
+  if [ -d "$dir" ]; then set -- "$@" "$dir"; fi
+done
 find "$@" -path bench/compile/out -prune -o -type f -name '*.nim' -print > "$tmp/files"
 while IFS= read -r file; do
   rm -f "$tmp/out.nim"

@@ -2,7 +2,7 @@
 
 Use `via(W)` when the wire representation `W` already has a codec. Use an
 explicit [`with(C)` codec](annotations.md#hooks-and-explicit-codecs) when you
-need the adapter itself.
+need the adapter itself. See [Write a codec](codecs.md) for a worked example.
 
 `via(W)` calls `toWire(x, W): W` before writing and `fromWire(w, T): T` after
 reading, where the second argument is `typedesc`. Pure `func`, non-raising
@@ -52,9 +52,9 @@ except SerdeFailure as failure:
 ```
 
 - **Input.** Convert each supplied value once. A missing field uses its
-  model-typed default, never `fromWire`. Construct the selected branch, check
-  its active participating fields (including defaults, not skipped fields) in
-  declaration order, then run model checks base first. A missing required field
+  model-typed default, never `fromWire`. Check the selected branch's active
+  input fields (including defaults) in declaration order. Construct the record,
+  then run model checks base first. A missing required field
   or malformed member prevents validation of that record. Stop on the first
   failure with no subsequent validator calls.
 - **Output.** Check the model first (before omission conditions), then each

@@ -189,6 +189,8 @@ The reader resolves selectors before computing the record width. For
 
 ## Registration and visibility
 
+For a hand-written representation of one value, see [Write a codec](codecs.md).
+
 - Put a single owner marker (`serde`, `serialize` or `deserialize`) on the
   original type declaration. Aliases (`Alias = Payload`) reuse the target's
   schema without separate registration and reject visible Sersir policies with

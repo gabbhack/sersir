@@ -50,8 +50,14 @@ For the facade alone, run `nimony doc --path:src --outdir:nimcache/api src/sersi
 `tools/ci.sh docs` runs the same generator (Dagon) with optional modules
 without adding dependencies to `import sersir`. Open
 `nimcache/docs/sersir.html` or `nimcache/docs/theindex.html`. Generated
-files stay out of Git. The index includes dependencies and internal helpers;
-only [documented entry points](docs/release.md) are public contracts.
+files stay out of Git. The index includes dependencies and internal helpers.
+Only [documented entry points](docs/release.md) are public contracts.
+
+For all four libraries, pass the sibling adapters to `tools/ci.sh docs`.
+To preview the complete [documentation site](site/README.md), use
+`tools/ci.sh site` with the same arguments. Maintain guides and `llms.txt` in
+the package they describe. Put standalone client programs under `examples/`
+and link them from `examples/README.md`. They run without the test fixtures.
 
 Each fenced `nim` or `nimony` example in Markdown or a `src/` doc comment
 runs as an independent program on C and native. Place a single-line expected

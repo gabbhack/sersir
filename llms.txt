@@ -1,0 +1,41 @@
+# Sersir
+
+> Typed serialization for Nimony 0.6.5 (e5cbbd77). The 1.0 release candidate uses Sersir Protocol 4 on Linux x86-64, C and native.
+
+Install an adapter with Pnak to get its tested core. Keep the adapters on the same core revision. Compile examples with `nimony c -r file.nim` and `nimony n -r file.nim`.
+
+- Import `sersir` for generated models. Use one grouped owner marker, usually `{.serde.}` on the declaring type. Set an explicit privacy policy for private fields of exported models.
+- Named readers skip unknown keys and reject repeated fields. A bare `Opt[T]` requires a key. Use `omitNone` for optional keys on named formats or supply a default.
+- In a nested codec, delegate exactly one value to `serialize` or `deserialize`. Reserve `encode`, `decode` and finish calls for message boundaries.
+- Propagate `{.raises: SerdeFailure.}` or catch it and inspect `diagnostic(failure)`. Preserve the kind and path. Set finite `DecodeLimits` on external input. Prefer owned results.
+
+## Start here
+
+- [Installation and first model](https://gabbhack.github.io/sersir/guide/start.md)
+- [Field annotations](https://gabbhack.github.io/sersir/guide/annotations.md)
+- [Variants, generics and registration](https://gabbhack.github.io/sersir/guide/models.md)
+- [Write a codec](https://gabbhack.github.io/sersir/guide/codecs.md)
+- [Validation and conversions](https://gabbhack.github.io/sersir/guide/conversions.md)
+- [Limits](https://gabbhack.github.io/sersir/guide/limits.md)
+- [Ownership](https://gabbhack.github.io/sersir/guide/ownership.md)
+- [API index](https://gabbhack.github.io/sersir/api/theindex.html)
+
+## Tested programs
+
+- [Aliases, defaults and validation](https://gabbhack.github.io/sersir/guide/examples/orders.nim)
+- [Convert via a wire type](https://gabbhack.github.io/sersir/guide/examples/retry_policy.nim)
+- [Attach a codec to one field](https://gabbhack.github.io/sersir/guide/examples/legacy_flag.nim)
+- [Implement overloads with a nested error path](https://gabbhack.github.io/sersir/guide/examples/booking.nim)
+
+## Adapters
+
+- [JSON](https://gabbhack.github.io/sersir/json/llms.txt)
+- [MessagePack](https://gabbhack.github.io/sersir/msgpack/llms.txt)
+- [Sersir Postcard](https://gabbhack.github.io/sersir/postcard/llms.txt)
+
+## Optional
+
+- [Adapter protocol](https://gabbhack.github.io/sersir/guide/design.md)
+- [Adapter conformance](https://gabbhack.github.io/sersir/guide/conformance.md)
+- [Compiler support](https://gabbhack.github.io/sersir/guide/compiler.md)
+- [Compatibility and migration](https://gabbhack.github.io/sersir/guide/release.md)
