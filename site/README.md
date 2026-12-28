@@ -17,8 +17,9 @@ pipx install zensical==0.1.8
 tools/ci.sh site ../sersir_json ../sersir_msgpack ../sersir_postcard
 ```
 
-Serve `nimcache/site` with a local HTTP server to check search, the
-format selector and the API links. Each successful build replaces that directory.
+Serve `nimcache/site` with a local HTTP server. Check the four covers,
+chapter links, search, theme switch, format selector and API links. Each
+successful build replaces that directory.
 For just the API, use `tools/ci.sh docs` with the same three paths and
 open `nimcache/docs/api.html`. That step runs without Zensical.
 
@@ -33,9 +34,14 @@ open `nimcache/docs/api.html`. That step runs without Zensical.
   [core index](../llms.txt) links to the adapters. Each adapter has its own
   index under `json/`, `msgpack/` or `postcard/`. Link to the Markdown copy
   (`guide/codecs.md`), a runnable program or a generated API page.
-- Edit the [home page](index.md.in), [API directory](reference.md.in)
-  and [styles](sersir.css) here. The wire
-  samples match [the shared fixture](../tests/integration/positional/reading.nim).
+- [The template](main.html) shares chapter links between each cover and its
+  margins. Keep the [full contents](index.md.in) and [API directory](reference.md.in)
+  in sync with them. The Dagon pages share the same [stylesheet](sersir.css)
+  and [theme switch](paper.js).
+- Each book uses its repository's `assets/logo.svg`. The paper tape shows
+  one column per byte of [the Reading fixture](../tests/integration/positional/reading.nim).
+  The core and JSON covers use the JSON bytes. Match the plate color in the
+  stylesheet to the background of the corresponding SVG.
 
 ## Publish
 

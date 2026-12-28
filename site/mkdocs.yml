@@ -7,29 +7,15 @@ edit_uri: ""
 copyright: Sersir · MIT license
 theme:
   name: material
+  custom_dir: overrides
   font: false
   logo: guide/logo.svg
   favicon: guide/logo.svg
-  icon:
-    repo: fontawesome/brands/github
   palette:
-    - media: "(prefers-color-scheme: light)"
-      scheme: default
-      primary: white
-      accent: teal
-      toggle:
-        icon: material/weather-night
-        name: Switch to dark mode
-    - media: "(prefers-color-scheme: dark)"
-      scheme: slate
-      primary: black
-      accent: teal
-      toggle:
-        icon: material/weather-sunny
-        name: Switch to light mode
+    scheme: default
+    primary: white
+    accent: deep orange
   features:
-    - navigation.tabs
-    - navigation.sections
     - navigation.footer
     - navigation.top
     - content.code.copy
