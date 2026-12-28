@@ -63,9 +63,9 @@ jobs:
           track: pinned
       - name: Build the guides, examples and API reference
         run: |
-          export PIPX_HOME="$RUNNER_TEMP/pipx" PIPX_BIN_DIR="$RUNNER_TEMP/bin"
-          export PATH="$PIPX_BIN_DIR:$PATH"
-          pipx install zensical==0.1.8
+          python3 -m venv "$RUNNER_TEMP/zensical"
+          source "$RUNNER_TEMP/zensical/bin/activate"
+          python3 -m pip install zensical==0.1.8
           sersir/tools/ci.sh site sersir_json sersir_msgpack sersir_postcard
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:

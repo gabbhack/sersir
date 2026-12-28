@@ -7,13 +7,14 @@ example pages. [The assembler](../tools/site.nim) runs in Nimony.
 
 ## Build locally
 
-Use the [supported Nimony compiler](../docs/compiler.md) and install the
-Zensical CLI on `PATH`. CI uses `pipx` to isolate the generator and its
-dependencies. Check out the adapters at the revisions in
-[the integration job](../.github/workflows/ci.yml). From the Sersir root, run
+Use the [supported Nimony compiler](../docs/compiler.md) and check out the
+adapters at the revisions in [the integration job](../.github/workflows/ci.yml).
+From the Sersir root, install Zensical in a virtual environment as CI does.
 
 ```bash
-pipx install zensical==0.1.8
+python3 -m venv nimcache/zensical
+source nimcache/zensical/bin/activate
+python3 -m pip install zensical==0.1.8
 tools/ci.sh site ../sersir_json ../sersir_msgpack ../sersir_postcard
 ```
 
