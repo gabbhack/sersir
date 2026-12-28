@@ -1,23 +1,12 @@
 # Write a codec
 
-A codec tells Sersir how to read or write **one value**. A JSON adapter can
-call the same codec at the root of a document, in a record field or for each
-element of a sequence. The enclosing record handles its keys and the adapter
-handles punctuation.
-
-| What the application needs | Use | Example |
-|---|---|---|
-| An object with named fields | `{.serde.}` | [Order](../examples/orders.nim) |
-| A wrapper that travels as its single field | `{.serde(transparent).}` | [Order ID](../examples/orders.nim) |
-| A conversion to a type that already has a codec | `via(W)` | [Seconds and milliseconds](../examples/retry_policy.nim) |
-| A different codec for one field | `with(C)` | [A legacy yes/no flag](../examples/legacy_flag.nim) |
-| A reusable codec for your own type | `serialize` and `deserialize` overloads | [Booking windows](../examples/booking.nim) |
+A codec tells Sersir how to read or write one value. Start with an order
+ID that the application stores as an object and sends as a string.
 
 ## 1. Start with the wire value
 
-Suppose an order ID travels as a string and the application wraps it in an
-object. Use `transparent` to delegate to the string codec. Add `validate` to
-enforce the same rule on input and output.
+Mark the wrapper as `transparent` to encode it as `"A17"`. Use `validate`
+to reject an empty order ID on both input and output.
 
 ```nim
 import sersir, sersir_json
@@ -94,6 +83,14 @@ overload recursively.
 
 ## 3. Choose where the codec applies
 
+| What the application needs | Use | Example |
+|---|---|---|
+| An object with named fields | `{.serde.}` | [Order](../examples/orders.nim) |
+| A wrapper that travels as its single field | `{.serde(transparent).}` | [Order ID](../examples/orders.nim) |
+| A conversion to a type that already has a codec | `via(W)` | [Seconds and milliseconds](../examples/retry_policy.nim) |
+| A different codec for one field | `with(C)` | [A legacy yes/no flag](../examples/legacy_flag.nim) |
+| A reusable codec for your own type | `serialize` and `deserialize` overloads | [Booking windows](../examples/booking.nim) |
+
 - **A type.** Put the overloads beside the type and export them with `*`.
   A module containing only manual codecs can import `sersir/core`. Import
   `sersir` where you declare or use generated models. The overloads above
@@ -129,4 +126,4 @@ failed reader or writer. Reserve `fromJson`, `toJson`, `decode`, `encode`,
 the document open for its caller.
 
 See [validation order and conversions](conversions.md), [field hooks](annotations.md#hooks-and-explicit-codecs)
-and [how to implement a format adapter](design.md#implement-an-adapter).
+and [how to write a format reader](adapters.md).

@@ -27,7 +27,8 @@ The generated pages include dependencies and private helpers. The
 
 ## Format authors
 
-Start with the [adapter contract](guide/design.md#implement-an-adapter)
+Follow [Write a format reader](guide/adapters.md) to connect a token stream
+or a parsed tree to a model. Then consult the [adapter contract](guide/design.md#implement-an-adapter)
 and the [protocol concepts](api/sersir/protocol.html). Choose one record
 layout, implement scalar and container operations, then validate a complete
 message. The [conformance guide](guide/conformance.md) includes wrappers
