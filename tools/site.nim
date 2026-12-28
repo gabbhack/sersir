@@ -55,11 +55,17 @@ proc stagePackage(docs, repo, section: string) {.raises.} =
   overview = overview.replace("](../README.md", "](" & blob & "README.md")
   overview = overview.replace("](../docs/guide.md", "](../index.md")
   overview = overview.replace("](../docs/", "](../")
-  var programs: seq[string] = @[]
+  # Follow the reading order in the overview, with unlisted files last.
+  var programs: seq[(int, string)] = @[]
   for kind, file in walkDir(path(repo / "examples"), relative = true, checkDir = true):
-    if kind == pcFile and ($file).endsWith(".nim"): programs.add $file
-  programs.sort()
-  for program in programs:
+    let name = $file
+    if kind != pcFile or not name.endsWith(".nim"): continue
+    let pos = overview.find("](" & name & ")")
+    programs.add ((if pos < 0: overview.len else: pos), name)
+  programs.sort(proc(a, b: (int, string)): int =
+    if a[0] == b[0]: cmp(a[1], b[1]) else: cmp(a[0], b[0]))
+  for entry in programs:
+    let program = entry[1]
     let source = readFile(repo / "examples" / program)
     writeFile(examples / program, source)
     overview.add "\n## " & program & "\n\n```nim\n" & source & "```\n"
@@ -118,6 +124,9 @@ proc main() {.raises.} =
   stagePackage(docs, args[3], "msgpack")
   stagePackage(docs, args[4], "postcard")
   stageApi(docs, work / "html")
+  for file in ["index.md", "json/index.md", "msgpack/index.md", "postcard/index.md"]:
+    if readFile(docs / file).count("<!-- cover -->") != 2:
+      fail(file & ": enclose the opening example between two <!-- cover --> markers")
   # Run beside fences.py so the Markdown formatter is importable.
   echo run("python3 -m zensical build --strict", work)
   # Also ship Markdown so llms.txt clients can read the guides without parsing HTML.

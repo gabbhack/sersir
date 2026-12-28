@@ -1,15 +1,44 @@
 # API reference
 
-Use the [symbol index](api/theindex.html) to find a declaration by name.
-The generated pages include dependencies and private helpers. The
-[compatibility guide](guide/release.md) identifies the supported entry points.
+Read one value with `fromJson`. To reuse an output string, pass the
+destination first to `toJsonInto`.
+
+```nim
+import std/syncio
+import sersir_json
+
+var output = newStringOfCap(128)
+try:
+  let ids = fromJson("[42, 43]", seq[int])
+  toJsonInto(output, ids)
+  echo output
+except SerdeFailure as failure:
+  echo diagnostic(failure).message
+```
+
+Output: `[42,43]`
+
+## Formats
+
+Each reader takes the input and a type. The third argument, `limits`,
+is optional. JSON and MessagePack use `DefaultDecodeLimits` by default.
+Postcard uses `DefaultPostcardLimits`.
+
+| Import | Read | Write | Replace a buffer |
+| --- | --- | --- | --- |
+| [sersir_json](api/sersir_json.html) | [fromJson](api/sersir_json/views.html#fromJson.0.viei390f2) | [toJson](api/sersir_json/writer.html#toJson.0.wrifs2rle) | [toJsonInto](api/sersir_json/writer.html#toJsonInto.0.wrifs2rle) |
+| [sersir_msgpack](api/sersir_msgpack.html) | [fromMsgPack](api/sersir_msgpack/reader.html#fromMsgPack.0.read04io7) | [toMsgPack](api/sersir_msgpack/writer.html#toMsgPack.0.wri2r0afb) | [toMsgPackInto](api/sersir_msgpack/writer.html#toMsgPackInto.0.wri2r0afb) |
+| [sersir_postcard](api/sersir_postcard.html) | [fromPostcard](api/sersir_postcard/reader.html#fromPostcard.0.reakgw08z) | [toPostcard](api/sersir_postcard/writer.html#toPostcard.0.wric8neux1) | [toPostcardInto](api/sersir_postcard/writer.html#toPostcardInto.0.wric8neux1) |
+
+- **JSON** · [fromJsonView](api/sersir_json/views.html#fromJsonView.0.viei390f2) · [readJson](api/sersir_json/io.html#readJson.0.io9tmor8) · [writeJson](api/sersir_json/io.html#writeJson.0.io9tmor8)
+- **MessagePack** · [Value tree](api/sersir_msgpack/value.html) · [Extensions and timestamps](api/sersir_msgpack/wire.html)
+- **Postcard** · [Schema compatibility](postcard/index.md#schema-compatibility)
 
 ## Models and codecs
 
 | Import | Use |
 | --- | --- |
-| [sersir](api/sersir.html) | Declare and use models |
-| [sersir/plugin/markers](api/sersir/plugin/markers.html) | Look up annotation names and arguments |
+| [sersir](api/sersir.html) | Declare models with [type and field annotations](guide/annotations.md) |
 | [sersir/core](api/sersir/core.html) | [Write a custom codec](guide/codecs.md) |
 | [sersir/codecs](api/sersir/codecs.html) | Built-in representations |
 | [sersir/errors](api/sersir/errors.html) | Failures, paths and diagnostics |
@@ -17,27 +46,30 @@ The generated pages include dependencies and private helpers. The
 | [sersir/maps](api/sersir/maps.html) | Native maps |
 | [sersir/series](api/sersir/series.html) | Incremental sequence traversal |
 
-## Formats
+## Errors and limits
 
-| Import | Read | Write | Additional modules |
-| --- | --- | --- | --- |
-| [sersir_json](api/sersir_json.html) | [Documents and views](api/sersir_json/views.html) | [JSON output](api/sersir_json/writer.html) | [Blocking streams](api/sersir_json/io.html) |
-| [sersir_msgpack](api/sersir_msgpack.html) | [Reader](api/sersir_msgpack/reader.html) | [Writer](api/sersir_msgpack/writer.html) | [Value tree](api/sersir_msgpack/value.html), [extensions and timestamps](api/sersir_msgpack/wire.html) |
-| [sersir_postcard](api/sersir_postcard.html) | [Reader](api/sersir_postcard/reader.html) | [Writer](api/sersir_postcard/writer.html) | [Schema compatibility](postcard/index.md#schema-compatibility) |
+Use [DecodeLimits](api/sersir/protocol.html#DecodeLimits.0.proqa1e3v)
+to bound a read. Catch [SerdeFailure](api/sersir/errors.html#SerdeFailure.0.errwvm3oe1)
+and call [diagnostic](api/sersir/errors.html#diagnostic.0.errwvm3oe1)
+to get the kind, field path and message. A custom codec can add an
+[atPath](api/sersir/errors.html#atPath.0.errwvm3oe1) segment and
+[reject](api/sersir/errors.html#reject.0.errwvm3oe1) invalid input.
 
 ## Format authors
 
-Follow [Write a format adapter](guide/adapters.md) to parse a document,
-update its model and write it back. The [adapter contract](guide/design.md#implement-an-adapter)
-and [protocol concepts](api/sersir/protocol.html) define both directions.
-Choose one record layout, implement scalars and containers, then validate
-a complete message. The [conformance guide](guide/conformance.md) includes wrappers
-for an independent reader and writer.
+[Implement a reader and writer](guide/adapters.md) using the
+[adapter contract](guide/design.md#implement-an-adapter) and
+[protocol concepts](api/sersir/protocol.html). Call
+[decode](api/sersir/core.html#decode.0.cortic5ds) and
+[encode](api/sersir/core.html#encode.0.cortic5ds) at the document boundary.
 
 - [Key matching](api/sersir/keys.html)
 - [Binary primitives](api/sersir/binary.html)
 - [Numeric conversions](api/sersir/numbers.html)
 - [Conformance tests](api/sersir/conformance.html)
+
+[All symbols](api/theindex.html) includes dependencies and internal helpers.
+See [compatibility](guide/release.md#choose-a-boundary) for the public entry points.
 
 ## Machine-readable documentation
 

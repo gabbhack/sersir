@@ -19,7 +19,7 @@ tools/ci.sh site ../sersir_json ../sersir_msgpack ../sersir_postcard
 ```
 
 Serve `nimcache/site` with a local HTTP server. Check the four covers,
-chapter links, search, theme switch, format selector and API links. Each
+chapter links, search, theme switch, example copying and API links. Each
 successful build replaces that directory.
 For just the API, use `tools/ci.sh docs` with the same three paths and
 open `nimcache/docs/api.html`. That step runs without Zensical.
@@ -29,7 +29,8 @@ open `nimcache/docs/api.html`. That step runs without Zensical.
 - Edit guides in the owning repository's `docs/`. Add pages to [the navigation](mkdocs.yml).
   Links to guides and examples stay local. Source links use the checkout's commit.
 - Add a runnable `examples/*.nim` file and list it in `examples/README.md`.
-  The build includes the source verbatim and publishes the original file.
+  The build prints the sources in the order you link them and publishes
+  the original files.
   Run [the example tests](../CONTRIBUTING.md#verification) before sending a change.
 - Update the relevant [llms.txt](https://llmstxt.org/) index. The published
   [core index](../llms.txt) links to the adapters. Each adapter has its own
@@ -43,10 +44,12 @@ open `nimcache/docs/api.html`. That step runs without Zensical.
 - [The code formatter](fences.py) extends the Pygments lexers included with
   Zensical. Use `nim` for runnable Nimony examples and `nimrod` for fragments
   such as manifest lines and deliberately rejected declarations.
-- Each book uses its repository's `assets/logo.svg`. The paper tape shows
-  one column per byte of [the Reading fixture](../tests/integration/positional/reading.nim).
-  The core and JSON covers use the JSON bytes. Match the plate color in the
-  stylesheet to the background of the corresponding SVG. Only the main
+- In [the main contents](index.md.in) and each adapter's `docs/guide.md`,
+  enclose the opening sentence, executable example and expected output in
+  two `<!-- cover -->` comments on their own lines. The template places that
+  section on the cover. The example stays in the Markdown for offline readers.
+- Each book uses its repository's `assets/logo.svg`. Match the plate color
+  in the stylesheet to the background of the corresponding SVG. Only the main
   cover requests `logo.svg#read` for one pass along the tape. Readers who
   prefer reduced motion get the same static image as the README.
 
@@ -61,6 +64,6 @@ produces a `github-pages` artifact for review. Download and extract its
 After both jobs pass on a push to `main`, a separate deployment job publishes
 that artifact to [gabbhack.github.io/sersir/](https://gabbhack.github.io/sersir/).
 Only that job has Pages and OIDC write permissions. A change to an adapter
-reaches the site when the core updates its [release pins](../docs/release.md#release-verification).
+reaches the site when the core updates its [release pins](../CONTRIBUTING.md#release-verification).
 See [GitHub's Pages workflow guide](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)
 for environment and deployment settings.

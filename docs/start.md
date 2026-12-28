@@ -1,106 +1,123 @@
 # Get started
 
-Sersir generates readers and writers from Nimony types. A model can live
-in a module that imports only `sersir`. Import an adapter where bytes enter
-or leave the application.
+Turn a [GitHub issue](https://docs.github.com/en/rest/issues/issues#get-an-issue)
+into an [update request](https://docs.github.com/en/rest/issues/issues#update-an-issue).
+The example uses a saved response, so you can run it offline.
 
 ## Install
 
-Use [Nimony 0.6.5 at `e5cbbd77`](compiler.md) on Linux x86-64.
-Put `nimony` and `pnak` from the same build on `PATH`. Pick the package that
-speaks your wire format.
+With [Nimony 0.6.5 and Pnak](compiler.md) on Linux x86-64, run the
+following in an empty directory to try the 1.0 release candidate. The JSON
+package installs Sersir for you.
 
-| Package | Use it for | Read | Write |
-| --- | --- | --- | --- |
-| [sersir_json](https://github.com/gabbhack/sersir_json) | UTF-8 documents and blocking streams | `fromJson` | `toJson` |
-| [sersir_msgpack](https://github.com/gabbhack/sersir_msgpack) | Named records, binary payloads and timestamps | `fromMsgPack` | `toMsgPack` |
-| [sersir_postcard](https://github.com/gabbhack/sersir_postcard) | Positional records with a shared schema | `fromPostcard` | `toPostcard` |
-
-For the example below, add the following line to your project's `.nimble`
-file. Create `app.nimble` if starting in an empty directory.
-
-```nimrod
-requires "https://github.com/gabbhack/sersir_json"
+```sh
+echo 'requires "https://github.com/gabbhack/sersir_json#release/1.0-work"' >> app.nimble
+pnak fetch
 ```
 
-Run `pnak fetch` in the same directory. The adapter brings in its tested
-core revision. To build just the model package, use
-`requires "https://github.com/gabbhack/sersir"`. If you already have
-a `pnak.nif`, run `pnak pin` before fetching and review the updated lockfile.
+Once 1.0 reaches `main`, use this in a fresh project instead.
 
-When trying the coordinated 1.0 pull requests before merge, use
-`requires "https://github.com/gabbhack/sersir_json#release/1.0-work"`.
-Keep all adapters on the same [protocol revision](release.md).
+```sh
+echo 'requires "https://github.com/gabbhack/sersir_json"' >> app.nimble
+pnak fetch
+```
 
-## Read a message
+In an existing project, edit the requirement in the current `.nimble` file.
+If `pnak.nif` already exists, run `pnak pin` before `pnak fetch` and review
+the changed lockfile.
 
-Save this program as `reading.nim`. The sensor still sends `sensor`, an older
-name for `channel`. The receiving application accepts either spelling and
-always emits the new one.
+For a model-only package, use `sersir` in place of `sersir_json`. Keep
+the same version suffix across [formats](#change-the-format).
+
+## Rename an issue
+
+Save the following as `example.nim`. The response includes `number`.
+The update needs only `title`, so that's the only field in the model.
 
 ```nim
 import std/syncio
 import sersir, sersir_json
 
-type Reading {.serde.} = object
-  channel {.aliases("sensor").}: uint16
-  delta: int16
-  label: string
+type IssueTitle {.serde.} = object
+  title: string
 
-let input = """{"sensor":7,"label":"OK","delta":-2}"""
+let data = """{
+  "number": 42, "title": "Fix search"
+}"""
 try:
-  let row = fromJson(input, Reading)
-  echo toJson(row)
+  var edit = fromJson(data, IssueTitle)
+  edit.title = "[Docs] " & edit.title
+  echo toJson(edit)
 except SerdeFailure as failure:
-  let error = diagnostic(failure)
-  echo error.path, ": ", error.message
+  echo diagnostic(failure).message
 ```
 
-Output: `{"channel":7,"delta":-2,"label":"OK"}`
+Output: `{"title":"[Docs] Fix search"}`
 
 ```sh
-nimony c -r reading.nim
-nimony n -r reading.nim
+nimony c -r example.nim
 ```
 
-The first command uses the C backend and the second uses native code.
-Both read one complete message. Change `7` to `-1` to see the decoder
-point to the field that cannot fit in a `uint16`.
+Try replacing `"Fix search"` with `null`. A `string` field requires a
+string. [Error handling](limits.md) shows how to report which field failed.
+
+## Use different request and response types
+
+To build the URL as well, read `number` from the response. A separate
+`Update` type keeps the request body small. Save this version as
+[github_issue.nim](../examples/github_issue.nim).
+
+```nim
+import std/syncio
+import sersir, sersir_json
+
+type
+  Issue {.deserialize.} = object
+    number: int
+    title: string
+  Update {.serialize.} = object
+    title: string
+
+let reply = """{"number":42,"title":"Fix search","state":"open"}"""
+try:
+  let issue = fromJson(reply, Issue)
+  let body = toJson(Update(title: "[Docs] " & issue.title))
+  echo "PATCH /repos/octocat/Hello-World/issues/", issue.number
+  echo body
+except SerdeFailure as failure:
+  let err = diagnostic(failure)
+  panic err.path & ": " & err.message
+```
+
+```text
+PATCH /repos/octocat/Hello-World/issues/42
+{"title":"[Docs] Fix search"}
+```
 
 ## Model defaults
 
-- Put one grouped owner marker on the type. `{.serde.}` generates both
-  directions. Use `{.serialize.}` or `{.deserialize.}` for one direction.
-  See [registration and visibility](models.md#registration-and-visibility)
-  before exporting a model with private fields.
-- Named readers skip unknown keys and reject repeated fields, including
-  an alias followed by the primary name. Use `denyUnknownFields` to reject
-  extra data, or [report its key with a hook](annotations.md#hooks-and-explicit-codecs).
-- A bare `Opt[T]` requires a key and accepts a null value. Choose `omitNone`
-  for an absent key in a named format, or declare an explicit default.
-  Defaults apply only to missing fields.
-- Start with owned strings and byte sequences. Set [decode limits](limits.md)
-  before accepting external input. Consider [borrowing](ownership.md) only
-  while the original buffer remains available.
+| What you want | What to declare |
+| --- | --- |
+| Read and write the same type | `{.serde.}` |
+| Read a response or write a request | `{.deserialize.}` or `{.serialize.}` |
+| Ignore extra keys in a named record | Declare only the fields you need. Use `denyUnknownFields` to reject extra keys. |
+| Accept a missing key | Use `omitNone` in a named record or [supply a default](annotations.md#presence-and-visibility). A bare `Opt[T]` accepts null and still requires the key. |
+| Handle an older name | [Declare an alias](annotations.md). Sending both keys fails as a duplicate. |
+
+Keep owned strings and [set limits](limits.md#bound-a-decode) for external input.
+Next, [read the issue author's login](models.md) from a nested object.
 
 ## Change the format
 
-For a portable model, declare `channel: uint16` without the input alias.
-Keep `delta: int16` and `label: string`. The same value
-`Reading(channel: 7, delta: -2, label: "OK")` then has three encodings.
+Choose the package for each project. A module that declares a model
+can import just `sersir`.
 
-| Adapter | Bytes | How to read the first byte |
-| --- | ---: | --- |
-| JSON | 37 | `7b` opens the object (`{`). |
-| MessagePack | 26 | `83` starts a map with three entries. |
-| Sersir Postcard | 6 | `03` declares three ordered fields. |
+| Package | Use it for | Read | Write |
+| --- | --- | --- | --- |
+| [sersir_json](https://github.com/gabbhack/sersir_json) | Web APIs, configuration files and streams | `fromJson` | `toJson` |
+| [sersir_msgpack](https://github.com/gabbhack/sersir_msgpack) | Named records, binary data and timestamps | `fromMsgPack` | `toMsgPack` |
+| [sersir_postcard](https://github.com/gabbhack/sersir_postcard) | Devices with a shared schema | `fromPostcard` | `toPostcard` |
 
-The sizes apply to this exact record. Longer names change the first two
-messages. Postcard omits names, so both peers must agree on field order,
-types and constructor order. Version stored data outside the payload.
-Rust Postcard uses a different format.
-
-Follow the [three-format test](../tests/integration/positional/reading.nim)
-to see the exact bytes, [run a complete example](../examples/README.md)
-or [write a codec](codecs.md) to choose a different representation for
-one field or type.
+Postcard relies on field order and types. Both peers must agree on the
+record definition. [Version stored records](release.md#wire-and-data-versioning)
+before changing their layout.

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" id="read" viewBox="-35 -14 650 650" role="img" aria-labelledby="name description">
   <title id="name">Sersir</title>
-  <desc id="description">An S folded from paper tape. The perforations encode the 37 bytes of Reading in JSON.</desc>
+  <desc id="description">A strip of punched paper tape folded into the letter S.</desc>
   <style>
     @media (prefers-reduced-motion: no-preference) {
       :target .track path { animation: read 216ms linear calc(35ms + var(--i) * 40ms); }

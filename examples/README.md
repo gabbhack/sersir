@@ -1,55 +1,28 @@
 # Sersir examples
 
-## Write a format adapter
-
-[words.nim](words.nim) writes a record in a small text format, checks the
-exact output and reads it back. It also checks errors in both directions.
-Run it from the Sersir checkout with the core library alone.
+[Install Sersir JSON](../docs/start.md#install), save
+[github_issue.nim](github_issue.nim) in the project directory and run it.
 
 ```sh
-nimony c -r --path:src examples/words.nim
+nimony c -r github_issue.nim
 ```
 
-Follow [Write a format adapter](../docs/adapters.md) to connect your own
-parser and writer.
+The program reads a saved response and prints the request it would send.
 
-## Use JSON with model codecs
-
-Each of these programs reads a JSON message, prints one encoded result and
-checks a failure path. Only the calls at the message boundary depend on JSON.
-
-| Program | Task | Error path checked |
-|---|---|---|
-| [orders.nim](orders.nim) | Accept an old key, supply a missing quantity and validate a line item | `/items/1/qty` |
-| [retry_policy.nim](retry_policy.nim) | Convert whole seconds to milliseconds and prevent lossy writes | `/retry_after` |
-| [legacy_flag.nim](legacy_flag.nim) | Encode one boolean as `"Y"` or `"N"` with a field codec | `/paper_invoice` |
-| [booking.nim](booking.nim) | Write a reusable codec for an interval inside a tagged request | `/Reserve/window/1` |
-
-### Run a program
-
-In a [project with Sersir JSON installed](../README.md#install), copy any
-one file into the project directory and run it with Nimony.
-
-```sh
-nimony c -r orders.nim
+```text
+PATCH /repos/octocat/Hello-World/issues/42
+{"title":"[Docs] Fix search"}
 ```
 
-The order example accepts `qty` on input and emits `quantity` for both items.
+## Try another program
 
-```json
-{"order_id":"A17","items":[{"sku":"pen","quantity":2},{"sku":"pad","quantity":1}]}
-```
+Download one file and run it the same way. Use `nimony n -r` for native code.
 
-With the `sersir` and `sersir_json` repositories checked out side by side,
-run these commands from the `sersir` root. Use `c` for the C backend or `n`
-for the native backend.
-
-```sh
-nimony c -r --path:src --path:../sersir_json/src examples/orders.nim
-nimony n -r --path:src --path:../sersir_json/src examples/booking.nim
-```
-
-To run all four JSON programs and the snippets in the guides on both
-backends, run `tools/examples.sh --json ../sersir_json`.
-
-Read [Write a codec](../docs/codecs.md) for a step-by-step explanation.
+| File | What to try |
+|---|---|
+| [github_issue.nim](github_issue.nim) | Read the issue number and send only the new title |
+| [orders.nim](orders.nim) | Accept an old key, supply a missing quantity and validate a line item |
+| [retry_policy.nim](retry_policy.nim) | Convert whole seconds to milliseconds and prevent lossy writes |
+| [legacy_flag.nim](legacy_flag.nim) | Encode one boolean as `"Y"` or `"N"` with a field codec |
+| [booking.nim](booking.nim) | [Write a codec](../docs/codecs.md) for a time interval in a booking request |
+| [words.nim](words.nim) | [Build a reader and writer](../docs/adapters.md) for a text format using only the core library |

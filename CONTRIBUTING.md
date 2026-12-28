@@ -59,7 +59,8 @@ To preview the complete [documentation site](site/README.md), use
 the package they describe. Put standalone client programs under `examples/`
 and link them from `examples/README.md`. They run without the test fixtures.
 
-Each fenced `nim` or `nimony` example in Markdown or a `src/` doc comment
+Each fenced `nim` or `nimony` example in Markdown, a `site/*.md.in` template
+or a `src/` doc comment
 runs as an independent program on C and native. Place a single-line expected
 result after the fence as `` Output: `text` ``. Examples with
 `import sersir, sersir_json` run in the integration suite.
@@ -69,7 +70,7 @@ result after the fence as `` Output: `text` ``. Examples with
 Run from the core root on Linux x86-64 in Bash. Use Nimony `e5cbbd77`
 (`NIMONY` names the executable) and Nim 2.4.4 `nimpretty`, or install both
 with `source tools/nimony.sh pinned`. Test **C and native only**;
-[LLVM is suspended](docs/compiler.md#backend-support).
+[LLVM is suspended](internals/compiler.md#backend-support).
 
 ```bash
 tools/ci.sh docs              # HTML API reference in nimcache/docs/
@@ -83,7 +84,7 @@ With sibling adapters at the [CI revisions](.github/workflows/ci.yml), run
 `tools/ci.sh integration ../sersir_json ../sersir_msgpack ../sersir_postcard`.
 This adds the JSON examples, cross-format fixtures, each adapter suite and
 MessagePack interoperability. Omit the last argument to test just the two
-named formats. For one adapter use `tools/ci.sh test ../sersir_json`. See [CI and pin updates](docs/conformance.md#verification).
+named formats. For one adapter use `tools/ci.sh test ../sersir_json`. See [release verification](#release-verification).
 
 For a release, repeat the same commands under each memory manager.
 A temporary launcher keeps the flags local and passes the same selection
@@ -109,6 +110,48 @@ Use an absolute path for `NIMONY` if it is outside `PATH`. Run benchmarks
 manually on an idle host; GitHub Actions workers do not provide consistent
 CPU performance. Counted builds select their own allocator instrumentation.
 
+## Release verification
+
+Run `tools/ci.sh test`, `tools/ci.sh docs`, `tools/ci.sh integration`,
+`tools/ci.sh candidate`, and `tools/ci.sh pnak` on the exact candidate SHAs
+before tagging. Check [tpublic](tests/tpublic.nim), [tcontract](tests/tcontract.nim),
+[tprotocol4](tests/tprotocol4.nim), and the [three-format tests](tests/integration/positional/reading.nim).
+Review [compiler exceptions](internals/compiler.md) before changing the Nimony pin.
+
+Keep the tested commits reachable when merging coordinated changes. A squash
+or rebase can leave both the CI checkouts and Pnak installs pointing at
+unreachable commits. If the revisions change, repeat the two pinning steps.
+
+1. Freeze the core commit. In each adapter update both the `requires` line
+   in its `.nimble` file and the core `ref` in `.github/workflows/ci.yml`.
+2. Commit only the three adapter `ref` updates in the core workflow. This
+   last commit keeps the core used by consumers identical to the one tested.
+
+Run the following from the core with the three adjacent checkouts clean.
+Use the adapter commits from [the integration job](.github/workflows/ci.yml),
+even after merging. The job checks pins and Pnak on manual dispatch and
+when a PR tip or a push to `main` updates the adapter refs. For a merge
+commit the candidate tool also checks the release branch's parent to find
+the pinned core. Every integration job exercises the candidate self-tests.
+
+```bash
+repos=(. ../sersir_json ../sersir_msgpack ../sersir_postcard)
+manifest=$(mktemp)
+tools/ci.sh candidate record "$manifest" "${repos[@]}"
+tools/ci.sh candidate check "$manifest" "${repos[@]}" --check-manifests --check-core-ci
+tools/ci.sh pnak "${repos[@]}"
+```
+
+Repeat integration on the final SHAs. Publish the compatible revisions
+together and include the [changelog](CHANGELOG.md) in the release notes.
+
+CI checks pinned revisions on pull requests and pushes to `main`. Daily and
+manual workflows test the development compiler. Run [benchmarks](bench/compile/README.md)
+locally, not on GitHub workers. Only the exact compiler build is cached. The
+[integration job](.github/workflows/ci.yml) checks out public adapters
+with read-only permissions. It needs no repository secret and does not
+persist credentials. Never use `pull_request_target` for these tests.
+
 ## Research artifacts
 
 - **Benchmarks:** commit runners, deterministic fixtures and checks. Write
@@ -119,7 +162,8 @@ CPU performance. Counted builds select their own allocator instrumentation.
   archive the raw run and tool versions externally; link it with a checksum.
 - **Experiments:** use a separate branch or worktree. Keep patch files,
   scratch programs and discarded implementations outside the checkout.
-  Keep the decision and its trade-offs in [docs/design.md](docs/design.md).
+  Keep compiler and [generator notes](internals/generator.md) in `internals/`.
+  Document the public contract in [docs/design.md](docs/design.md).
 - **Compiler investigations:** reduce the case outside the checkout. Record
   the compiler revision, command, expected and actual behavior upstream.
   Link the issue and test the Sersir behavior here. Keep a standalone probe

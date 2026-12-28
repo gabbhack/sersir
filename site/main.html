@@ -7,21 +7,17 @@
 {% if volume == "json" %}
   {% set name = "JSON" %}
   {% set subtitle = "Text documents for Nimony" %}
-  {% set figure = "2" %}
-  {% set size = 37 %}
   {% set chapters = [
     ["01", "Read and write a record", "json/#read-and-write-a-record"],
     ["02", "Nested models", "json/models/"],
     ["03", "Recipes", "json/recipes/"],
-    ["04", "Architecture", "json/architecture/"],
-    ["05", "Benchmarks", "json/performance/"],
+    ["04", "Streams and limits", "json/architecture/"],
+    ["05", "Reuse output buffers", "json/performance/"],
     ["A", "API reference", "api/sersir_json.html"]
   ] %}
 {% elif volume == "msgpack" %}
   {% set name = "MessagePack" %}
   {% set subtitle = "Binary maps for Nimony" %}
-  {% set figure = "3" %}
-  {% set size = 26 %}
   {% set chapters = [
     ["01", "Read and write a record", "msgpack/#read-and-write-a-record"],
     ["02", "Map representations", "msgpack/#choose-a-map-representation"],
@@ -33,8 +29,6 @@
 {% elif volume == "postcard" %}
   {% set name = "Postcard" %}
   {% set subtitle = "Positional records for Nimony" %}
-  {% set figure = "4" %}
-  {% set size = 6 %}
   {% set chapters = [
     ["01", "Read and write a record", "postcard/#read-and-write-a-record"],
     ["02", "Schema compatibility", "postcard/#schema-compatibility"],
@@ -48,8 +42,6 @@
   {% set name = "Sersir" %}
   {% set home = "" %}
   {% set subtitle = "Serialization for Nimony" %}
-  {% set figure = "1" %}
-  {% set size = 37 %}
   {% set chapters = [
     ["01", "Getting started", "guide/start/"],
     ["02", "Models and fields", "guide/models/"],
@@ -61,26 +53,19 @@
 {% endif %}
 {% set repo = config.repo_url ~ ('_' ~ volume if home else '') %}
 {% set cover = page and page.url is defined and path == home %}
+{% if cover %}{% set excerpt = page.content | split("<!-- cover -->") %}{% endif %}
 {% set series = [["Sersir", ""], ["JSON", "json/"], ["MessagePack", "msgpack/"], ["Postcard", "postcard/"]] %}
 
 {% block header %}
   <script src="{{ base_url }}/paper.js"></script>
   {% if cover %}
-    <section class="cover {{ volume }}" id="cover" aria-label="{{ name }} contents">
-      <figure>
-        <picture class="plate">
-          {% if not home %}
-            <source media="(prefers-reduced-motion: no-preference)" srcset="{{ base_url }}/guide/logo.svg#read">
-          {% endif %}
-          <img width="650" height="650" src="{{ base_url }}/{{ volume }}/logo.svg" alt="Punched paper tape folded into an S">
-        </picture>
-        <figcaption>
-          <a href="{{ '#reading' if not home else 'examples/#readingnim' }}">
-            <span>Fig. {{ figure }} &nbsp;—&nbsp; <span class="caption-prefix">Reading as </span>{{ name if home else 'JSON' }}</span>
-            <small>{{ size }} bytes</small>
-          </a>
-        </figcaption>
-      </figure>
+    <section class="cover {{ volume }}" id="cover" aria-label="{{ name }} handbook">
+      <picture class="plate">
+        {% if not home %}
+          <source media="(prefers-reduced-motion: no-preference)" srcset="{{ base_url }}/guide/logo.svg#read">
+        {% endif %}
+        <img width="650" height="650" src="{{ base_url }}/{{ volume }}/logo.svg" alt="Punched paper tape folded into an S">
+      </picture>
       <div class="title-page">
         <div class="folio">
           <a href="{{ base_url }}/#contents">{{ 'Sersir' if home else 'User guide' }}</a>
@@ -91,11 +76,10 @@
           <h1>{{ name }}</h1>
           <p>{{ subtitle }}</p>
         </div>
-        <nav class="chapters" aria-label="{{ name }} chapters">
-          {% for number, title, target in chapters %}
-            <a href="{{ base_url }}/{{ target }}">{{ title }}<span aria-hidden="true">{{ number }}</span></a>
-          {% endfor %}
-        </nav>
+        <div class="opening md-typeset" data-md-component="content">
+          {{ excerpt[1] | safe }}
+          <a class="begin" href="{{ '#read-and-write-a-record' if home else 'guide/start/' }}">Install and run <span aria-hidden="true">→</span></a>
+        </div>
         <nav class="volumes" aria-label="Other volumes">
           {% for label, target in series if target != home %}
             {% if not loop.first %}<span aria-hidden="true">⁕</span>{% endif %}
@@ -103,6 +87,11 @@
           {% endfor %}
         </nav>
       </div>
+      <nav class="chapters" aria-label="{{ name }} chapters">
+        {% for number, title, target in chapters %}
+          <a href="{{ base_url }}/{{ target }}">{{ title }}<span aria-hidden="true">{{ number }}</span></a>
+        {% endfor %}
+      </nav>
     </section>
   {% endif %}
   <header class="md-header" data-md-component="header">
@@ -115,6 +104,14 @@
   </header>
 {% endblock %}
 
+{% block content %}
+  {% if cover %}
+    {{ excerpt[0] | safe }}{{ excerpt[2] | safe }}
+  {% else %}
+    {{ super() }}
+  {% endif %}
+{% endblock %}
+
 {% block site_nav %}
   {% if page %}
     <aside class="margin">
@@ -123,7 +120,7 @@
       {% elif path == "reference/" %}
         <div class="part">Appendix</div><div class="number">A</div>
       {% elif path == home %}
-        <div class="part">Format</div><div class="number">{{ figure }}</div>
+        <div class="part">{{ name }} guide</div>
       {% else %}
         {% for number, title, target in chapters if target == path %}
           <div class="part">Chapter</div><div class="number">{{ number }}</div>

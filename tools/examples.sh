@@ -39,9 +39,9 @@ run_example() {
 for source in examples/*.nim; do
   if [[ -f $source ]]; then run_example "$source" "$source"; fi
 done
-# Only the guides use test adapters such as packed.
-paths+=(--path:"$core/tests")
-git ls-files -z '*.md' > "$work/docs"
+# The format tutorial imports words.nim beside the client program.
+if [[ $PWD == "$core" ]]; then paths+=(--path:"$core/examples"); fi
+git ls-files -z '*.md' 'site/*.md.in' > "$work/docs"
 if [[ $PWD == "$core" ]]; then git ls-files -z 'src/*.nim' >> "$work/docs"; fi
 while IFS= read -r -d '' doc; do
   # A skipped example can share its line number with a different document.
