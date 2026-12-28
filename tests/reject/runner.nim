@@ -1,4 +1,4 @@
-## File-based negative compile-reject runner for Sersir (S15, A40).
+## File-based negative compile-reject runner for Sersir.
 ## Separates Sersir schema diagnostics (tests/reject/schema/) from Nimony
 ## compiler errors (tests/reject/nimony/) and enforces exact diagnostic matching.
 import std/[algorithm, cmdline, envvars, os, osproc, strutils, syncio, tables]
@@ -156,9 +156,9 @@ proc runCase(compiler, root, cache, file: string; enforceDir: bool; quiet = fals
 proc assertRunnerFails(compiler, root, cache, metaName, metaFile, wantReason: string) {.raises.} =
   let res = runCase(compiler, root, cache, metaFile, enforceDir = false, quiet = true)
   if res.ok:
-    fail("A40 SELF-TEST FAILED [" & metaName & "]: runner unexpectedly passed")
+    fail("Self-test failed [" & metaName & "]: runner unexpectedly passed")
   if wantReason notin res.message:
-    fail("A40 SELF-TEST FAILED [" & metaName & "]: expected failure reason '" & wantReason & "'\n" & res.message)
+    fail("Self-test failed [" & metaName & "]: expected failure reason '" & wantReason & "'\n" & res.message)
   echo "self-test [", metaName, "] caught: ", wantReason
 
 proc runSelfTests(compiler, root, cache, tmp: string) {.raises.} =
@@ -166,8 +166,8 @@ proc runSelfTests(compiler, root, cache, tmp: string) {.raises.} =
   createDir(path(st))
 
   # Positive control: real Sersir schema diagnostic matches exact expectation.
-  let controlSchema = st / "a40ControlSchema.nim"
-  writeFile(controlSchema, """# id: a40ControlSchema
+  let controlSchema = st / "selfTestControlSchema.nim"
+  writeFile(controlSchema, """# id: selfTestControlSchema
 # mode: check
 # category: schema
 # expect: sersir: skipSerializeIf is not allowed in paired schema Row.n
@@ -181,9 +181,9 @@ discard encode(w, Row(n: 0))
   let r1 = runCase(compiler, root, cache, controlSchema, enforceDir = false, quiet = true)
   if not r1.ok: fail(r1.message)
 
-  # A40a: Compilation fails non-zero with real Sersir error, but expected diagnostic is wrong.
-  let wrongSchema = st / "a40WrongSchemaDiag.nim"
-  writeFile(wrongSchema, """# id: a40WrongSchemaDiag
+  # Compilation fails non-zero with real Sersir error, but expected diagnostic is wrong.
+  let wrongSchema = st / "selfTestWrongSchemaDiag.nim"
+  writeFile(wrongSchema, """# id: selfTestWrongSchemaDiag
 # mode: check
 # category: schema
 # expect: sersir: intentionally wrong diagnostic
@@ -194,44 +194,44 @@ type Row {.serde.} = object
 var w: KeyWriter
 discard encode(w, Row(n: 0))
 """)
-  assertRunnerFails(compiler, root, cache, "a40WrongSchemaDiag", wrongSchema, "diagnostic mismatch")
+  assertRunnerFails(compiler, root, cache, "selfTestWrongSchemaDiag", wrongSchema, "diagnostic mismatch")
 
-  # A40b: Parser error when expecting a Sersir schema diagnostic MUST fail even if substring matches.
-  let parserInstead = st / "a40ParserInsteadOfSchema.nim"
-  writeFile(parserInstead, """# id: a40ParserInsteadOfSchema
+  # Parser error when expecting a Sersir schema diagnostic MUST fail even if substring matches.
+  let parserInstead = st / "selfTestParserInsteadOfSchema.nim"
+  writeFile(parserInstead, """# id: selfTestParserInsteadOfSchema
 # mode: check
 # category: schema
 # expect: Error:
 type Broken = object
   x: (
 """)
-  assertRunnerFails(compiler, root, cache, "a40ParserInsteadOfSchema", parserInstead,
+  assertRunnerFails(compiler, root, cache, "selfTestParserInsteadOfSchema", parserInstead,
     "expected sersir schema diagnostic")
 
-  # A40c: Compilation fails non-zero with Nimony error, but expected diagnostic is wrong.
-  let wrongNimony = st / "a40WrongNimonyDiag.nim"
-  writeFile(wrongNimony, """# id: a40WrongNimonyDiag
+  # Compilation fails non-zero with Nimony error, but expected diagnostic is wrong.
+  let wrongNimony = st / "selfTestWrongNimonyDiag.nim"
+  writeFile(wrongNimony, """# id: selfTestWrongNimonyDiag
 # mode: check
 # category: nimony
 # expect: intentionally wrong nimony diagnostic
 discard noSuchIdentifierAnywhere
 """)
-  assertRunnerFails(compiler, root, cache, "a40WrongNimonyDiag", wrongNimony, "diagnostic mismatch")
+  assertRunnerFails(compiler, root, cache, "selfTestWrongNimonyDiag", wrongNimony, "diagnostic mismatch")
 
-  # A40d: Valid file that compiles cleanly MUST fail the reject runner.
-  let unexpectedSuccess = st / "a40UnexpectedSuccess.nim"
-  writeFile(unexpectedSuccess, """# id: a40UnexpectedSuccess
+  # Valid file that compiles cleanly MUST fail the reject runner.
+  let unexpectedSuccess = st / "selfTestUnexpectedSuccess.nim"
+  writeFile(unexpectedSuccess, """# id: selfTestUnexpectedSuccess
 # mode: check
 # category: nimony
 # expect: Error:
 let ok = 1
 discard ok
 """)
-  assertRunnerFails(compiler, root, cache, "a40UnexpectedSuccess", unexpectedSuccess, "unexpected compile success")
+  assertRunnerFails(compiler, root, cache, "selfTestUnexpectedSuccess", unexpectedSuccess, "unexpected compile success")
 
-  # A40e: Sersir schema diagnostic misclassified under nimony category MUST fail.
-  let schemaInNimony = st / "a40SchemaInNimonyCategory.nim"
-  writeFile(schemaInNimony, """# id: a40SchemaInNimonyCategory
+  # Sersir schema diagnostic misclassified under nimony category MUST fail.
+  let schemaInNimony = st / "selfTestSchemaInNimonyCategory.nim"
+  writeFile(schemaInNimony, """# id: selfTestSchemaInNimonyCategory
 # mode: check
 # category: nimony
 # expect: sersir:
@@ -242,12 +242,12 @@ type Row {.serde.} = object
 var w: KeyWriter
 discard encode(w, Row(n: 0))
 """)
-  assertRunnerFails(compiler, root, cache, "a40SchemaInNimonyCategory", schemaInNimony,
+  assertRunnerFails(compiler, root, cache, "selfTestSchemaInNimonyCategory", schemaInNimony,
     "expected nimony compiler error")
 
   # Positive control: mode c also enforces exact schema diagnostic.
-  let controlModeC = st / "a40ControlModeC.nim"
-  writeFile(controlModeC, """# id: a40ControlModeC
+  let controlModeC = st / "selfTestControlModeC.nim"
+  writeFile(controlModeC, """# id: selfTestControlModeC
 # mode: c
 # category: schema
 # expect: sersir: skipSerializeIf is not allowed in paired schema Row.n
@@ -261,70 +261,70 @@ discard encode(w, Row(n: 0))
   let r2 = runCase(compiler, root, cache, controlModeC, enforceDir = false, quiet = true)
   if not r2.ok: fail(r2.message)
 
-  # A40f: Unsupported compiler mode in metadata header MUST fail.
-  let invalidMode = st / "a40InvalidMode.nim"
-  writeFile(invalidMode, """# id: a40InvalidMode
+  # Unsupported compiler mode in metadata header MUST fail.
+  let invalidMode = st / "selfTestInvalidMode.nim"
+  writeFile(invalidMode, """# id: selfTestInvalidMode
 # mode: bogus
 # category: nimony
 # expect: Error:
 discard noSuchIdentifierAnywhere
 """)
-  assertRunnerFails(compiler, root, cache, "a40InvalidMode", invalidMode, "unsupported mode")
+  assertRunnerFails(compiler, root, cache, "selfTestInvalidMode", invalidMode, "unsupported mode")
 
-  # A40g: Substring present only in the compiler command line MUST NOT match.
-  let cmdLineOnly = st / "a40CmdLineOnly.nim"
-  writeFile(cmdLineOnly, """# id: a40CmdLineOnly
+  # Substring present only in the compiler command line MUST NOT match.
+  let cmdLineOnly = st / "selfTestCmdLineOnly.nim"
+  writeFile(cmdLineOnly, """# id: selfTestCmdLineOnly
 # mode: check
 # category: nimony
 # expect: --nimcache:
 discard noSuchIdentifierAnywhere
 """)
-  assertRunnerFails(compiler, root, cache, "a40CmdLineOnly", cmdLineOnly, "diagnostic mismatch")
+  assertRunnerFails(compiler, root, cache, "selfTestCmdLineOnly", cmdLineOnly, "diagnostic mismatch")
 
-  # A40h: Substring present only in the test filename/path MUST NOT match.
-  let filenameOnly = st / "a40FilenameOnly.nim"
-  writeFile(filenameOnly, """# id: a40FilenameOnly
+  # Substring present only in the test filename/path MUST NOT match.
+  let filenameOnly = st / "selfTestFilenameOnly.nim"
+  writeFile(filenameOnly, """# id: selfTestFilenameOnly
 # mode: check
 # category: nimony
-# expect: a40FilenameOnly
+# expect: selfTestFilenameOnly
 discard noSuchIdentifierAnywhere
 """)
-  assertRunnerFails(compiler, root, cache, "a40FilenameOnly", filenameOnly, "diagnostic mismatch")
+  assertRunnerFails(compiler, root, cache, "selfTestFilenameOnly", filenameOnly, "diagnostic mismatch")
 
-  let blank = st / "a40Blank.nim"
+  let blank = st / "selfTestBlank.nim"
   const ControlMessage = "sersir: skipSerializeIf is not allowed in paired schema Row.n"
   let control = readFile(controlSchema)
-  writeFile(blank, control.replace("a40ControlSchema", "a40Blank").replace(ControlMessage, "  "))
-  assertRunnerFails(compiler, root, cache, "a40Blank", blank, "incomplete reject metadata header")
+  writeFile(blank, control.replace("selfTestControlSchema", "selfTestBlank").replace(ControlMessage, "  "))
+  assertRunnerFails(compiler, root, cache, "selfTestBlank", blank, "incomplete reject metadata header")
 
   let mixed = control & "discard unrelatedTypo\n"
-  for name in ["a40MixedSchema", "a40MixedNimony", "a40ExtraError"]:
+  for name in ["selfTestMixedSchema", "selfTestMixedNimony", "selfTestExtraError"]:
     let file = st / (name & ".nim")
-    var body = mixed.replace("a40ControlSchema", name)
-    if name == "a40MixedNimony":
+    var body = mixed.replace("selfTestControlSchema", name)
+    if name == "selfTestMixedNimony":
       body = body.replace("# category: schema", "# category: nimony")
       body = body.replace(ControlMessage, "unrelatedTypo")
-    elif name == "a40ExtraError":
+    elif name == "selfTestExtraError":
       body = body.replace(ControlMessage, ControlMessage & "\n# allow: unrelatedTypo")
       body.add "discard anotherTypo\n"
     writeFile(file, body)
     assertRunnerFails(compiler, root, cache, name, file, "unexpected diagnostic from the other category")
 
-  let overloadPath = st / "a40OverloadPath.nim"
-  writeFile(overloadPath, """# id: a40OverloadPath
+  let overloadPath = st / "selfTestOverloadPath.nim"
+  writeFile(overloadPath, """# id: selfTestOverloadPath
 # mode: check
 # category: nimony
-# expect: a40OverloadPath
+# expect: selfTestOverloadPath
 proc needNumber(n: int) = discard
 needNumber("hello")
 """)
-  assertRunnerFails(compiler, root, cache, "a40OverloadPath", overloadPath, "diagnostic mismatch")
+  assertRunnerFails(compiler, root, cache, "selfTestOverloadPath", overloadPath, "diagnostic mismatch")
 
   let expanded = diagnostics("core.nim(2, 1) Error: invalid result [in code expanded from caller.nim(4, 1)]")
   if expanded.len != 1 or expanded[0].message != "Error: invalid result":
-    fail("A40 SELF-TEST FAILED: source of expansion leaked into the diagnostic")
+    fail("Self-test failed: source of expansion leaked into the diagnostic")
 
-  echo "A40 reject runner self-tests passed"
+  echo "Reject runner self-tests passed"
 
 proc main() {.raises.} =
   let root = if fileExists("sersir.nimble"): getCurrentDir() else: absolutePath(getEnv("SERSIR", getCurrentDir()))

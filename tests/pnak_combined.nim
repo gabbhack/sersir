@@ -1,4 +1,4 @@
-## S17 A70 combined 3-adapter consumer compiled WITHOUT --path.
+## Compile a client of all three adapters using only Pnak dependencies.
 ## Installs sersir_json, sersir_msgpack, and sersir_postcard together against
 ## ONE resolved sersir core (Protocol 4) and decodes/encodes one shared model
 ## from independent wire vectors in all three formats.

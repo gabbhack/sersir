@@ -43,10 +43,10 @@ else
   catchFault dropPath "reader/overflow: expected path '/0/1', got ''"
 fi
 
-# Verify exact .s.nif constructor parity against cost.nim/SchemaPlan (R4 / S12).
+# Verify exact .s.nif constructor parity against cost.nim/SchemaPlan.
 "$compiler" --silentMake c --nimcache:"$tmp/tools" -o:"$tmp/check_ctors" tests/check_ctors.nim
 "$tmp/check_ctors"
 
-# Run file-based negative compile-reject suite (S15, A40).
+# Run file-based negative compile-reject suite.
 "$compiler" --silentMake c --nimcache:"$tmp/tools" -o:"$tmp/reject_runner" tests/reject/runner.nim
 "$tmp/reject_runner" --nimcache "$tmp/cache"

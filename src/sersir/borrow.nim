@@ -1,4 +1,4 @@
-## Experimental document borrowing. Prefer owned values across asynchronous
+## Document borrowing (unstable API). Prefer owned values across asynchronous
 ## boundaries. A `Span` is an offset and count, not a pointer or a document
 ## identity. Resolve each span on the document it came from. A checked range
 ## cannot detect that it belongs to a different input of the same size.

@@ -1,4 +1,4 @@
-## Primary owner module for S04 (A12, A48, A49, A55, A58, A71, A111).
+## Owner declarations for visibility and default factory tests.
 import sersir
 import s04other
 
@@ -9,7 +9,7 @@ proc make*(): int =
   result = 19
 
 type
-  # A12: field 1 owner factory (make=19) + field 2 owner factory (s04other.make=5) inside Box[T].
+  # field 1 owner factory (make=19) + field 2 owner factory (s04other.make=5) inside Box[T].
   OwnedPair* {.serde.} = object of OtherBase
     localVal* {.defaultWith(make).}: int
 
@@ -17,7 +17,7 @@ type
     item*: T
     tag* {.defaultWith(make).}: int
 
-  # §06 / A48 / A49 / A58: 3-module stand models on grouped owner markers (NO deriveSerde).
+  # Grouped markers control field access across module boundaries.
   ModelIncluded* {.serde.} = object
     number*: int
     secret {.included.}: int
@@ -35,17 +35,17 @@ type
     number*: int
     secret*: int
 
-  # A49: unmarked foreign type with private field (client cannot derive or construct).
+  # unmarked foreign type with private field (client cannot derive or construct).
   OpaquePrivate* = object
     number*: int
     secret: int
 
-  # A55: owner uses `{.serde(skipPrivate).}` while client declares a type named `skipPrivate`.
+  # owner uses `{.serde(skipPrivate).}` while client declares a type named `skipPrivate`.
   SkipPrivateModel* {.serde(skipPrivate).} = object
     id*: int
     hidden {.defaultValue: 11.}: int
 
-  # A111: exported generic ref object, inherited ref base, and nested `when`.
+  # exported generic ref object, inherited ref base, and nested `when`.
   RefBase*[T] {.serde(renameAll(SnakeCase)).} = ref object of RootObj
     baseId*: int
     payload*: T

@@ -1,5 +1,4 @@
-## MissingPolicy, D1 Opt[T], omitNone, effect/tag ordering, and positional width
-## invariants (S20: A18-A22, A43-A46, A59-A62, A106).
+## Missing fields, required options, omission, evaluation order and positional width.
 {.feature: "assumeSync".}
 import checkcalls
 import std/[assertions, opt, strutils]
@@ -11,9 +10,9 @@ from packed import PackedWriter, PackedReader, reader
 # ---------------------------------------------------------------------------
 # Named presence-aware adapter (models JSON/MessagePack null/nil semantics:
 #   - writePresence(true) sets pendingSome; writePresence(false) while pendingSome
-#     rejects with unsupportedValue (some(none) ambiguity, A62), else writes null.
+#     rejects with unsupportedValue (some(none) ambiguity), else writes null.
 #   - readPresence() peeks null token (consumes null -> false, else leaves value -> true).
-#   - readInt() on null token rejects with wrongType (A22).
+#   - readInt() on null token rejects with wrongType.
 # ---------------------------------------------------------------------------
 type
   ValKind = enum
@@ -106,7 +105,7 @@ func vInt(i: int64): Val = Val(kind: vkInt, i: i)
 func vStr(s: string): Val = Val(kind: vkStr, s: s)
 
 # ---------------------------------------------------------------------------
-# A18: skipped L + ordinary R factories execute LR, once each, stop on first error
+# skipped L + ordinary R factories execute LR, once each, stop on first error
 # across both small and 16-field wide models and all forced strategies.
 # ---------------------------------------------------------------------------
 var trace = ""
@@ -176,7 +175,7 @@ proc testA18() =
   checkLR(WideLR, "switch,batch,grouped")
 
 # ---------------------------------------------------------------------------
-# A19: inactive skipped field with alias oldMemo -> invalidValue /oldMemo;
+# inactive skipped field with alias oldMemo -> invalidValue /oldMemo;
 # active branch with both spellings -> duplicateField.
 # ---------------------------------------------------------------------------
 type
@@ -232,7 +231,7 @@ proc testA19() =
   assert r5.a and r5.memo == 5 and r5.va == 4
 
 # ---------------------------------------------------------------------------
-# A20, A43, A44, A59: D1 Opt[T] required by default across 1, 15, 16 fields
+# Opt[T] required by default across 1, 15, 16 fields
 # and all forced strategies.
 # ---------------------------------------------------------------------------
 type
@@ -280,7 +279,7 @@ assert "dispatch=switch construct=batch groups=1" in ssPlanDump((Opt16, ))
 assert "missing=required" in ssPlanDump((Opt1, ))
 assert "missing=required" in ssPlanDump((Opt16, ))
 
-template checkOptD1(T: untyped; hints: untyped) {.untyped.} =
+template checkRequiredOption(T: untyped; hints: untyped) {.untyped.} =
   block:
     # Missing key -> missingField /age
     var dEmpty = NullReader()
@@ -297,16 +296,16 @@ template checkOptD1(T: untyped; hints: untyped) {.untyped.} =
     let rVal = must(decodeNullWith(dVal, T, hints))
     assert rVal.age.isSome and rVal.age.get(0) == 25
 
-proc testD1() =
-  checkOptD1(Opt1, "linear,direct")
-  checkOptD1(Opt1, "switch,batch,grouped")
-  checkOptD1(Opt15, "switch,direct")
-  checkOptD1(Opt15, "switch,batch,grouped")
-  checkOptD1(Opt16, "switch,direct")
-  checkOptD1(Opt16, "switch,batch,ungrouped")
-  checkOptD1(Opt16, "switch,batch,grouped")
+proc testRequiredOptions() =
+  checkRequiredOption(Opt1, "linear,direct")
+  checkRequiredOption(Opt1, "switch,batch,grouped")
+  checkRequiredOption(Opt15, "switch,direct")
+  checkRequiredOption(Opt15, "switch,batch,grouped")
+  checkRequiredOption(Opt16, "switch,direct")
+  checkRequiredOption(Opt16, "switch,batch,ungrouped")
+  checkRequiredOption(Opt16, "switch,batch,grouped")
 
-  # A43 / A44: writing none keeps key with null; writing some(25) keeps key with 25
+  # writing none keeps key with null; writing some(25) keeps key with 25
   var wNone = NullWriter()
   assert must(encode(wNone, Opt1(age: none[int]()))) == @["age"]
   assert wNone.vals.len == 1 and wNone.vals[0].kind == vkNull
@@ -316,7 +315,7 @@ proc testD1() =
   assert wSome.vals.len == 1 and wSome.vals[0].kind == vkInt and wSome.vals[0].i == 25
 
 # ---------------------------------------------------------------------------
-# A45 & A22: defaultWith on Opt[int] and explicit null into int with default.
+# defaultWith on Opt[int] and explicit null into int with default.
 # ---------------------------------------------------------------------------
 var ageCalls = 0
 proc makeAge(): Opt[int] =
@@ -336,31 +335,31 @@ type
     n {.defaultWith(makeInt).}: int
 
 proc testA45AndA22() =
-  # A45: missing key -> some(25) with 1 factory call
+  # missing key -> some(25) with 1 factory call
   ageCalls = 0
   var dMiss = NullReader()
   let rMiss = must(decode(dMiss, OptDefault))
   assert rMiss.age.isSome and rMiss.age.get(0) == 25 and ageCalls == 1
 
-  # A45: explicit null -> none with 0 factory calls
+  # explicit null -> none with 0 factory calls
   ageCalls = 0
   var dNull = NullReader(keys: @["age"], vals: @[vNull()])
   let rNull = must(decode(dNull, OptDefault))
   assert rNull.age.isNone and ageCalls == 0
 
-  # A45: writing none keeps key with null
+  # writing none keeps key with null
   var w = NullWriter()
   assert must(encode(w, OptDefault(age: none[int]()))) == @["age"]
   assert w.vals.len == 1 and w.vals[0].kind == vkNull
 
-  # A22: explicit null into int with default -> wrongType /n, 0 factory calls
+  # explicit null into int with default -> wrongType /n, 0 factory calls
   intCalls = 0
   var dBad = NullReader(keys: @["n"], vals: @[vNull()])
   let eBad = rejected(decode(dBad, IntDefault))
   assert eBad.kind == wrongType and eBad.path == "/n" and intCalls == 0
 
 # ---------------------------------------------------------------------------
-# A21, A46, A62: omitNone for Opt[int] and Opt[Opt[int]], positional reject,
+# omitNone for Opt[int] and Opt[Opt[int]], positional reject,
 # and Postcard/Packed Opt[Opt[int]] without omitNone preserving [1, 0].
 # ---------------------------------------------------------------------------
 type
@@ -378,7 +377,7 @@ assert "missing=omitNone" in ssPlanDump((OmitOpt, ))
 assert "namedOnly=true" in ssPlanDump((OmitOpt, ))
 
 proc testOmitNone() =
-  # A21 / A46: none omitted on write; missing restores none; explicit null -> none; some(25) -> 25
+  # none omitted on write; missing restores none; explicit null -> none; some(25) -> 25
   var wNone = NullWriter()
   assert must(encode(wNone, OmitOpt(id: 1, age: none[int]()))) == @["id"]
 
@@ -403,7 +402,7 @@ proc testOmitNone() =
   let eWrong = rejected(decode(dWrong, OmitOpt))
   assert eWrong.kind == wrongType and eWrong.path == "/age"
 
-  # A62: omitNone on Opt[Opt[int]]
+  # omitNone on Opt[Opt[int]]
   var wnNone = NullWriter()
   assert must(encode(wnNone, OmitNestedOpt(age: none[Opt[int]]()))) == @[]
 
@@ -433,7 +432,7 @@ proc testOmitNone() =
   assert rpp.age.isSome and rpp.age.get(some(99)).isNone
 
 # ---------------------------------------------------------------------------
-# A60: Generic Normal[Opt[int]] and 3 independent bool selectors with age only
+# Generic Normal[Opt[int]] and 3 independent bool selectors with age only
 # in first active branch, comparing DirectConstruct and SharedChoiceConstruct.
 # ---------------------------------------------------------------------------
 type
@@ -472,7 +471,7 @@ proc testA60() =
   checkA60("shared")
 
 # ---------------------------------------------------------------------------
-# A61: Required field before failing factory, and failing factory BEFORE selector
+# Required field before failing factory, and failing factory BEFORE selector
 # when an inactive branch payload was supplied.
 # ---------------------------------------------------------------------------
 var earlyCalls = 0
@@ -516,7 +515,7 @@ proc testA61() =
   assert e3.kind == invalidValue and e3.path == "/early" and earlyCalls == 1
 
 # ---------------------------------------------------------------------------
-# A106: Positional variant without conditional omission — wrong width is NEVER
+# Positional variant without conditional omission — wrong width is NEVER
 # masked by default; false/none/""/0 all roundtrip as present data.
 # ---------------------------------------------------------------------------
 type
@@ -613,7 +612,7 @@ proc testA106() =
 
 testA18()
 testA19()
-testD1()
+testRequiredOptions()
 testA45AndA22()
 testOmitNone()
 testA60()

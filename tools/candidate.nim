@@ -1,4 +1,4 @@
-## S16: Coordinated 4-SHA candidate manifest & verification (A41, A107).
+## Verify a coordinated Sersir release across the core and its three adapters.
 ## Strictly separates exact candidate verification from 4-main observation and
 ## `latest` compiler checks. Never mutates repository manifests.
 import std/[cmdline, envvars, os, osproc, strutils, syncio, tables]
@@ -286,7 +286,7 @@ proc cmdSelftest(core, json, mp, pc: string) {.raises.} =
     if dirExists(tmp): removeDir(path(tmp))
 
   var err = ""
-  # A41: record candidate and 4-main observation without mutating any repo.
+  # Recording candidates and main branch observations must leave the repositories untouched.
   if not writeManifest("candidate", tmp / "candidate.env", core, json, mp, pc, "", err): fail(err)
   if not writeManifest("observe-main", tmp / "observe.env", core, json, mp, pc, "", err): fail(err)
   if not checkManifest(tmp / "candidate.env", core, json, mp, pc, false, false, "", err): fail(err)
@@ -303,10 +303,10 @@ proc cmdSelftest(core, json, mp, pc: string) {.raises.} =
   if "expected=pinned actual=latest" notin err:
     fail("selftest FAIL: unexpected latest-track error: " & err)
 
-  # A107: substitute one repo with a DIFFERENT commit SHA having IDENTICAL src/.
+  # A different commit with identical source files must still fail the pin check.
   let jsonSameSrc = tmp / "json_same_src"
   discard execCmdEx(shell(["git", "clone", "-q", json, jsonSameSrc]))
-  discard gitOut(jsonSameSrc, ["commit", "--allow-empty", "-q", "-m", "A107: synthetic commit with identical src"])
+  discard gitOut(jsonSameSrc, ["commit", "--allow-empty", "-q", "-m", "Create a commit with identical source files"])
   let origJson = gitOut(json, ["rev-parse", "HEAD"])
   let altJson = gitOut(jsonSameSrc, ["rev-parse", "HEAD"])
   if origJson == altJson: fail("selftest FAIL: synthetic commit matched original SHA")
@@ -317,7 +317,7 @@ proc cmdSelftest(core, json, mp, pc: string) {.raises.} =
     fail("selftest FAIL: substituted same-src commit was accepted")
   if ("expected=" & origJson & " actual=" & altJson) notin err:
     fail("selftest FAIL: unexpected same-src error: " & err)
-  echo "selftest A107 (same-src different-commit repo) blocked: ", err
+  echo "selftest (same-src different-commit repo) blocked: ", err
 
   # Stage A (positive): all 3 adapters pin frozen core SHA -> --check-manifests MUST PASS.
   let mCore = tmp / "m_core"
@@ -347,11 +347,11 @@ proc cmdSelftest(core, json, mp, pc: string) {.raises.} =
     if not replaceNimblePin(dir / (pkg & ".nimble"), mcSha): fail("selftest: cannot pin " & pkg)
     replaceWorkflowRef(dir / ".github/workflows/ci.yml", "gabbhack/sersir", mcSha)
     discard gitOut(dir, ["add", pkg & ".nimble", ".github/workflows/ci.yml"])
-    discard gitOut(dir, ["commit", "--allow-empty", "-q", "-m", "Update core pins for S16 verification"])
+    discard gitOut(dir, ["commit", "--allow-empty", "-q", "-m", "Update core pins for release verification"])
 
   if not writeManifest("candidate", tmp / "stageA.env", mCore, mJson, mMp, mPc, "", err): fail(err)
   if not checkManifest(tmp / "stageA.env", mCore, mJson, mMp, mPc, true, false, "", err): fail(err)
-  echo "selftest A107 (Stage A aligned adapter manifests) PASSED"
+  echo "selftest (Stage A aligned adapter manifests) PASSED"
 
   # Stage A (negative): drift one adapter's .nimble to a different core SHA -> MUST FAIL.
   let mJsonDrift = tmp / "m_json_drift"
@@ -359,13 +359,13 @@ proc cmdSelftest(core, json, mp, pc: string) {.raises.} =
   const FakeCoreSha = "1111111111111111111111111111111111111111"
   if not replaceNimblePin(mJsonDrift / "sersir_json.nimble", FakeCoreSha): fail("selftest: cannot drift JSON")
   discard gitOut(mJsonDrift, ["add", "sersir_json.nimble"])
-  discard gitOut(mJsonDrift, ["commit", "-q", "-m", "Drift nimble core pin for S16 verification"])
+  discard gitOut(mJsonDrift, ["commit", "-q", "-m", "Drift nimble core pin for release verification"])
   if not writeManifest("candidate", tmp / "stageA_drift.env", mCore, mJsonDrift, mMp, mPc, "", err): fail(err)
   if checkManifest(tmp / "stageA_drift.env", mCore, mJsonDrift, mMp, mPc, true, false, "", err, quiet = true):
     fail("selftest FAIL: drifted nimble pin was accepted")
   if ("expected=" & mcSha & " actual=" & FakeCoreSha) notin err:
     fail("selftest FAIL: unexpected nimble drift error: " & err)
-  echo "selftest A107 (drifted nimble pin) blocked: ", err
+  echo "selftest (drifted nimble pin) blocked: ", err
 
   # Stage B (positive): CI-only bump commit on sersir pinning the 3 adapter SHAs ->
   # writeManifest detects SERSIR_CORE_SHA automatically without manual edits!
@@ -380,12 +380,12 @@ proc cmdSelftest(core, json, mp, pc: string) {.raises.} =
   if onlyAdapterPinsChanged(before, readFile(coreCi) & "# another change\n"):
     fail("selftest FAIL: accepted unrelated workflow edits in the pin bump")
   discard gitOut(mCore, ["add", ".github/workflows/ci.yml"])
-  discard gitOut(mCore, ["commit", "-q", "-m", "Update adapter pins in ci.yml for S16 verification"])
+  discard gitOut(mCore, ["commit", "-q", "-m", "Update adapter pins in ci.yml for release verification"])
   if not writeManifest("candidate", tmp / "stageB.env", mCore, mJson, mMp, mPc, "", err): fail(err)
   if ("SERSIR_CORE_SHA=" & mcSha) notin readFile(tmp / "stageB.env"):
     fail("selftest FAIL: Stage B manifest missing auto-detected SERSIR_CORE_SHA=" & mcSha)
   if not checkManifest(tmp / "stageB.env", mCore, mJson, mMp, mPc, true, true, "", err): fail(err)
-  echo "selftest A107 (Stage B CI-only bump + adapter manifests) PASSED"
+  echo "selftest (Stage B CI-only bump + adapter manifests) PASSED"
 
   # GitHub keeps the previous main tip as first parent, not the pinned core.
   let release = gitOut(mCore, ["rev-parse", "HEAD"])
@@ -394,7 +394,7 @@ proc cmdSelftest(core, json, mp, pc: string) {.raises.} =
   discard gitOut(mCore, ["merge", "--no-ff", "--no-edit", "-q", release])
   if not writeManifest("candidate", tmp / "merge.env", mCore, mJson, mMp, mPc, "", err): fail(err)
   if not checkManifest(tmp / "merge.env", mCore, mJson, mMp, mPc, true, true, "", err): fail(err)
-  echo "selftest A107 (merged Stage B + adapter manifests) PASSED"
+  echo "selftest (merged Stage B + adapter manifests) PASSED"
 
   # Stage B (negative): add an empty same-src commit to m_json so sersir/ci.yml drifts -> MUST FAIL.
   discard gitOut(mJson, ["commit", "--allow-empty", "-q", "-m", "Synthetic adapter commit with identical src"])
@@ -406,14 +406,14 @@ proc cmdSelftest(core, json, mp, pc: string) {.raises.} =
     fail("selftest FAIL: drifted sersir/ci.yml pin was accepted")
   if ("expected=" & newMj & " actual=" & mjSha) notin err:
     fail("selftest FAIL: unexpected Stage B drift error: " & err)
-  echo "selftest A107 (drifted sersir/ci.yml pin) blocked: ", err
+  echo "selftest (drifted sersir/ci.yml pin) blocked: ", err
 
-  # Verify original 4 repos had zero mutations throughout selftest (A41).
+  # Verify original 4 repos had zero mutations throughout the self-test.
   if not requireCleanRepo("sersir", core, err): fail(err)
   if not requireCleanRepo("sersir_json", json, err): fail(err)
   if not requireCleanRepo("sersir_msgpack", mp, err): fail(err)
   if not requireCleanRepo("sersir_postcard", pc, err): fail(err)
-  echo "S16 candidate selftest PASSED (A41, A107)"
+  echo "Candidate self-test passed"
 
 proc main() {.raises.} =
   let args = commandLineParams()

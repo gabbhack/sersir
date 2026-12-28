@@ -1,6 +1,4 @@
-## Independent JSON (buffer + 1-byte stream) and MessagePack wire vectors for S28
-## (A63, A78, A79, A80, A81): external, internal, adjacent, untagged sums,
-## shared fields before/after case, mixed native + explicit case, error paths.
+## Verify tagged and untagged sums with buffered JSON, streaming JSON and MessagePack.
 import std/[assertions, opt, streams]
 import sersir, sersir_json, sersir_json/io, sersir_msgpack, checkcalls
 
@@ -52,7 +50,7 @@ type
 template readStream(text: string; T: untyped): untyped {.untyped.} =
   readJson(newStringStream(text), T)
 
-# A78: External, internal, adjacent with shared fields before & after case
+# External, internal, adjacent with shared fields before & after case
 let extCircleJson = """{"circle":{"header":1,"radius":10,"footer":2}}"""
 let extPointJson = """{"point":{"header":3,"footer":4}}"""
 assert must(toJson(ExtShape.Circle(header: 1, radius: 10, footer: 2))) == extCircleJson
@@ -78,7 +76,7 @@ let adjMp = must(toMsgPack(AdjShape.Circle(header: 1, radius: 10, footer: 2)))
 assert must(toJson(must(fromMsgPack(adjMp, AdjShape)))) == adjCircleJson
 assert must(toMsgPack(must(fromJson(adjCircleJson, AdjShape)))) == adjMp
 
-# A78: Mixed native + explicit case with shared field before native case
+# Mixed native + explicit case with shared field before native case
 let mixJson = """{"type":"circle","header":1,"radius":10,"bordered":true,"stroke":3,"footer":2}"""
 let mixVal = MixedShape.Circle(header: 1, radius: 10, bordered: true, stroke: 3, footer: 2)
 assert must(toJson(mixVal)) == mixJson
@@ -86,7 +84,7 @@ let mixMp = must(toMsgPack(mixVal))
 assert must(toJson(must(fromMsgPack(mixMp, MixedShape)))) == mixJson
 assert must(toMsgPack(must(fromJson(mixJson, MixedShape)))) == mixMp
 
-# A79: Tag not first, duplicate tag, wrong adjacent payload key, unknown tag (JSON + MP)
+# Tag not first, duplicate tag, wrong adjacent payload key, unknown tag (JSON + MP)
 block:
   let e1 = rejected(fromJson("""{"radius":10,"type":"circle","header":1,"footer":2}""", IntShape))
   assert e1.kind == invalidValue and e1.path == "/radius"
@@ -106,7 +104,7 @@ block:
   let e7 = rejected(fromMsgPack(mpWrongPayload, AdjShape))
   assert e7.kind == invalidValue and e7.path == "/wrong"
 
-# A80, A63, A81: Untagged with shared id, omitNone sibling, bare Opt anchor, conflict path on 2nd key
+# Untagged with shared id, omitNone sibling, bare Opt anchor, conflict path on 2nd key
 block:
   assert must(toJson(Event.Click(id: 1, x: 5, note: none[string]()))) == """{"id":1,"x":5}"""
   assert must(toJson(Event.Nullable(id: 2, optVal: none[int]()))) == """{"id":2,"optVal":null}"""
@@ -135,7 +133,7 @@ block:
   let ecMp = rejected(fromMsgPack(mpConf, Event))
   assert ecMp.kind == invalidValue and ecMp.path == "/width"
 
-# R1 & R4 integration checks across JSON (buf + stream) and MessagePack.
+# Compare direct and shared constructor strategies on JSON and MessagePack.
 proc r1NonNegative(x: int) {.raises: SerdeFailure.} =
   if x < 0: reject(invalidValue, "negative value")
 
@@ -175,7 +173,7 @@ type
     else: discard
 
 block:
-  # R1: skipDeserializing defaultValue(-1) with validate must pass under shared strategy.
+  # skipDeserializing defaultValue(-1) with validate must pass under shared strategy.
   let okJson = """{"active":3,"a":"off","b":"off","c":"off"}"""
   let jv = must(fromJson(okJson, R1IntRow))
   assert jv.ignored == -1 and jv.active == 3
@@ -192,7 +190,7 @@ block:
   let badActive = rejected(fromJson("""{"active":3,"a":"on","x":-4,"b":"off","c":"off"}""", R1IntRow))
   assert badActive.kind == invalidValue and badActive.path == "/x"
 
-  # R4: dependent flattened child roundtrip across JSON buf/stream and MessagePack.
+  # dependent flattened child roundtrip across JSON buf/stream and MessagePack.
   let depVal = R4IntRow(flag0: true, v0: 1, flag1: false, flag2: true, v2: 2, needed: true,
                         field9: R4IntPart(flag9: true, v9: 9))
   let depJson = must(toJson(depVal))
@@ -208,7 +206,7 @@ block:
   assert depBad.kind == invalidValue and depBad.path == "/flag9"
 
 
-# PR #24 audit #2, #5, #6 integration checks (JSON buf/stream + MessagePack).
+# Invalid references and discriminators must fail before custom code runs.
 var p24ValCalls {.threadvar.}: int
 var p24ToWireCalls {.threadvar.}: int
 var p24CodecCalls {.threadvar.}: int
@@ -293,8 +291,8 @@ type
     of Beta:
       v: int
 
-block p24AuditIntegration:
-  # #2: nil ref object with via/with fails at /user & /child with 0 validator/converter/codec calls.
+block referencesAndTags:
+  # nil ref object with via/with fails at /user & /child with 0 validator/converter/codec calls.
   let nilVia = cast[P24ViaRef](nil)
   let nilWith = cast[P24WithRef](nil)
   p24ValCalls = 0
@@ -319,7 +317,7 @@ block p24AuditIntegration:
   assert eM2.kind == invalidValue and eM2.path == "/child"
   assert p24ValCalls == 1 and p24ToWireCalls == 1 and p24CodecCalls == 0
 
-  # #5: inactive untagged discriminator key rejected with invalidValue at /kind (JSON buf/stream + MP).
+  # inactive untagged discriminator key rejected with invalidValue at /kind (JSON buf/stream + MP).
   let badInactive = """{"outer":false,"other":1,"kind":true}"""
   let eOrdJ = rejected(fromJson(badInactive, P24OrdStrict))
   assert eOrdJ.kind == invalidValue and eOrdJ.path == "/kind"
@@ -353,7 +351,7 @@ block p24AuditIntegration:
   assert must(toJson(must(fromMsgPack(targetBytes, Destination)))) == targetJson
   assert must(toMsgPack(must(fromJson(targetJson, Destination)))) == targetBytes
 
-  # #6: directional internal tag conflict checks only the active direction.
+  # directional internal tag conflict checks only the active direction.
   assert must(toJson(P24WriteOnlyTag.Alpha(kind: 7))) == """{"kind":"Alpha","other":7}"""
   let mpTag = must(toMsgPack(P24WriteOnlyTag.Alpha(kind: 7)))
   let decJ = must(fromJson("""{"kind":"Alpha","other":7}""", P24ReadOnlyTag))
@@ -366,7 +364,7 @@ block p24AuditIntegration:
   else: assert false
 
 
-# R2 #1 & #2 integration checks (JSON + MessagePack):
+# Check field-level codecs and aliases with JSON and MessagePack.
 # - field-level via(int), with(Tag), and transparent ref field nil checks (0 validator/converter/codec calls)
 # - write-only parent flattening two paired children with colliding unused read aliases
 var r2ValCalls {.threadvar.}: int
@@ -465,7 +463,7 @@ block r2FieldNilAndFlattenIntegration:
   let ejOpt = rejected(toJson(R2FieldParent(user: u1, aliased: u2, maybe: some(nilU))))
   assert ejOpt.kind == invalidValue and ejOpt.path == "/maybe"
 
-  # R2 #2: two paired flattenable children with colliding unused read aliases inside write-only parent.
+  # two paired flattenable children with colliding unused read aliases inside write-only parent.
   assert must(toJson(R2WriteEnvelope(left: R2Left(a: 1), right: R2Right(b: 2)))) == """{"a":1,"b":2}"""
   let mpEnv = must(toMsgPack(R2WriteEnvelope(left: R2Left(a: 1), right: R2Right(b: 2))))
   assert mpEnv == @[0x82'u8, 0xa1, 97, 1, 0xa1, 98, 2]

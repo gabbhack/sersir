@@ -876,7 +876,7 @@ proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: G
     o.owner = owner.owner
     o.noWrite = o.noWrite or owner.privateWrite
     o.noRead = o.noRead or owner.privateRead
-    # Policy (D2/D2+) is checked independently of access authorization.
+    # Check the owner privacy policy independently of field access.
     if ctx.publicBoundary:
       let excludedHere = if owner.reading: o.noRead else: o.noWrite
       if not o.included and not excludedHere and not o.untagged:

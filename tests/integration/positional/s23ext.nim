@@ -1,4 +1,4 @@
-## S23 positional integration (A73, A74, A76):
+## Presence, custom conversions and reference safety across all adapters.
 ## Confirms Postcard's framedPresence actually advances cursor position on every
 ## readPresence call, permits finite transparent -> Opt[Chain] -> Chain, and
 ## validates with(C) & via(W) across all three adapters.
@@ -28,7 +28,7 @@ proc depth(c: Chain): int =
   of Some(child): result = 1 + depth(child)
   of None(): result = 0
 
-# 1. A76: Directly confirm Postcard's readPresence consumes a real 1-byte flag on both 0 and 1.
+# 1. Confirm Postcard's readPresence consumes a real 1-byte flag on both 0 and 1.
 block postcardFramedPresenceAdvances:
   var r0 = reader([0'u8])
   assert r0.position == 0
@@ -42,7 +42,7 @@ block postcardFramedPresenceAdvances:
   assert not must(r1.readPresence())
   assert r1.position == 2
 
-# 2. A76: Finite transparent -> Opt[Chain] -> Chain succeeds on Postcard and fails cleanly on truncation.
+# 2. Finite transparent -> Opt[Chain] -> Chain succeeds on Postcard and fails cleanly on truncation.
 block postcardFiniteChain:
   let c0 = must(fromPostcard([0'u8], Chain))
   assert depth(c0) == 0 and must(toPostcard(c0)) == @[0'u8]
@@ -56,7 +56,7 @@ block postcardFiniteChain:
   # Truncated chain stops cleanly with invalidSyntax (no infinite recursion).
   assert rejected(fromPostcard([1'u8, 1], Chain)).kind == invalidSyntax
 
-# 3. A73 & A74 across all three formats (JSON, MessagePack, Postcard).
+# 3. Compare field codecs and conversion hooks across all three formats.
 block threeFormatWithAndVia:
   let ev = Event(createdAt: DateTime(unix: 42, iso: "u:42"), updatedAt: DateTime(unix: 4, iso: "2026"))
   let pc = must(toPostcard(ev))
@@ -72,7 +72,7 @@ block threeFormatWithAndVia:
   assert must(toJson(uPc)) == """{"name":"Lin","age":29}"""
 
 
-# 4. PR #24 audit #2: nil ref object with via(int) and with(Tag) on Postcard (0 validator/converter/codec calls).
+# 4. Nil ref object with via(int) and with(Tag) on Postcard (0 validator/converter/codec calls).
 var pcValCalls {.threadvar.}: int
 var pcToWireCalls {.threadvar.}: int
 var pcCodecCalls {.threadvar.}: int
@@ -137,7 +137,7 @@ block postcardNilRefViaWith:
   assert pcValCalls == 4 and pcToWireCalls == 1 and pcCodecCalls == 1
 
 
-# 5. R2 #1: field-level via(int), with(Tag), and transparent ref field nil checks on Postcard.
+# 5. Field-level via(int), with(Tag), and transparent ref field nil checks on Postcard.
 var pcFValCalls {.threadvar.}: int
 var pcFToWireCalls {.threadvar.}: int
 var pcFCodecCalls {.threadvar.}: int

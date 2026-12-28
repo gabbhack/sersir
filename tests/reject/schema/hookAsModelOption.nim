@@ -1,4 +1,4 @@
-# id: s23RemovedModelFromWire
+# id: hookAsModelOption
 # mode: check
 # category: schema
 # expect: sersir: unknown option fromWire on Row
