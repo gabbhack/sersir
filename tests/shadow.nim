@@ -16,25 +16,34 @@ type
 const shadow = Point(x: 7)
 func read*(p: Point = Point()): int = p.x
 template take*(p: Point = Point(x: 1)): int = p.x
-func increase(x: int): int = x + 1
-var abs*: proc(x: int): int {.nimcall, noSideEffect.} = increase
+func increase(): int = 6
+var abs*: proc(): int {.nimcall, noSideEffect.} = increase
 func omit*(x: int): bool = x == 0
+func makeEmpty*(): Point = Point()
+func makeKey*(): Key = Key(7)
+func makeApplied*(): Id[int] = Id[int](8)
+func makeNumber*(): Natural = Natural(9)
+func makeSize*(): len = len(10)
+func makeOption*(): Opt = Opt()
 
 type
-  Entry* {.serde.} = object
-    plain* {.defaultValue: read().}: int
-    expanded* {.defaultValue: take().}: int
-    indirect* {.defaultValue: abs(5).}: int
-    empty* {.defaultValue: Point(), skipDeserializing.}: Point
-    key* {.defaultValue: Key(7), skipDeserializing.}: Key
-    applied* {.defaultValue: Id[int](8), skipDeserializing.}: Id[int]
-  Other* = object
-    number* {.defaultValue: Natural(9), skipped.}: Natural
-    size* {.defaultValue: len(10), skipped.}: len
-    option* {.defaultValue: Opt(), skipped.}: Opt
-    visible* {.skipSerializeIf(omit), defaultValue.}: int
-
-deriveSerde(Other)
+  Entry* {.deserialize.} = object
+    plain* {.defaultWith(read).}: int
+    expanded* {.defaultWith(take).}: int
+    indirect* {.defaultWith(abs).}: int
+    empty* {.defaultWith(makeEmpty), skipDeserializing.}: Point
+    key* {.defaultWith(makeKey), skipDeserializing.}: Key
+    applied* {.defaultWith(makeApplied), skipDeserializing.}: Id[int]
+  Other* {.deserialize.} = object
+    number* {.defaultWith(makeNumber), skipped.}: Natural
+    size* {.defaultWith(makeSize), skipped.}: len
+    option* {.defaultWith(makeOption), skipped.}: Opt
+    visible* {.defaultValue.}: int
+  OtherOut* {.serialize.} = object
+    number* {.skipped.}: Natural
+    size* {.skipped.}: len
+    option* {.skipped.}: Opt
+    visible* {.skipSerializeIf(omit).}: int
 
 proc check*(a: Entry; b: Other) =
   assert a.plain == 0 and a.expanded == 1 and a.empty.x == 0
@@ -46,4 +55,4 @@ proc local*() =
   var empty = script(@[], @[])
   check(must(decode(empty, Entry)), must(decode(empty, Other)))
   var keys = KeyWriter()
-  assert must(encode(keys, Other())) == @[]
+  assert must(encode(keys, OtherOut())) == @[]

@@ -17,16 +17,15 @@ type
     ssWriter: T
     ssIndex: int
     result: string
-  Explicit[ssModel, ssWriter] = object
+  Explicit[ssModel, ssWriter] {.serde.} = object
     ssNif0: ssModel
     ssValue0: ssWriter
-  Branch = object
+  Branch {.serde.} = object
     case
     of Hit: ssObj: int
     of Miss: discard
 
-deriveSerde(Explicit, Branch)
-let ssIndex = 42
+const ssIndex = 42
 var ssReader = reader([1'u8, 2, 3, 1, 120])
 let row = must(decode(ssReader, Example[int]))
 assert row.ssReader == 1 and row.ssWriter == 2 and row.ssIndex == 3 and row.result == "x"
@@ -60,12 +59,21 @@ const
   ssKeep0 = 19
 func omit[N: static int](v: int): bool = v == N
 
-type Shadows {.serde.} = object
-  a {.defaultValue: ssIndex, skipSerializeIf(omit[ssKeep0]).}: int
-  b {.defaultValue: ssNames + ssSlots.}: int
-  c {.defaultValue: ssValue0 + ssCount.}: int
-  d {.defaultValue: ssText + ssKey.}: int
-  e {.defaultValue: ssHit + ssNum.}: int
+func makeNamesSlots(): int = ssNames + ssSlots
+func makeValueCount(): int = ssValue0 + ssCount
+func makeTextKey(): int = ssText + ssKey
+func makeHitNum(): int = ssHit + ssNum
+
+type
+  Shadows {.deserialize.} = object
+    a {.defaultValue: ssIndex.}: int
+    b {.defaultWith(makeNamesSlots).}: int
+    c {.defaultWith(makeValueCount).}: int
+    d {.defaultWith(makeTextKey).}: int
+    e {.defaultWith(makeHitNum).}: int
+  ShadowsOut {.serialize.} = object
+    a {.skipSerializeIf(omit[ssKeep0]).}: int
+    b, c, d, e: int
 
 var partial = script(@["b"], @[50])
 let restored = must(decode(partial, Shadows))
@@ -74,7 +82,7 @@ assert restored.d == 29 and restored.e == 35
 var empty = script(@[], @[])
 assert must(decode(empty, Shadows)).b == 27
 var keys: KeyWriter
-assert must(encode(keys, Shadows(a: 19))) == @["b", "c", "d", "e"]
+assert must(encode(keys, ShadowsOut(a: 19))) == @["b", "c", "d", "e"]
 
 # Field selectors are model syntax, even if they resemble splicer slots.
 type Exported {.serde.} = object

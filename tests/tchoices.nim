@@ -49,17 +49,19 @@ for mask in 0 ..< 256:
     assert must(encode(w, row)) == wire
   except SerdeFailure as failure: panic diagnostic(failure).message
 
-proc flag[D: Deserializer](d: var D): bool {.untyped, raises: SerdeFailure.} = d.readInt() != 0
+type FlagCodec = object
+proc deserialize[D: Deserializer](d: var D; t: typedesc[bool]; c: typedesc[FlagCodec]): bool {.raises: SerdeFailure.} =
+  d.readInt() != 0
 proc unused(): int =
   panic "inactive fallback evaluated"
   0
 
-type Multiple[T] {.serde.} = object
-  case a {.deserializeWith: flag.}: bool
+type Multiple[T] {.deserialize.} = object
+  case a {.with(FlagCodec).}: bool
   of true: x {.renamed("a/b~").}: T
-  else: y {.aliases("old/~"), defaultValue: unused().}: int
-  case b {.deserializeWith: flag.}: bool
-  of true: opt: Opt[T]
+  else: y {.aliases("old/~"), defaultWith(unused).}: int
+  case b {.with(FlagCodec).}: bool
+  of true: opt {.omitNone.}: Opt[T]
   else: discard
   case c {.untagged.}: bool
   of true: data: int
@@ -82,7 +84,7 @@ expect(@["a", "y"], @[1, 2], missingField, "/b")
 expect(@["a", "b", "other", "y"], @[1, 0, 3, 2], invalidValue, "/y")
 expect(@["a", "b", "other", "old/~"], @[1, 0, 3, 2], invalidValue, "/old~1~0")
 expect(@["a", "b", "other"], @[1, 0, 3], missingField, "/a~1b~0")
-expect(@["a", "b", "data", "other"], @[1, 0, 1, 2], invalidValue, "")
+expect(@["a", "b", "data", "other"], @[1, 0, 1, 2], invalidValue, "/other")
 expect(@["a", "b"], @[1, 0], invalidValue, "")
 
 type Payload[T] {.serde.} = object
@@ -103,8 +105,8 @@ try:
   assert v.primary == @[1'u8, 2] and v.backup == @[3'u8]
 except SerdeFailure as failure: panic diagnostic(failure).message
 
-type Job {.serde.} = object
-  case active {.deserializeWith: flag.}: bool
+type Job {.deserialize.} = object
+  case active {.with(FlagCodec).}: bool
   of false: discard
   of true: payload {.aliases("old/~").}: int
 

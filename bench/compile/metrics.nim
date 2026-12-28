@@ -116,12 +116,12 @@ proc header*(data: string; request = false): string {.raises.} =
 proc column*(name: string): string {.raises.} =
   case name
   of "writeFlag", "readFlag": result = "flag"
-  of "ssWriteBody": result = "write"
-  of "ssReadBody": result = "read"
-  of "ssBindExpr", "ssCheckBinding": result = "binding"
+  of "ssWriteBody", "ssEnumWrite": result = "write"
+  of "ssReadBody", "ssReadBodyWith", "ssEnumRead": result = "read"
+  of "ssBindExpr", "ssCheckBinding", "ssCheckVia", "ssCheckViaCycle": result = "binding"
   of "ssHasMarker": result = "marker"
   of "keyLiteral": result = "key_literal"
-  of "ssRegister", "deriveSerde", "deriveSerialize", "deriveDeserialize": result = "derive"
+  of "ssRegister", "ssPlanDump", "deriveSerde", "deriveSerialize", "deriveDeserialize": result = "derive"
   of "optSome", "tableLookup", "tableStore": result = "stdops"
   else: fail("Unrecognized plugin input: " & name)
 

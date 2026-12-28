@@ -1,0 +1,62 @@
+---
+title: Serialization for Nimony
+hide:
+  - footer
+---
+
+# Contents
+
+<!-- cover -->
+
+Change only the title of a GitHub issue.
+
+```nim
+import std/syncio
+import sersir, sersir_json
+
+type IssueTitle {.serde.} = object
+  title: string
+
+let data = """{
+  "number": 42, "title": "Fix search"
+}"""
+try:
+  var edit = fromJson(data, IssueTitle)
+  edit.title = "[Docs] " & edit.title
+  echo toJson(edit)
+except SerdeFailure as failure:
+  echo diagnostic(failure).message
+```
+
+Output: `{"title":"[Docs] Fix search"}`
+
+<!-- cover -->
+
+[Get started](guide/start.md) with the GitHub example or
+[download a complete program](guide/examples/github_issue.nim).
+
+## Choose a format
+
+| If you need to… | Start with | Try it |
+| --- | --- | --- |
+| Call a web API or read a file | [JSON](json/index.md) | [Read nested objects](json/models.md) |
+| Send named records with binary data | [MessagePack](msgpack/index.md) | [Update a stock count](msgpack/index.md#choose-a-map-representation) |
+| Send commands to a device with a shared schema | [Postcard](postcard/index.md) | [Handle two firmware versions](postcard/index.md#schema-compatibility) |
+
+## Work with models
+
+- [Choose which fields to keep](guide/models.md) and [rename or omit keys](guide/annotations.md).
+- [Validate a value](guide/conversions.md) or [write a codec for a type](guide/codecs.md).
+- [Report an error](guide/limits.md), [limit input](guide/limits.md#bound-a-decode) or [reuse a buffer](guide/ownership.md).
+- Browse [runnable programs](guide/examples/index.md) and the [API reference](reference.md).
+
+## Add a format
+
+[Build a reader and writer](guide/adapters.md) for a small text format.
+Then check the [adapter contract](guide/design.md) and
+[test your implementation](guide/conformance.md).
+
+## Reference
+
+[Compiler setup](guide/compiler.md) · [Compatibility](guide/release.md) ·
+[Documentation for AI tools](llms.txt)

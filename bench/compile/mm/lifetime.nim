@@ -9,14 +9,24 @@ type
     id: int
     next: nil Lease
 when defined(sersirLayouts):
-  type
-    Leases {.serde(transparent).} = object
-      values: seq[Lease]
-    Group = object
-      items: Leases
-    Batch {.serde.} = ref object
-      group {.flatten.}: Group
-      ok: bool
+  when SersirProtocolVersion >= 4:
+    type
+      Leases {.serde(transparent).} = object
+        values: seq[Lease]
+      Group {.flattenable.} = object
+        items: Leases
+      Batch {.serde.} = ref object
+        group {.flatten.}: Group
+        ok: bool
+  else:
+    type
+      Leases {.serde(transparent).} = object
+        values: seq[Lease]
+      Group = object
+        items: Leases
+      Batch {.serde.} = ref object
+        group {.flatten.}: Group
+        ok: bool
   template items(x: Batch): untyped = x.group.items.values
 else:
   type Batch {.serde.} = ref object

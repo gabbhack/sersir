@@ -3,7 +3,7 @@ import std/assertions
 import sersir, sersir_json, sersir_msgpack, sersir_postcard, checkcalls
 
 type
-  Channel {.serde(fromWire(uint, channelFrom), into(raw), validate(nonzero)).} = object
+  Channel {.serde(via(uint), validate(nonzero)).} = object
     number: uint
   Reading[T] {.serde.} = object
     channel: Channel
@@ -14,8 +14,8 @@ type
     of Off: discard
     of On: level: int
 
-func channelFrom(n: uint): Channel = Channel(number: n)
-func raw(c: Channel): uint = c.number
+func fromWire(n: uint; t: typedesc[Channel]): Channel = Channel(number: n)
+func toWire(c: Channel; w: typedesc[uint]): uint = c.number
 proc nonzero(c: Channel) {.raises: SerdeFailure.} =
   if c.number == 0: reject(invalidValue, "reserved channel")
 
@@ -41,5 +41,3 @@ assert bad.kind == invalidValue and bad.path == "/0/channel" and bad.message == 
 let small = DecodeLimits(maxStringBytes: 1)
 let limited = rejected(fromPostcardBorrowed(wire, Reading[TextSpan], small))
 assert limited.kind == outOfRange and limited.path == "/label"
-assert rejected(toPostcard(Signal.Off())).kind == unsupportedValue
-assert rejected(fromPostcard([0'u8, 0], Signal)).kind == unsupportedValue

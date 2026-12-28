@@ -1,0 +1,166 @@
+{% extends "base.html" %}
+
+{# The same contents appear on the cover and in the margin of each chapter. #}
+{% set path = page.url | d("") %}
+{% set volume = (path | split("/")) | first %}
+{% set home = volume ~ "/" %}
+{% if volume == "json" %}
+  {% set name = "JSON" %}
+  {% set subtitle = "Text documents for Nimony" %}
+  {% set chapters = [
+    ["01", "Read and write a record", "json/#read-and-write-a-record"],
+    ["02", "Nested models", "json/models/"],
+    ["03", "Recipes", "json/recipes/"],
+    ["04", "Streams and limits", "json/architecture/"],
+    ["05", "Reuse output buffers", "json/performance/"],
+    ["A", "API reference", "api/sersir_json.html"]
+  ] %}
+{% elif volume == "msgpack" %}
+  {% set name = "MessagePack" %}
+  {% set subtitle = "Binary maps for Nimony" %}
+  {% set chapters = [
+    ["01", "Read and write a record", "msgpack/#read-and-write-a-record"],
+    ["02", "Map representations", "msgpack/#choose-a-map-representation"],
+    ["03", "Recipes", "msgpack/recipes/"],
+    ["04", "Wire contract", "msgpack/wire/"],
+    ["05", "Examples", "msgpack/examples/"],
+    ["A", "API reference", "api/sersir_msgpack.html"]
+  ] %}
+{% elif volume == "postcard" %}
+  {% set name = "Postcard" %}
+  {% set subtitle = "Positional records for Nimony" %}
+  {% set chapters = [
+    ["01", "Read and write a record", "postcard/#read-and-write-a-record"],
+    ["02", "Schema compatibility", "postcard/#schema-compatibility"],
+    ["03", "Wire format", "postcard/#wire-format"],
+    ["04", "Borrowing and buffers", "postcard/#borrow-payloads-and-reuse-output"],
+    ["05", "Decode limits", "postcard/#decode-limits"],
+    ["A", "API reference", "api/sersir_postcard.html"]
+  ] %}
+{% else %}
+  {% set volume = "guide" %}
+  {% set name = "Sersir" %}
+  {% set home = "" %}
+  {% set subtitle = "Serialization for Nimony" %}
+  {% set chapters = [
+    ["01", "Getting started", "guide/start/"],
+    ["02", "Models and fields", "guide/models/"],
+    ["03", "Write a codec", "guide/codecs/"],
+    ["04", "Error handling", "guide/limits/"],
+    ["05", "Write a format adapter", "guide/adapters/"],
+    ["A", "API reference", "reference/"]
+  ] %}
+{% endif %}
+{% set repo = config.repo_url ~ ('_' ~ volume if home else '') %}
+{% set cover = page and page.url is defined and path == home %}
+{% if cover %}{% set excerpt = page.content | split("<!-- cover -->") %}{% endif %}
+{% set series = [["Sersir", ""], ["JSON", "json/"], ["MessagePack", "msgpack/"], ["Postcard", "postcard/"]] %}
+
+{% block header %}
+  <script src="{{ base_url }}/paper.js"></script>
+  {% if cover %}
+    <section class="cover {{ volume }}" id="cover" aria-label="{{ name }} handbook">
+      <picture class="plate">
+        {% if not home %}
+          <source media="(prefers-reduced-motion: no-preference)" srcset="{{ base_url }}/guide/logo.svg#read">
+        {% endif %}
+        <img width="650" height="650" src="{{ base_url }}/{{ volume }}/logo.svg" alt="Punched paper tape folded into an S">
+      </picture>
+      <div class="title-page">
+        <div class="folio">
+          <a href="{{ base_url }}/#contents">{{ 'Sersir' if home else 'User guide' }}</a>
+          <a href="{{ base_url }}/guide/release/">1.0.0-rc.1</a>
+          <button type="button" class="tone" aria-label="Switch color theme"></button>
+        </div>
+        <div class="mast">
+          <h1>{{ name }}</h1>
+          <p>{{ subtitle }}</p>
+        </div>
+        <div class="opening md-typeset" data-md-component="content">
+          {{ excerpt[1] | safe }}
+          <a class="begin" href="{{ '#read-and-write-a-record' if home else 'guide/start/' }}">Install and run <span aria-hidden="true">→</span></a>
+        </div>
+        <nav class="volumes" aria-label="Other volumes">
+          {% for label, target in series if target != home %}
+            {% if not loop.first %}<span aria-hidden="true">⁕</span>{% endif %}
+            <a href="{{ base_url }}/{{ target }}">{{ label }}</a>
+          {% endfor %}
+        </nav>
+      </div>
+      <nav class="chapters" aria-label="{{ name }} chapters">
+        {% for number, title, target in chapters %}
+          <a href="{{ base_url }}/{{ target }}">{{ title }}<span aria-hidden="true">{{ number }}</span></a>
+        {% endfor %}
+      </nav>
+    </section>
+  {% endif %}
+  <header class="md-header" data-md-component="header">
+    <nav class="running md-grid {{ volume }}" aria-label="Handbook">
+      <a class="wordmark" data-md-component="logo" href="{{ base_url }}/">Sersir</a>
+      <a class="contents" href="{{ base_url }}/#contents">Contents</a>
+      {% include "partials/search.html" %}
+      <button type="button" class="tone" aria-label="Switch color theme"></button>
+    </nav>
+  </header>
+{% endblock %}
+
+{% block content %}
+  {% if cover %}
+    {{ excerpt[0] | safe }}{{ excerpt[2] | safe }}
+  {% else %}
+    {{ super() }}
+  {% endif %}
+{% endblock %}
+
+{% block site_nav %}
+  {% if page %}
+    <aside class="margin">
+      {% if path == "" %}
+        <div class="part">User guide</div>
+      {% elif path == "reference/" %}
+        <div class="part">Appendix</div><div class="number">A</div>
+      {% elif path == home %}
+        <div class="part">{{ name }} guide</div>
+      {% else %}
+        {% for number, title, target in chapters if target == path %}
+          <div class="part">Chapter</div><div class="number">{{ number }}</div>
+        {% else %}
+          <div class="part">{{ name }} guide</div>
+        {% endfor %}
+      {% endif %}
+      <nav class="margin-links" aria-label="{{ name }} chapters">
+        {% for number, title, target in chapters %}
+          <a href="{{ base_url }}/{{ target }}"{% if target == path %} aria-current="page"{% endif %}>{{ title }}</a>
+        {% endfor %}
+      </nav>
+      <nav class="margin-links" aria-label="Related material">
+        {% if home %}<a href="{{ base_url }}/{{ home }}">{{ name }} cover</a>{% endif %}
+        {% if volume != "msgpack" %}<a href="{{ base_url }}/{{ volume }}/examples/">Examples</a>{% endif %}
+        <a href="{{ base_url }}/{{ home }}llms.txt">llms.txt</a>
+        <a href="{{ repo }}">GitHub</a>
+      </nav>
+      {% set toc = page.toc %}
+      {% if toc and toc[0].level == 1 %}{% set toc = toc[0].children %}{% endif %}
+      {% if toc %}
+        <details class="on-page">
+          <summary>On this page</summary>
+          <nav class="margin-links" aria-label="On this page">
+            {% for entry in toc %}<a href="{{ entry.url }}">{{ entry.title }}</a>{% endfor %}
+          </nav>
+        </details>
+      {% endif %}
+    </aside>
+  {% endif %}
+{% endblock %}
+
+{% block footer %}
+  {{ super() }}
+  <nav class="colophon md-grid" aria-label="Project">
+    <a href="{{ base_url }}/">Sersir</a>
+    <a href="{{ base_url }}/{{ volume }}/examples/">Examples</a>
+    <a href="{{ base_url }}/reference/">API</a>
+    <a href="{{ base_url }}/{{ home }}llms.txt">llms.txt</a>
+    <a href="{{ repo }}">GitHub</a>
+    <a href="{{ repo }}/blob/main/LICENSE">MIT license</a>
+  </nav>
+{% endblock %}

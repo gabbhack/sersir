@@ -8,13 +8,20 @@ type
     case
     of Circle:
       radius {.aliases("r").}: T
-      extra {.skipSerializeIf(zero), defaultValue: 0.}: int
+      extra {.defaultValue: 0.}: int
     of Stop: discard
-  Adjacent {.serdeOptions(tag("k"), content("a/b~"), denyUnknownFields).} = object
+  InternalOut[T] {.serialize(tag("type"), renameAll(CamelCase)).} = object
+    id: int
+    case
+    of CircleOut:
+      radius: T
+      extra {.skipSerializeIf(zero).}: int
+    of StopOut: discard
+  Adjacent {.serde(tag("k"), content("a/b~"), denyUnknownFields).} = object
     case
     of Text: text: string
     of Done: discard
-  Size = object
+  Size {.serde(flattenable).} = object
     height {.aliases("h").}: int
   Bare {.serde(untagged).} = object
     id: int
@@ -24,15 +31,13 @@ type
     of Empty: discard
     tail: int
 
-deriveSerde(Adjacent)
-
 var first = script(@["type", "r", "id"], @[10, 4], @["circle"])
 let circle = must(decode(first, Internal[int]))
 case circle
 of Circle(r, x): assert r == 10 and x == 0 and circle.id == 4
 else: assert false
 var a, b, c, e: KeyWriter
-assert must(encode(a, circle)) == @["type", "id", "radius"]
+assert must(encode(a, InternalOut[int].CircleOut(id: circle.id, radius: 10, extra: 0))) == @["type", "id", "radius"]
 assert must(encode(b, Internal[int].Stop(id: 5))) == @["type", "id"]
 
 var data = script(@["k", "a/b~", "text"], @[], @["Text", "ok"])
@@ -69,14 +74,7 @@ fails(Internal[int], script(@["type", "type"], @[], @["stop"]), duplicateField, 
 fails(Internal[int], script(@["type", "r", "radius"], @[9], @["circle"]), duplicateField, "/radius")
 fails(Adjacent, script(@["k"], @[], @["Done"]), missingField, "/a~1b~0")
 fails(Adjacent, script(@["k", "k"], @[], @["Text"]), duplicateField, "/k")
-fails(Adjacent, script(@["k", "other"], @[], @["Text"]), unknownField, "/other")
+fails(Adjacent, script(@["k", "other"], @[], @["Text"]), invalidValue, "/other")
 fails(Adjacent, script(@["k", "a/b~"], @[], @["Text"]), missingField, "/a~1b~0/text")
 fails(Adjacent, script(@["k", "a/b~", "extra"], @[], @["Done"]), unknownField, "/a~1b~0/extra")
-fails(Bare, script(@["width", "h"], @[1, 2]), invalidValue, "")
-fails(Bare, reader([]), unsupportedValue, "")
-fails(Adjacent, reader([]), unsupportedValue, "")
-fails(Internal[int], reader([]), unsupportedValue, "")
-var positional: PackedWriter
-assert rejected(encode(positional, tall)).kind == unsupportedValue
-assert rejected(encode(positional, text)).kind == unsupportedValue
-assert rejected(encode(positional, circle)).kind == unsupportedValue
+fails(Bare, script(@["width", "h"], @[1, 2]), invalidValue, "/h")

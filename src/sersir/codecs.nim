@@ -151,22 +151,42 @@ proc readByteSlice*[D: Deserializer; R](d: var D;
   ## retain the slice.
   result = d.applyBytes(consume)
 
-proc serialize*[S: Serializer; E: OrdinalEnum](s: var S; x: E) {.raises: SerdeFailure.} =
-  ## Write the enum member as its `$` string, not an ordinal.
-  s.writeString($x)
+# Build the enum table strictly from declared members and validate injectivity
+# across the whole enum before first operation. Never rely on `$` or parseEnum.
+template ssEnumWrite[E](inst: typed; enumType: typedesc[(E, )]; operands: (E, string))
+    {.plugin: "plugin/enumcodec".}
 
-func enumMember[E: OrdinalEnum](name: openArray[char]): E {.raises: SerdeFailure.} =
-  for member in E:
-    if name == $member: return member
-  reject(invalidValue, "unknown enum value")
+template ssEnumRead[E](inst: typed; enumType: typedesc[(E, )]; name: openArray[char]; target: (E, ))
+    {.plugin: "plugin/enumcodec".}
+
+proc serialize*[S: Serializer; E: OrdinalEnum](s: var S; x: E) {.raises: SerdeFailure.} =
+  ## Write the enum member using its declared string representation or exact member name.
+  var text = ""
+  ssEnumWrite((S, ), (E, ), (x, text))
+  s.writeString(text)
+
+proc serialize*[S: Serializer; E: HoleyEnum](s: var S; x: E) {.raises: SerdeFailure.} =
+  ## Write the holey enum member using its declared string representation or exact member name.
+  var text = ""
+  ssEnumWrite((S, ), (E, ), (x, text))
+  s.writeString(text)
 
 proc deserialize*[D: Deserializer; E: OrdinalEnum](d: var D; t: typedesc[E]): E {.raises: SerdeFailure.} =
-  ## Match an enum member's `$` string exactly or reject with `invalidValue`.
-  proc match(name: openArray[char]): E {.raises: SerdeFailure.} = enumMember[E](name)
+  ## Match an enum member's declared string representation or exact member name, or reject with `invalidValue`.
+  proc match(name: openArray[char]): E {.raises: SerdeFailure.} =
+    ssEnumRead((D, ), (E, ), name, (result, ))
+  result = d.applyChars(match)
+
+proc deserialize*[D: Deserializer; E: HoleyEnum](d: var D; t: typedesc[E]): E {.raises: SerdeFailure.} =
+  ## Match a holey enum member's declared string representation or exact member name, or reject with `invalidValue`.
+  proc match(name: openArray[char]): E {.raises: SerdeFailure.} =
+    ssEnumRead((D, ), (E, ), name, (result, ))
   result = d.applyChars(match)
 
 # Fixed-size products use sequence framing, including named tuples. Require
 # each slot and reject surplus elements before attempting to decode them.
+template ssCheckSlot[T](inst: typed; value: (T, )) {.plugin: "plugin/stdops".}
+
 func requireItem(more: bool) {.inline, raises: SerdeFailure.} =
   if not more: reject(invalidValue, "missing element")
 
@@ -182,7 +202,12 @@ proc serialize*[S: Serializer; N: static[int]; T: Serializable[S]](s: var S; x: 
 proc deserialize*[D: Deserializer; N: static[int]; T: Deserializable[D] and HasDefault](d: var D;
     t: typedesc[array[N, T]]): array[N, T] {.raises: SerdeFailure.} =
   ## Require exactly `N` elements. The destination storage must be defaultable.
-  result = default(array[N, T])
+  when N == 0:
+    result = []
+  else:
+    when T is (ref) or T is object or T is tuple:
+      ssCheckSlot((D, ), (default(T), ))
+    result = default(array[N, T])
   let count = d.openSeq()
   var i = 0
   while i < N:
@@ -213,6 +238,7 @@ proc serialize*[S: Serializer; T: tuple](s: var S; x: T) {.raises: SerdeFailure.
 proc deserialize*[D: Deserializer; T: tuple and HasDefault](d: var D; t: typedesc[T]): T
     {.raises: SerdeFailure.} =
   ## Read one element per field into a defaultable tuple. Reject missing or extra elements.
+  ssCheckSlot((D, ), (default(T), ))
   result = default(T)
   let count = d.openSeq()
   var i = 0

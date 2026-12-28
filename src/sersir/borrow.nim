@@ -56,9 +56,7 @@ proc decodeBorrowed*[E; D: Decoder; T: Deserializable[D]](
   ## Decode one complete message, validating the tail before returning.
   ## `d` must read this exact input. The document borrows only `input`,
   ## not the mutable cursor. Discard the cursor after failure.
-  let value = deserialize(d, T)
-  d.finishRead()
-  result = Borrowed[T, E](input: input, value: ensureMove(value))
+  result = borrowed(input, core.decode(d, T))
 
 func readTextSpan[D: Deserializer](d: var D): TextSpan {.raises: SerdeFailure.} =
   reject(unsupportedValue, "format cannot lend text")
