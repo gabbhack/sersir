@@ -40,21 +40,21 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: gabbhack/sersir_json
-          ref: e4b5e3a2c21e048ecc9e683cd13ca31a8dccde54
+          ref: a87a721f0c4a7183d2585ae3042e8d7f1c3ca88b
           path: sersir_json
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: gabbhack/sersir_msgpack
-          ref: bb07e5234bc02dd4eb472b3b09c5df73051ac81c
+          ref: b336c506b8e2db0d3bc1926557b9e7b6a078e9aa
           path: sersir_msgpack
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: gabbhack/sersir_postcard
-          ref: a0f6abecf2a5f98b97d7f405988a7a77aaa8238b
+          ref: 08cae169bc84e702a2ba0a8e6bb01ae7a99212fb
           path: sersir_postcard
           fetch-depth: 0
           persist-credentials: false
