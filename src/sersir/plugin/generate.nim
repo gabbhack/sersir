@@ -970,10 +970,8 @@ proc emitRecordBuild(c: var Code; m: Layout; lp: LayoutPlan; r: RecordId; target
   else: c.line(indent, target & " = " & ctorExpr)
 
 proc constructIndependent(c: var Code; m: Layout; lp: LayoutPlan; model: string) =
-  # Constructor graph (S12 / S25 / R4): resolve selectors and active gates first,
-  # reject supplied inactive leaves, run ordered checks/restores/validators once
-  # per SchemaPlan, then construct each child record ONCE bottom-up in a scope
-  # gated solely by its own gate before constructing RootRecord.
+  # Resolve selectors and reject inactive fields before running ordered checks.
+  # Each active child is constructed once, from the leaves up to the root.
   var ready, keys: seq[string] = @[]
   var items = default(Pool[FieldId, string])
   for f in m.fields: items.add ""

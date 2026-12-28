@@ -1,4 +1,4 @@
-## S17: 3 isolated Pnak installs + 4th combined 3-adapter install + bad-pin control (A42, A70).
+## Check three isolated Pnak installations, a combined installation and a mismatched pin.
 ## Uses isolated bare git remotes (default: unique per-run temp dir; --remotes-dir DIR
 ## canonicalizes DIR immediately, creates and cleans up only a temporary subdir inside DIR
 ## without touching pre-existing contents) and GIT_CONFIG_GLOBAL insteadOf mapping so Pnak
@@ -84,7 +84,7 @@ proc stageAdapterRewrite(tmp, remotes, name, src, pinCore, outRef: string): stri
     fail("FAIL " & name & ": expected one active Sersir dependency to rewrite")
   if gitOut(workDir, ["status", "--porcelain"]).len > 0:
     discard gitOut(workDir, ["add", name & ".nimble"])
-    discard gitOut(workDir, ["commit", "-q", "-m", "S17: pin local core candidate for Pnak verification"])
+    discard gitOut(workDir, ["commit", "-q", "-m", "Pin local core candidate for Pnak verification"])
   let bare = remotes / (name & ".git")
   if not dirExists(bare):
     discard runOk(["git", "init", "--bare", "-q", bare])
@@ -286,7 +286,7 @@ proc main() {.raises.} =
   let stageBadCore = tmp / "stage_bad_core"
   discard runOk(["git", "clone", "-q", coreExpectedDir, stageBadCore])
   discard gitOut(stageBadCore, ["commit", "--allow-empty", "-q", "-m",
-    "S17: control commit with identical src for bad-pin check"])
+    "Control commit with identical src for bad-pin check"])
   let badCoreSha = gitOut(stageBadCore, ["rev-parse", "HEAD"])
   let (_, badDiffCode) = gitTry(stageBadCore, ["diff", "--quiet", expectedCoreSha, badCoreSha, "--", "src/"])
   if badDiffCode != 0: fail("FAIL: bad-pin control commit modified src/")
@@ -305,12 +305,12 @@ proc main() {.raises.} =
     "  insteadOf = https://github.com/gabbhack/sersir_postcard"
   ].join("\n") & "\n")
 
-  # 2. Three isolated consumer projects (A42): one per adapter, NO --path.
+  # 2. Three isolated consumer projects: one per adapter, NO --path.
   runIsolated(tmp, logDir, compiler, pnak, gitconfig, expectedCoreSha, "sersir_json", jsonPinSha, json, true)
   runIsolated(tmp, logDir, compiler, pnak, gitconfig, expectedCoreSha, "sersir_msgpack", mpPinSha, mp, true)
   runIsolated(tmp, logDir, compiler, pnak, gitconfig, expectedCoreSha, "sersir_postcard", pcPinSha, pc, false)
 
-  # 3. Fourth combined consumer project (A70): ALL 3 adapters installed simultaneously, NO --path.
+  # 3. Fourth combined consumer project: ALL 3 adapters installed simultaneously, NO --path.
   let comb = tmp / "consumer_combined"
   createDir(path(comb))
   writeFile(comb / "app.nimble", [
@@ -365,7 +365,7 @@ proc main() {.raises.} =
   saveLog(logDir, "combined.run.log", combRunLogFile)
   logLine("combined 4th consumer OK: single core=" & combCore & " (c/n debug+release, no --path)")
 
-  # 4. Intentional bad-pin negative control (A42 / A107).
+  # 4. Intentional bad-pin negative control.
   let badEnv = envWith([
     ("SERSIR", coreExpectedDir),
     ("NIMONY", compiler),
@@ -413,7 +413,7 @@ proc main() {.raises.} =
       "POSTCARD_MIRROR_SHA=" & pcPinSha
     ].join("\n") & "\n")
 
-  logLine("S17 PNAK MATRIX PASSED (A42, A70)")
+  logLine("Pnak installation matrix passed")
 
 try: main()
 except ErrorCode as e:

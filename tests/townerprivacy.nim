@@ -1,16 +1,15 @@
-## S03b positive tests: single owner, alias use without registration, D2/D2+
-## explicit owner policies, generic/ref exportness, and excluded-edge privacy.
+## Verify private fields, owner policies, aliases, generic types and references.
 import std/[assertions, opt]
 import sersir, named, packed
 import checkcalls
 import privacybridge
 
-# A57: local use of unexported Hidden inside privacyowner works first.
+# local use of unexported Hidden inside privacyowner works first.
 runLocalHidden()
-# A47: explicit owner policies work inside the declaring module.
+# explicit owner policies work inside the declaring module.
 runOwnerPolicies()
 
-# A09: DataAlias uses Data without separate registration; nominal ref types stay distinct.
+# DataAlias uses Data without separate registration; nominal ref types stay distinct.
 when UnmarkedDataRef is Serializable[PackedWriter]: {.error: "unmarked nominal ref inherited Data".}
 when UnmarkedDataRef is Deserializable[PackedReader]: {.error: "unmarked nominal ref inherited Data".}
 when ref Data is Serializable[PackedWriter]: {.error: "ref Data inherited value Data".}
@@ -29,7 +28,7 @@ var rRef = reader(@[22'u8])
 let refVal = must(decode(rRef, DataRef))
 assert refVal.id == 22
 
-# A47: skipPrivate on exported type (with and without input key).
+# skipPrivate on exported type (with and without input key).
 var kwSkipPriv = default(KeyWriter)
 assert must(encode(kwSkipPriv, makeSkipPrivate())) == @["id"]
 var inSkipPriv = script(@["id", "cache"], @[4, 99])
@@ -49,7 +48,7 @@ var inNoSecret = script(@["number"], @[7])
 let sk2 = must(decode(inNoSecret, WithSkippedField))
 assert sk2.number == 7 and secretValue(sk2) == 19
 
-# §06: included private field across 3 modules (owner -> bridge -> client).
+# Included private field across 3 modules (owner -> bridge -> client).
 var kwInc = default(KeyWriter)
 assert must(encode(kwInc, makeIncluded())) == @["number", "secret"]
 var wInc = default(PackedWriter)
@@ -58,7 +57,7 @@ var rInc = reader(@[7'u8, 5])
 let incVal = must(decode(rInc, WithIncluded))
 assert incVal.number == 7 and secretValue(incVal) == 5
 
-# A54: single owner generic family across specializations + local wrapper + custom codec.
+# single owner generic family across specializations + local wrapper + custom codec.
 var kwBoxInt = default(KeyWriter)
 assert must(encode(kwBoxInt, makeOwnedBox(10))) == @["item"]
 var wBoxSeq = default(PackedWriter)
@@ -95,7 +94,7 @@ assert must(encode(wCustom, LocalWithCodec(box: UnmarkedBox[int](item: 25)))) ==
 var rCustom = reader(@[26'u8])
 assert must(decode(rCustom, LocalWithCodec)).box.item == 26
 
-# A56: exported ref object, generic ref object, and active generic `when` arm with policy.
+# exported ref object, generic ref object, and active generic `when` arm with policy.
 var wRefOk = default(PackedWriter)
 assert must(encode(wRefOk, makePublicRefOk())) == @[3'u8, 42]
 var rRefOk = reader(@[4'u8, 43])
@@ -115,7 +114,7 @@ var rWhen = reader(@[2'u8, 104'u8, 105'u8])
 let ws = must(decode(rWhen, PublicWhenBox[string]))
 assert ws.item == "hi" and otherSecretValue(ws) == "none"
 
-# A57: completely excluded edges do NOT publish bare Hidden.
+# completely excluded edges do NOT publish bare Hidden.
 var kwExcl1 = default(KeyWriter)
 assert must(encode(kwExcl1, makeEnvelopeExcludedField())) == @["id"]
 var rExcl1 = reader(@[11'u8])
@@ -128,7 +127,7 @@ var rExcl2 = reader(@[12'u8])
 let ex2 = must(decode(rExcl2, EnvelopeExcludedPriv))
 assert ex2.id == 12 and hiddenId(ex2) == 0
 
-# A57: HiddenAllowed with owner policy works via exported alias and Envelope (direct, seq, Opt).
+# HiddenAllowed with owner policy works via exported alias and Envelope (direct, seq, Opt).
 var kwAllowAlias = default(KeyWriter)
 assert must(encode(kwAllowAlias, makeAllowedAlias())) == @["id", "revision"]
 var rAllowAlias = reader(@[2'u8, 9])
@@ -143,7 +142,7 @@ assert allowedCheck(envVal) == (2, "local", 9)
 assert envVal.items.len == 1 and allowedCheck(envVal.items[0]) == (2, "local", 9)
 assert envVal.maybe.isSome
 
-# A57: private bases with owner skipPrivate or included work through public child.
+# private bases with owner skipPrivate or included work through public child.
 var kwChild = default(KeyWriter)
 assert must(encode(kwChild, makeAllowedChild())) == @["id"]
 var rChild = reader(@[8'u8])

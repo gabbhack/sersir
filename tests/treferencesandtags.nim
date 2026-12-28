@@ -1,9 +1,4 @@
-## Regression tests for PR #24 audit items #2, #5, and #6:
-## - #2: nil ref object with via(W) / with(C) fails with invalidValue before any
-##       validator, converter, or codec runs.
-## - #5: an explicit untagged discriminator key is rejected with invalidValue
-##       under both default and denyUnknownFields, ordinary and flattened, direct and shared.
-## - #6: internal tag collision checks only the active direction on one-sided models.
+## Validate nil references before invoking hooks and check tag conflicts by direction.
 {.feature: "assumeSync".}
 import checkcalls
 import std/[assertions, opt]
@@ -13,7 +8,7 @@ import named
 from packed import PackedWriter, reader
 
 # ---------------------------------------------------------------------------
-# #2: nil ref object with via(W) and with(C)
+# nil ref object with via(W) and with(C)
 # ---------------------------------------------------------------------------
 var valCalls = 0
 var toWireCalls = 0
@@ -132,7 +127,7 @@ proc testNilRefViaWith() =
 testNilRefViaWith()
 
 # ---------------------------------------------------------------------------
-# #5: An untagged discriminator key must fail with invalidValue
+# An untagged discriminator key must fail with invalidValue
 #     (default & denyUnknownFields, ordinary & flattened, direct & shared).
 # ---------------------------------------------------------------------------
 type
@@ -256,7 +251,7 @@ proc testUntaggedDiscriminator() =
 testUntaggedDiscriminator()
 
 # ---------------------------------------------------------------------------
-# #6: Internal tag conflict checks only active direction on one-sided models.
+# Internal tag conflict checks only active direction on one-sided models.
 # ---------------------------------------------------------------------------
 type
   WriteOnlyRenamedTag {.serialize(tag("kind")).} = object
@@ -298,7 +293,7 @@ testDirectionalInternalTag()
 
 
 # ---------------------------------------------------------------------------
-# R2 #1: field-level via(W), with(C), and transparent ref field nil checks
+# field-level via(W), with(C), and transparent ref field nil checks
 # ---------------------------------------------------------------------------
 var fValCalls = 0
 var fToWireCalls = 0
@@ -431,7 +426,7 @@ proc testFieldRefNilChecks() =
 testFieldRefNilChecks()
 
 # ---------------------------------------------------------------------------
-# R2 #2: two separate paired flattenable children with colliding unused read
+# Two separate paired flattenable children with colliding unused read
 #        aliases are valid inside a write-only {.serialize.} parent.
 # ---------------------------------------------------------------------------
 type
@@ -451,7 +446,7 @@ proc testCrossChildUnusedAliasWriteOnly() =
 testCrossChildUnusedAliasWriteOnly()
 
 
-# R2 #1 follow-up: nil ref object field with skipSerializeIf must fail with invalidValue
+# A nil ref object field with skipSerializeIf must fail with invalidValue
 # before invoking the predicate (no SIGSEGV, no silent omission of bare nil ref).
 var skipPredCalls = 0
 proc isZeroFieldUser(x: FieldUser): bool =

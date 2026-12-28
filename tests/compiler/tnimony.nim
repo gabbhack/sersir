@@ -1,4 +1,4 @@
-## Reproducible language probes, not a throughput or copy-count benchmark.
+## Compiler contracts for views, moves, generic dispatch and variant construction.
 import std/[assertions, opt]
 
 type Buffer = object
@@ -17,7 +17,7 @@ assert view(b) == text and inspect(view(b)) == 6
 replace(b, "new")
 assert view(b) == "new" and text == "sample"
 
-# Nim #19979, #20031 and #20033, using Nimony signatures.
+# Resolve a generic tuple, an unsigned case and a type default.
 proc pair[T](t: typedesc[T]): Opt[(T, )] = none[(T, )]()
 assert pair(int).isNone
 func dispatch(n: uint64): bool =
@@ -28,8 +28,7 @@ assert dispatch(0'u64) and not dispatch(high(uint64))
 template initial[T: HasDefault](): T = default(T)
 assert initial[int]() == 0
 
-# Variant construction in a sequence (Nim #21350). A `var` argument
-# addressing a discriminator (#16504) is only a compilation probe.
+# Construct both variants in a sequence and pass the discriminator by reference.
 type Packet = object
   case active: bool
   of true: text: string

@@ -1,4 +1,4 @@
-# id: s23RemovedFromWire
+# id: hookAsFieldPragma
 # mode: check
 # category: nimony
 # expect: expected pragma

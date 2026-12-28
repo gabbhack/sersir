@@ -862,7 +862,7 @@ proc withOp*(c: var Bindings; node: NifCursor; opts: Options; opName: string): N
   snapshot(tree)
 
 proc defaultExpr*(c: var Bindings; n: NifCursor; opts: Options): NifCursor =
-  ## Narrowed S10/A72 defaultValue grammar: literals, named constants, or simple
+  ## Allowed defaultValue forms include literals, named constants, or simple
   ## enum members of a compatible type. Everything else must use `defaultWith`.
   let s = c.scope(n, opts, "defaultValue")
   if n.isLiteral:
