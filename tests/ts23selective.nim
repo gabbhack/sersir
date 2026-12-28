@@ -1,10 +1,10 @@
 ## Selective `from owner import Event` must resolve both direct and re-exported
 ## `with(C)` and `via(W)` types and respect owner-site binding / ADL (#4).
 import std/assertions
-import sersir, packed, checkcalls
+import sersir, sersir/maps, packed, named, checkcalls
 from s23selowner import SelectiveEvent, WholeDirectVia, WholeReexpVia, WholeReexpWith, SelectiveBox,
     makeSelectiveEvent, makeSelectiveBox, resetSelectiveCounters, checkSelectiveEvent, checkSelectiveBoxInt,
-    selectiveCounts
+    selectiveCounts, Qualified, Optional, NamedCount
 
 # Competing client shadow types and catch-all overloads must NEVER hijack owner bindings.
 type
@@ -12,6 +12,7 @@ type
   IsoText* = object
   DirectCodec* = object
   ReexpCodec* = object
+  GenericOffset*[T] = object
   DirectWire* {.serde.} = object
     wrong*: int
   ReexpWire* {.serde.} = object
@@ -76,3 +77,16 @@ assert checkSelectiveBoxInt(must(decode(r5, SelectiveBox[int])))
 
 let counts = selectiveCounts()
 assert counts == (2, 2, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 1, 1)
+
+var w6: PackedWriter
+let b6 = must(encode(w6, Qualified[int](tag: 1, wire: 2, wires: 3, generic: 4)))
+assert b6 == @[101'u8, 12, 1, 23, 5]
+var r6 = reader(b6)
+let q = must(decode(r6, Qualified[int]))
+assert q.tag == 1 and q.wire == 2 and q.wires == 3 and q.generic == 4
+
+# The model exports Table. Opt is available to the binder automatically.
+var optReader = reader([1'u8, 39])
+assert must(decode(optReader, Optional)).n == 39
+var mapReader = script(@["n"], @[17])
+assert must(decode(mapReader, NamedCount)).n == 17

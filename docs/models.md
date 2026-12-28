@@ -139,7 +139,10 @@ uses each member's explicit string representation (or exact declared identifier
 when none is given), not ordinals; it ignores custom `$` overloads and rejects
 duplicate string representations at compile time (define an explicit enum codec
 when custom formatting or non-injective mappings are needed). An `else` arm
-covers the remaining boolean or enum values.
+covers the remaining boolean or enum values. A range such as `of running .. complete`
+expands to the individual selectors before counting constructors and completing
+the `else` arm. Use boolean literals or enum members as bounds. An `untagged`
+branch still requires exactly one selector.
 
 The named reader stages fields until all selectors are known. Inactive
 fields are errors, not unknown keys. Nested and independent cases work;
@@ -164,6 +167,20 @@ The reader resolves selectors before computing the record width. For
 - Fields flatten base first. Field names, defaults, hooks and visibility
   follow the **declaring** type. Collisions include inherited aliases.
   `denyUnknownFields` or `onUnknownKeys` belongs to the decoded type, not each ancestor.
+- A one-way base requires a subtype with the same direction. A standalone
+  `flattenable` marker grants structural access only for a `flatten` field.
+  Private fields inherited from another module need a matching owner marker.
+- A base with `with`, `transparent` or a native sum requires a nested field
+  or an explicit codec on the subtype. Explicit `case` sections can be inherited.
+  For `via(W)` on a base, the exact wire type `W` may itself be the subtype.
+  See the [subtype conversion](../tests/tconvert.nim).
+- For an implicitly restored non-nil reference, supply `defaultWith(make)`
+  on the field. This includes skipped fields and fields subject to a bare
+  `defaultValue` on the record. A required field needs no factory.
+  Generated readers reject a `nil` result for a non-nil reference from a
+  factory, converter or custom field codec before invoking its validator.
+  A `nil Node` field permits a nullable result. Use `Opt[Node]` to represent
+  absence on the wire.
 - Dispatch is static. No runtime subtype tag, identity table or cycle
   detection. Use closed sums for polymorphism. Finite non-nil `ref object`
   values encode by value; serializing `nil` without explicit optionality (such

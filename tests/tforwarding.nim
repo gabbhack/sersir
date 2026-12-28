@@ -95,3 +95,23 @@ proc write(x: SplitOut) {.raises: SerdeFailure.} =
   discard encode(w, x)
 var hooked = reader([8'u8])
 assert rejected(decode(hooked, SplitIn)).message == "hook"
+
+# Reading Input goes through Output's manual reader. Writing Output goes
+# through Input's manual writer. The two edges never form a single chain.
+type
+  Input[T] {.deserialize(via(Output[T])).} = object
+    value: T
+  Output[T] {.serialize(via(Input[T])).} = object
+    value: T
+proc deserialize[D: Deserializer; T: Deserializable[D]](d: var D; t: typedesc[Output[T]]): Output[T] {.
+    raises: SerdeFailure.} =
+  Output[T](value: deserialize(d, T))
+proc serialize[S: Serializer; T: Serializable[S]](s: var S; x: Input[T]) {.raises: SerdeFailure.} =
+  serialize(s, x.value)
+func fromWire[T](x: Output[T]; t: typedesc[Input[T]]): Input[T] = Input[T](value: x.value)
+func toWire[T](x: Output[T]; t: typedesc[Input[T]]): Input[T] = Input[T](value: x.value)
+
+var viaReader = reader([42'u8])
+assert must(decode(viaReader, Input[int])).value == 42
+var viaWriter: PackedWriter
+assert must(encode(viaWriter, Output[int](value: 7))) == @[7'u8]

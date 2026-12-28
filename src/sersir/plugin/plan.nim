@@ -105,13 +105,11 @@ proc scalarKey*(t: NifCursor): string =
     if bits.hasMore: return ""
 
 proc needsRecordGraph(m: Layout): bool =
-  result = false
-  if m.records.len > 1 and m.choices.len > 0: return true
-  for choice in m.choices:
-    if choice.owner != RootRecord: return true
+  # A flattened variant needs child constructors scoped to their own gates.
+  # A strategy hint cannot turn them into independent root-level choices.
+  m.records.len > 1 and m.choices.len > 0
 
 proc canShareChoices(m: Layout; forced: bool): bool =
-  if needsRecordGraph(m): return true
   if m.choices.len < 2: return false
   var combinations = 1
   for choice in m.choices:
@@ -121,16 +119,14 @@ proc canShareChoices(m: Layout; forced: bool): bool =
       for arm in choice.arms: labels += arm.labels.len
       combinations *= labels
   if not forced and combinations < 8: return false
-  for f in m.fields:
-    if f.opts.depth > 1: return false
   result = true
 
 proc canBatch(m: Layout; forced: bool): bool =
   if m.choices.len != 0: return false
   if not forced and m.fields.len < 16: return false
-  for f in m.fields:
-    if f.opts.depth > 1: return false
-    if not forced and f.opts.noRead: return false
+  if not forced:
+    for f in m.fields:
+      if f.opts.noRead: return false
   result = true
 
 proc grouped*(lp: LayoutPlan; i: FieldId): bool =
@@ -199,7 +195,7 @@ proc buildLayoutPlan(id: LayoutId; m: Layout; hints: PlanHints): LayoutPlan {.ra
     let validateOnRead = readActive and f.opts.validator.hasMore
     let storage = if not readActive: FieldStorage(kind: IgnoredFlag) else: FieldStorage(kind: LocalSlot)
     let pathSource =
-      if f.inputs.len > 1 and (validateOnRead or f.gate != Shared or not readActive): DynamicSpelling
+      if f.inputs.len > 1 and (validateOnRead or f.isRef or f.gate != Shared or not readActive): DynamicSpelling
       else: CanonicalPath
     let canonical = if f.inputs.len > 0: f.inputs[0] else: f.name
     result.fields.add FieldPlan(

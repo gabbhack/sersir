@@ -1,7 +1,9 @@
 ## Optional fast path for named readers. Implement `nextMatchedField(index,
 ## names, expected, plan, canSkip): MatchedField` alongside `nextField`.
 ## Pass `names` and `plan` unmodified to `matchKey`; the hashing algorithm stays
-## internal to Sersir. A hint is never proof of a match. Only return
+## internal to Sersir. A hint is never proof of a match. A reader can
+## use it for an exact match on a nonempty ASCII key accepted by `canHint`.
+## Otherwise fall back to ordinary decoding without consuming input. Only return
 ## `MatchSkipped()` after consuming one unknown value (with its path and
 ## budgets) when `canSkip` is true. `MatchUnknown` owns its diagnostic string.
 {.feature: "staticContracts".}
@@ -10,6 +12,13 @@ import sersir/[protocol, keyplan]
 const
   EmptyNames* = default(array[0, string])
   EmptyPlan* = [KeyPlanEntry(-1)]
+
+func canHint*(key: string): bool {.inline.} =
+  ## A fast-path key uses only ASCII letters, digits, dot, dash or underscore.
+  if key.len == 0: return false
+  for ch in key:
+    if ch notin {'a'..'z', 'A'..'Z', '0'..'9', '_', '-', '.'}: return false
+  result = true
 
 func spellingHint*(offset: int): SpellingHint {.inline.} =
   ## Decode one entry from a packed compile-time hint table.

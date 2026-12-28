@@ -10,11 +10,6 @@ proc markerModule(): string =
   marker.bindSym "serde"
   result = moduleId(snapshot(marker).symText)
 
-proc markedRegistration(source: TypeDecl; refs: int; origin, direction: string): bool =
-  # The marker belongs to the nominal type, not every reference to its
-  # fields. Only `ref object` has a reference in the declaration itself.
-  refs == ord(source.innerObject) and source.marked(origin, direction)
-
 proc requestGeneric(decl: TypeDecl; defs: NifCursor; missing: var seq[SymId]): NifCursor =
   result = default(NifCursor)
   if decl.genericHead.hasMore:

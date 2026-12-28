@@ -6,5 +6,8 @@ type
   UnexportedWithEvent* {.serde.} = object
     at* {.with(UnixSeconds).}: DateTime
 
+  UnexportedQualified* {.serialize.} = object
+    at* {.with(s23unix.UnixSeconds).}: DateTime
+
 proc makeUnexportedWithEvent*(): UnexportedWithEvent =
   UnexportedWithEvent(at: DateTime(unix: 1, iso: "u:1"))

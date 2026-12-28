@@ -346,25 +346,7 @@ proc openVariant(c: var Code; index: LayoutId; name: string) =
 
 proc recordAccess(c: var Code; m: Layout; r: RecordId; root = "ssObj"): string =
   if r == RootRecord: return root
-  var chain: seq[Field] = @[]
-  var cur = r
-  while cur != RootRecord:
-    chain.add m.records[cur].field
-    cur = m.records[cur].field.parent
-  var base = default(NifCursor)
-  for k in countdown(chain.high, 0):
-    let f = chain[k]
-    var next = createTree()
-    next.withTree DotX, f.decl.name.info:
-      if base.hasMore: next.addSubtree base
-      else: next.addSymUse(c.locals.getOrQuit(root), f.decl.name.info)
-      if f.opts.owner == "": next.addIdent f.name
-      else:
-        next.addSymUse(f.decl.name.symId, f.decl.name.info)
-        next.addIntLit f.opts.depth
-        next.addStrLit f.opts.owner
-    base = snapshot(next)
-  result = c.slot(base)
+  result = c.access(m, m.records[r].field, root)
 
 proc writeRecord(c: var Code; m: Layout; lp: LayoutPlan; tag = "") =
   if lp.namedOnly: c.line(2, "requireNamedWriter(ssWriter)")
@@ -410,14 +392,15 @@ proc writeRecord(c: var Code; m: Layout; lp: LayoutPlan; tag = "") =
     if not fp.writeActive: continue
     var includeIf = gate(fp.gate)
     if lp.tagPrefix and fp.role == Discriminator: includeIf.add " and (typeof(ssWriter) is NamedSerializer)"
-    if f.opts.predicate.hasMore:
-      let pred = c.hook(f.opts.predicate, f.opts, "skipSerializeIf")
-      let call = pred & "(" & c.access(m, f) & ")"
+    if f.opts.predicate.hasMore or fp.isRef:
+      # Check references in declaration order, before later predicates run.
       c.line(2, "var ssWrite" & $i & " = " & includeIf)
       c.line(2, "if ssWrite" & $i & ":")
       c.line(4, "atPath(" & c.literal(fp.writeKey) & "):")
       if fp.isRef: c.line(6, "requireNonNil(" & c.access(m, f) & ")")
-      c.line(6, "ssWrite" & $i & " = not " & call)
+      if f.opts.predicate.hasMore:
+        let pred = c.hook(f.opts.predicate, f.opts, "skipSerializeIf")
+        c.line(6, "ssWrite" & $i & " = not " & pred & "(" & c.access(m, f) & ")")
     elif fp.missing == RestoreNone:
       c.line(2, "var ssWrite" & $i & " = " & includeIf)
       c.line(2, "if ssWrite" & $i & ": ssWrite" & $i & " = isSomeOption(" & c.access(m, f) & ")")
@@ -433,7 +416,6 @@ proc writeRecord(c: var Code; m: Layout; lp: LayoutPlan; tag = "") =
     let key = c.literal(fp.writeKey)
     c.line(2, "if ssWrite" & $i & ":")
     c.line(4, "atPath(" & key & "):")
-    if fp.isRef and not f.opts.predicate.hasMore: c.line(6, "requireNonNil(" & c.access(m, f) & ")")
     if fp.validateOnWrite: c.validateValue(f.opts, c.access(m, f), 6)
     c.fieldKey(6, "ssIndex", key)
     c.writeValue(m, f, 6, validate = false)
@@ -523,11 +505,6 @@ func planTable(c: var Code; name: string; values: openArray[int]) =
   for x in values: items.add "KeyPlanEntry(" & $x & ")"
   c.line(2, "const " & name & " = [" & items.join(", ") & "]")
 
-func plainIdentifier(key: string): bool =
-  for ch in key:
-    if ch notin {'a'..'z', 'A'..'Z', '0'..'9', '_', '-', '.'}: return false
-  result = true
-
 proc emitKeyTable(c: var Code; lp: LayoutPlan): int =
   # Sort spellings, not slots. Keep aliases distinct for precise error paths.
   var entries: seq[Spelling] = @[]
@@ -547,7 +524,7 @@ proc emitKeyTable(c: var Code; lp: LayoutPlan): int =
     literals.add c.literal(entry.name)
     names.add entry.name
     slots.add $entry.slot
-    if entry.name == lp.fields[entry.slot].writeKey and plainIdentifier(entry.name):
+    if entry.name == lp.fields[entry.slot].canonicalKey and canHint(entry.name):
       order[entry.slot] = $int(SpellingId(i))
   c.line(2, "const ssNames = [" & literals.join(", ") & "]")
   c.line(2, "const ssSlots = [" & slots.join(", ") & "]")
@@ -727,6 +704,9 @@ proc emitRead(c: var Code; schema: Schema; m: Layout; lp: LayoutPlan) =
       c.line(6, (if firstLinear: "if " else: "elif ") & "ssSlot == " & $i & ":")
       firstLinear = false
     else: c.line(6, "of " & $i & ":")
+    if f.opts.untagged:
+      c.line(8, "reject(invalidValue, \"unexpected untagged discriminator\")")
+      continue
     c.line(8, "if " & present & ": reject(duplicateField, \"duplicate field\")")
     if fp.pathSource == DynamicSpelling:
       c.line(8, "ssSpelling" & $i & " = ssPath")
@@ -821,23 +801,49 @@ proc arguments(c: var Code; m: Layout; items: Pool[FieldId, string]; active: seq
     of LeafField(i):
       if items[i] != "": fields.add c.name(m.fields[i]) & ": " & items[i]
 
-proc finish(c: var Code; m: Layout; lp: LayoutPlan; model: string; indent: int; items: Pool[FieldId, string];
+proc validateFields(c: var Code; m: Layout; lp: LayoutPlan; items: var Pool[FieldId, string];
+                    indent: int; active: seq[GateId]) =
+  # Check staged values in declaration order before publishing the object.
+  # A shared graph learns which branches are active at runtime.
+  for i, f in m.fields:
+    template fp: FieldPlan = lp.fields[i]
+    if active.len > 0 and fp.gate notin active: continue
+    let checkRef = fp.isRef and not f.allowNil
+    if not fp.validateOnRead and not checkRef: continue
+    let conditional = active.len == 0 and fp.gate != Shared
+    let step = if conditional: indent + 2 else: indent
+    let local = "ssValidated" & $i
+    var val = local
+    if conditional:
+      if fp.role != Discriminator:
+        c.line(indent, "var " & local & " = emptySlot(" & c.slot(f.decl.typ) & ")")
+        val = "ssValTmp" & $i
+      c.line(indent, "if " & gate(fp.gate, "ssActive") & ":")
+    if fp.role == Discriminator:
+      val = if conditional: "peekTag(ssTagSlot" & $i & ", " & c.literal(fp.canonicalKey) & ")"
+            else: "ssTag" & $i
+    else:
+      c.line(step, "let " & val & " = " & items[i])
+    let body = if lp.transparent: step else: step + 2
+    if not lp.transparent:
+      c.line(step, "atPath(" & c.inputPath(fp, i) & "):")
+    if checkRef: c.line(body, "requireNonNil(" & val & ")")
+    if fp.validateOnRead: c.validateValue(f.opts, val, body)
+    if fp.role != Discriminator:
+      if conditional:
+        c.line(step, local & " = filled[" & c.slot(f.decl.typ) & "](" & val & ")")
+        items[i] = "takeReady(" & local & ")"
+      else: items[i] = local
+
+proc finish(c: var Code; m: Layout; lp: LayoutPlan; model: string; indent: int; items: var Pool[FieldId, string];
             active: seq[GateId]; tags: seq[string]) =
+  c.validateFields(m, lp, items, indent, active)
   var fields = tags
   c.arguments(m, items, active, RootRecord, fields)
   c.line(indent, "result = " & model & "(" & fields.join(", ") & ")")
-  # Inspect only active participating fields per FieldPlan.validateOnRead (A77 / R1).
-  for i, f in m.fields:
-    template fp: FieldPlan = lp.fields[i]
-    if fp.gate notin active or not fp.validateOnRead: continue
-    let field = c.access(m, f, "result")
-    if lp.transparent: c.validateValue(f.opts, field, indent)
-    else:
-      c.line(indent, "atPath(" & c.inputPath(fp, i) & "):")
-      c.validateValue(f.opts, field, indent+2)
 
 proc construct(c: var Code; m: Layout; lp: LayoutPlan; model: string; indent: int; start: ChoiceId;
-               active: seq[GateId]; tags: seq[string]; prepared: Pool[FieldId, string]) =
+               active: seq[GateId]; tags: seq[string]) =
   # Select before constructing. A constant label is required when the
   # constructor also supplies branch members; never switch a live object.
   for i in int(start) ..< m.choices.len:
@@ -847,15 +853,17 @@ proc construct(c: var Code; m: Layout; lp: LayoutPlan; model: string; indent: in
       c.line(indent, "case " & selected)
       for arm in choice.arms:
         c.line(indent, "of " & $arm.id & ":")
-        c.construct(m, lp, model & "." & c.slot(head(arm.labels)), indent+2, ChoiceId(i+1), active & @[arm.id], tags,
-            prepared)
+        c.construct(m, lp, model & "." & c.slot(head(arm.labels)), indent+2, ChoiceId(i+1), active & @[arm.id], tags)
       c.line(indent, "else: reject(invalidValue, \"missing branch evidence\")")
       return
     template f: Field = m.fields[choice.tag]
     if f.gate notin active: continue
-    let selector = if prepared.len != 0: prepared[choice.tag]
-                   elif f.opts.untagged: c.infer(ChoiceId(i), choice)
+    var selector = if f.opts.untagged: c.infer(ChoiceId(i), choice)
                    else: c.fieldValue(f, lp.fields[choice.tag], choice.tag, indent)
+    if lp.fields[choice.tag].validateOnRead:
+      let tag = "ssTag" & $choice.tag
+      c.line(indent, "let " & tag & " = " & selector)
+      selector = tag
     c.line(indent, "case " & selector)
     for arm in choice.arms:
       for label in arm.labels:
@@ -863,7 +871,7 @@ proc construct(c: var Code; m: Layout; lp: LayoutPlan; model: string; indent: in
         let test = if f.opts.untagged: $arm.id else: selected
         c.line(indent, "of " & test & ":")
         let tag = c.name(f) & ": " & selected
-        c.construct(m, lp, model, indent+2, ChoiceId(i+1), active & @[arm.id], tags & @[tag], prepared)
+        c.construct(m, lp, model, indent+2, ChoiceId(i+1), active & @[arm.id], tags & @[tag])
     if f.opts.untagged: c.line(indent, "else: reject(invalidValue, \"missing branch evidence\")")
     return
   var items = default(Pool[FieldId, string])
@@ -874,20 +882,17 @@ proc construct(c: var Code; m: Layout; lp: LayoutPlan; model: string; indent: in
       c.line(indent, "requireFields([" & reqPresent.join(", ") & "], [" & reqNames.join(", ") & "])")
       reqNames.setLen(0)
       reqPresent.setLen(0)
-  if prepared.len == 0:
-    # Step 2a: reject ALL supplied inactive fields (including skipped and untagged discriminators) before any restore.
-    for i, f in m.fields:
-      template fp: FieldPlan = lp.fields[i]
-      if fp.gate notin active:
-        let presentCheck = if fp.readActive: seen(i) else: ignored(i)
-        c.line(indent, "if " & presentCheck & ":")
-        c.line(indent+2, "atPath(" & c.inputPath(fp, i) & "): reject(invalidValue, \"inactive field\")")
+  # Reject supplied inactive fields before any restore. Inferred tags were rejected on sight.
+  for i, f in m.fields:
+    template fp: FieldPlan = lp.fields[i]
+    if fp.gate notin active and not f.opts.untagged:
+      let presentCheck = if fp.readActive: seen(i) else: ignored(i)
+      c.line(indent, "if " & presentCheck & ":")
+      c.line(indent+2, "atPath(" & c.inputPath(fp, i) & "): reject(invalidValue, \"inactive field\")")
   # Step 2b: validate required fields and materialize defaults strictly in declaration order.
   for i, f in m.fields:
     template fp: FieldPlan = lp.fields[i]
-    if prepared.len != 0:
-      if fp.gate in active and fp.role != Discriminator: items[i] = prepared[i]
-    elif fp.gate in active and fp.role != Discriminator:
+    if fp.gate in active and fp.role != Discriminator:
       case fp.restore
       of RestoreSkipped, RestoreDefault:
         flushRequired()
@@ -896,7 +901,7 @@ proc construct(c: var Code; m: Layout; lp: LayoutPlan; model: string; indent: in
         reqNames.add c.literal(fp.canonicalKey)
         reqPresent.add "supplied(" & value(i) & ")"
         items[i] = "takeReady(" & value(i) & ")"
-  if prepared.len == 0: flushRequired()
+  flushRequired()
   c.finish(m, lp, model, indent, items, active, tags)
 
 proc requireBatch(c: var Code; keys: seq[string]; checks: string) =
@@ -1007,7 +1012,7 @@ proc constructIndependent(c: var Code; m: Layout; lp: LayoutPlan; model: string)
         c.select(choice, tag, step, "ssActive")
   for i, f in m.fields:
     template fp: FieldPlan = lp.fields[i]
-    if (fp.role == Discriminator and not f.opts.untagged) or fp.gate == Shared: continue
+    if fp.role == Discriminator or fp.gate == Shared: continue
     let active = gate(fp.gate, "ssActive")
     let presentCheck = if fp.readActive: seen(i) else: ignored(i)
     c.line(2, "if not " & active & " and " & presentCheck & ":")
@@ -1040,49 +1045,7 @@ proc constructIndependent(c: var Code; m: Layout; lp: LayoutPlan; model: string)
       ready.add skip & "supplied(" & value(i) & ")"
       keys.add key
   flushIndependent()
-  # Validate all participating active fields once in declaration order per FieldPlan.validateOnRead (R1).
-  for i, f in m.fields:
-    template fp: FieldPlan = lp.fields[i]
-    if not fp.validateOnRead: continue
-    let conditional = fp.gate != Shared
-    let step = if conditional: 4 else: 2
-    if fp.role == Discriminator:
-      if conditional: c.line(2, "if " & gate(fp.gate, "ssActive") & ":")
-      if f.opts.untagged:
-        var tagChoice = ChoiceId(0)
-        for cIdx, ch in m.choices:
-          if not ch.native and ch.tag == i:
-            tagChoice = cIdx
-            break
-        c.line(step, "atPath(" & c.inputPath(fp, i) & "):")
-        c.line(step + 2, "case ssChosen" & $tagChoice)
-        for arm in m.choices[tagChoice].arms:
-          c.line(step + 2, "of " & $arm.id & ":")
-          c.validateValue(f.opts, c.slot(head(arm.labels)), step + 4)
-        c.line(step + 2, "else: discard")
-      else:
-        let tagExpr =
-          if conditional: "peekTag(ssTagSlot" & $i & ", " & c.literal(fp.canonicalKey) & ")"
-          else: "ssTag" & $i
-        c.line(step, "atPath(" & c.inputPath(fp, i) & "):")
-        c.validateValue(f.opts, tagExpr, step + 2)
-    else:
-      let typ = c.slot(f.decl.typ)
-      if conditional:
-        let vSlot = "ssValidated" & $i
-        c.line(2, "var " & vSlot & " = emptySlot(" & typ & ")")
-        c.line(2, "if " & gate(fp.gate, "ssActive") & ":")
-        c.line(4, "let ssValTmp" & $i & " = " & items[i])
-        c.line(4, "atPath(" & c.inputPath(fp, i) & "):")
-        c.validateValue(f.opts, "ssValTmp" & $i, 6)
-        c.line(4, vSlot & " = filled[" & typ & "](ssValTmp" & $i & ")")
-        items[i] = "takeReady(" & vSlot & ")"
-      else:
-        let vLocal = "ssValidated" & $i
-        c.line(2, "let " & vLocal & " = " & items[i])
-        c.line(2, "atPath(" & c.inputPath(fp, i) & "):")
-        c.validateValue(f.opts, vLocal, 4)
-        items[i] = vLocal
+  c.validateFields(m, lp, items, 2, @[])
   # Bind cheap scalars once for multi-branch owner records.
   var ownerChoices = default(Pool[RecordId, int])
   for r in m.records: ownerChoices.add 0
@@ -1184,6 +1147,7 @@ proc readRecord(c: var Code; schema: Schema; m: Layout; lp: LayoutPlan; model: s
     c.line(2, "const ssOffset = [" & lp.offsets() & "]")
   for i, f in m.fields:
     template fp: FieldPlan = lp.fields[i]
+    if f.opts.untagged: continue
     if fp.pathSource == DynamicSpelling:
       c.line(2, "var ssSpelling" & $i & " = " & c.literal(fp.canonicalKey))
     if not fp.readActive:
@@ -1212,7 +1176,7 @@ proc readRecord(c: var Code; schema: Schema; m: Layout; lp: LayoutPlan; model: s
   case lp.construct
   of BatchConstruct: c.constructBatch(m, lp, model)
   of SharedChoiceConstruct: c.constructIndependent(m, lp, model)
-  of DirectConstruct: c.construct(m, lp, model, 2, ChoiceId(0), @[Shared], @[], default(Pool[FieldId, string]))
+  of DirectConstruct: c.construct(m, lp, model, 2, ChoiceId(0), @[Shared], @[])
 
 proc emitReader(c: var Code; schema: Schema; plan: SchemaPlan; path: ForwardPath; rootKey: string) =
   let model = c.slot(schema.model)
@@ -1264,6 +1228,13 @@ proc generate*(dest: var NifBuilder; m: Schema; plan: SchemaPlan; writing: bool;
   code.locals[if writing: "ssWriter" else: "ssReader"] = adapter
   code.locals[if writing: "ssObj" else: "result"] = value
   let rootKey = $m.refs & ":" & m.rootSym.symText
+  # A structural subtype may be the wire type declared by its base.
+  for base in m.baseVia:
+    let wire = code.slot(code.bindings.typeRef(base.viaWire, base, "via"))
+    let model = code.slot(m.model)
+    let reason = code.literal("sersir: cannot structurally inherit from converted base " & base.label &
+        "; use its declared wire subtype or an explicit codec on " & m.name)
+    code.line(2, "when not (" & wire & " is " & model & " and " & model & " is " & wire & "): {.error: " & reason & ".}")
   if writing:
     code.line(2, "checkWriteMode(typeof(ssWriter))")
     if m.refs > 0:
@@ -1281,6 +1252,8 @@ proc generate*(dest: var NifBuilder; m: Schema; plan: SchemaPlan; writing: bool;
     elif plan.strategy == ConvertedNode:
       code.emitViaRead(m.opts, code.slot(m.model), "", 2, rootKey, m.viaChecks)
     else: code.emitReader(m, plan, path, rootKey)
+    if m.refs > 0 and plan.strategy in {CodecNode, ConvertedNode}:
+      code.line(2, "requireNonNil(result)")
     for opts in m.validators: code.validateValue(opts, "result", 2)
   var body = createTree()
   body.splice(parseStmt(code.text, m.location), code)

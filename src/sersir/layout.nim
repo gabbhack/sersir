@@ -22,9 +22,9 @@ proc requireNamedReader*[D](adapter: var D) {.inline.} =
   when D isnot NamedDeserializer:
     {.error: "sersir: this schema requires a named record format".}
 
-proc requireNonNil*[T](x: ref T) {.raises: SerdeFailure, inline.} =
+template requireNonNil*[T](x: nil ref T) =
   ## Reject nil references unless wrapped in explicit optionality (such as `Opt[T]`).
-  if cast[pointer](x) == nil: reject(invalidValue, "cannot serialize nil reference without explicit optionality")
+  if x == nil: reject(invalidValue, "nil reference without explicit optionality")
 
 proc absentOnly*[D: Deserializer; T](d: var D; t: typedesc[Opt[T]]): Opt[T] {.raises: SerdeFailure.} =
   if d.readPresence(): reject(unsupportedValue, "recursive transparent option cannot make progress")

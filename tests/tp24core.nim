@@ -1,7 +1,7 @@
 ## Regression tests for PR #24 audit items #2, #5, and #6:
 ## - #2: nil ref object with via(W) / with(C) fails with invalidValue before any
 ##       validator, converter, or codec runs.
-## - #5: inactive-branch untagged discriminator key is rejected with invalidValue
+## - #5: an explicit untagged discriminator key is rejected with invalidValue
 ##       under both default and denyUnknownFields, ordinary and flattened, direct and shared.
 ## - #6: internal tag collision checks only the active direction on one-sided models.
 {.feature: "assumeSync".}
@@ -45,6 +45,7 @@ proc toWire*(x: ViaRef; t: typedesc[int]): int =
   result = x.n
 
 proc fromWire*(w: int; t: typedesc[ViaRef]): ViaRef =
+  if w == 255: return cast[ViaRef](nil)
   ViaRef(n: w)
 
 proc serialize*[S: Serializer](s: var S; x: WithRef; c: typedesc[RefTag]) {.raises: SerdeFailure.} =
@@ -53,11 +54,25 @@ proc serialize*[S: Serializer](s: var S; x: WithRef; c: typedesc[RefTag]) {.rais
 
 proc deserialize*[D: Deserializer](d: var D; t: typedesc[WithRef]; c: typedesc[
     RefTag]): WithRef {.raises: SerdeFailure.} =
-  WithRef(n: deserialize(d, int))
+  let w = deserialize(d, int)
+  if w == 255: return cast[WithRef](nil)
+  WithRef(n: w)
 
 proc testNilRefViaWith() =
   let nilVia = cast[ViaRef](nil)
   let nilWith = cast[WithRef](nil)
+
+  # A broken hook cannot pass a nil result to the model validator.
+  valCalls = 0
+  var d1 = reader([255'u8])
+  let badRoot = rejected(decode(d1, ViaRef))
+  assert badRoot.kind == invalidValue and badRoot.path == "" and valCalls == 0
+  var d2 = reader([1'u8, 255])
+  let badChild = rejected(decode(d2, RefHolder))
+  assert badChild.kind == invalidValue and badChild.path == "/child" and valCalls == 1
+  var d3 = reader([1'u8, 255])
+  let badOpt = rejected(decode(d3, Opt[ViaRef]))
+  assert badOpt.kind == invalidValue and valCalls == 1
 
   # Root nil via(int) -> invalidValue at "", 0 validator / 0 toWire calls.
   valCalls = 0
@@ -117,7 +132,7 @@ proc testNilRefViaWith() =
 testNilRefViaWith()
 
 # ---------------------------------------------------------------------------
-# #5: Untagged discriminator key from inactive branch MUST fail with invalidValue
+# #5: An untagged discriminator key must fail with invalidValue
 #     (default & denyUnknownFields, ordinary & flattened, direct & shared).
 # ---------------------------------------------------------------------------
 type
@@ -180,7 +195,10 @@ template decodeWith(d, T, hints: untyped): untyped {.untyped.} =
       r.finishRead()
     run(d)
 
-proc testInactiveUntaggedDiscriminator() =
+proc testUntaggedDiscriminator() =
+  var d = script(@["kind", "a"], @[0, 7])
+  let bad = rejected(decode(d, UntaggedPart))
+  assert bad.kind == invalidValue and bad.path == "/kind" and d.skipped == 0
   # Ordinary nested case (default & denyUnknownFields): inactive kind -> invalidValue /kind.
   block:
     var d1 = script(@["outer", "other", "kind"], @[7, 1], @["swOff"])
@@ -207,6 +225,10 @@ proc testInactiveUntaggedDiscriminator() =
       let e = rejected(decodeWith(d, MultiChoiceStrict, hints))
       assert e.kind == invalidValue and e.path == "/kind"
 
+      var explicit = script(@["f0", "f1", "outer", "b", "kind"], @[4, 1], @["swOff", "swOff", "swOn"])
+      let err = rejected(decodeWith(explicit, MultiChoiceStrict, hints))
+      assert err.kind == invalidValue and err.path == "/kind"
+
       var ok = script(@["f0", "f1", "outer", "b"], @[4], @["swOff", "swOff", "swOn"])
       let v = must(decodeWith(ok, MultiChoiceStrict, hints))
       assert v.outer == swOn and not v.kind and v.b == 4
@@ -231,7 +253,7 @@ proc testInactiveUntaggedDiscriminator() =
     let r = must(decode(ok, FlatStrict))
     assert r.outer == swOn and r.part.kind and r.part.a == 21
 
-testInactiveUntaggedDiscriminator()
+testUntaggedDiscriminator()
 
 # ---------------------------------------------------------------------------
 # #6: Internal tag conflict checks only active direction on one-sided models.
@@ -297,6 +319,7 @@ proc toWire*(x: FieldUser; t: typedesc[int]): int =
   result = x.id
 
 proc fromWire*(w: int; t: typedesc[FieldUser]): FieldUser =
+  if w == 255: return cast[FieldUser](nil)
   FieldUser(id: w)
 
 proc serialize*[S: Serializer](s: var S; x: FieldUser; c: typedesc[FieldTag]) {.raises: SerdeFailure.} =
@@ -305,7 +328,9 @@ proc serialize*[S: Serializer](s: var S; x: FieldUser; c: typedesc[FieldTag]) {.
 
 proc deserialize*[D: Deserializer](d: var D; t: typedesc[FieldUser]; c: typedesc[FieldTag]): FieldUser {.
     raises: SerdeFailure.} =
-  FieldUser(id: deserialize(d, int))
+  fromWire(deserialize(d, int), FieldUser)
+
+proc nilDefault(): FieldUser = cast[FieldUser](nil)
 
 type
   FieldParent {.serde.} = object
@@ -319,11 +344,38 @@ type
   FieldWrapHolder {.serde.} = object
     wrap: FieldWrap
 
+  ReadField {.deserialize.} = object
+    user {.aliases("old"), via(int), validate(checkFieldUser).}: FieldUser
+  ManualRef = ref object
+    value: int
+  ReadWrap {.deserialize(transparent).} = object
+    user: ManualRef
+  ReadDefault {.deserialize.} = object
+    user {.skipped, defaultWith(nilDefault).}: FieldUser
+
+proc deserialize*[D: Deserializer](d: var D; t: typedesc[ManualRef]): ManualRef {.raises: SerdeFailure.} =
+  discard deserialize(d, int)
+  cast[ManualRef](nil)
+
 proc testFieldRefNilChecks() =
   let nilUser = cast[FieldUser](nil)
   let nilAlias = cast[FieldUserAlias](nil)
   let good1 = FieldUser(id: 10)
   let good2 = FieldUser(id: 20)
+
+  fValCalls = 0
+  var d1 = script(@["old"], @[255])
+  let badField = rejected(decode(d1, ReadField))
+  assert badField.kind == invalidValue and badField.path == "/old" and fValCalls == 0
+  var d2 = reader([255'u8])
+  let badWrap = rejected(decode(d2, ReadWrap))
+  assert badWrap.kind == invalidValue and badWrap.path == "" and fValCalls == 0
+  var d3 = script(@[], @[])
+  let badDefault = rejected(decode(d3, ReadDefault))
+  assert badDefault.kind == invalidValue and badDefault.path == "/user"
+  var d4 = reader([1'u8, 255, 0])
+  let badWith = rejected(decode(d4, FieldParent))
+  assert badWith.kind == invalidValue and badWith.path == "/aliased" and fValCalls == 1
 
   # Field-level via(int) + validate on nil ref -> invalidValue /user, 0 validator / 0 toWire calls.
   fValCalls = 0
@@ -410,6 +462,9 @@ type
   SkipRefHolder {.serialize.} = object
     u {.skipSerializeIf(isZeroFieldUser).}: FieldUser
     tag: int
+  TwoRefs {.serialize.} = object
+    first: FieldUser
+    second {.skipSerializeIf(isZeroFieldUser).}: FieldUser
 
 proc testSkipSerializeIfNilRef() =
   let nilU = cast[FieldUser](nil)
@@ -417,6 +472,11 @@ proc testSkipSerializeIfNilRef() =
   var w1 = default(KeyWriter)
   let e1 = rejected(encode(w1, SkipRefHolder(u: nilU, tag: 1)))
   assert e1.kind == invalidValue and e1.path == "/u" and skipPredCalls == 0
+
+  for later in [FieldUser(id: 5), nilU]:
+    var w = default(KeyWriter)
+    let e = rejected(encode(w, TwoRefs(first: nilU, second: later)))
+    assert e.kind == invalidValue and e.path == "/first" and skipPredCalls == 0
 
   # Positive controls: non-nil id=0 omitted (1 pred call); non-nil id=5 emitted (1 pred call).
   skipPredCalls = 0
@@ -430,3 +490,54 @@ proc testSkipSerializeIfNilRef() =
   assert skipPredCalls == 1
 
 testSkipSerializeIfNilRef()
+
+# Nullable storage can hold an ordinary non-nil reference. A bare nil is
+# still rejected on write before calling a field codec or a converter.
+type
+  MaybeUser = nil FieldUser
+  HookTag = object
+  HookUser = ref object
+    id: int
+  NullableRow {.serialize.} = object
+    raw: MaybeUser
+    viaUser {.via(int).}: nil HookUser
+    withUser {.with(HookTag).}: nil HookUser
+
+func toWire(user: nil HookUser; t: typedesc[int]): int =
+  if user == nil: return 0
+  user.id
+
+proc serialize[S: Serializer](s: var S; user: nil HookUser; t: typedesc[HookTag]) {.raises: SerdeFailure.} =
+  serialize(s, toWire(user, int))
+
+var nullable = NullableRow(raw: FieldUser(id: 1), viaUser: HookUser(id: 2), withUser: HookUser(id: 3))
+var outRow: PackedWriter
+assert must(encode(outRow, nullable)) == @[1'u8, 2, 3]
+nullable.viaUser = nil
+var badRow: PackedWriter
+assert rejected(encode(badRow, nullable)).path == "/viaUser"
+nullable.raw = nil
+var badRaw: PackedWriter
+assert rejected(encode(badRaw, nullable)).path == "/raw"
+
+var zeroInput = reader([0'u8])
+assert must(decode(zeroInput, array[0, FieldUser])).len == 0
+var extraInput = reader([1'u8, 8])
+assert rejected(decode(extraInput, array[0, FieldUser])).path == "/0"
+var arrayInput = reader([1'u8, 8])
+let arrayItem = must(decode(arrayInput, array[1, MaybeUser]))[0]
+assert arrayItem != nil and arrayItem.id == 8
+var tupleInput = reader([2'u8, 9, 10])
+let pair = must(decode(tupleInput, (MaybeUser, int)))
+let tupleItem = pair[0]
+assert tupleItem != nil and tupleItem.id == 9 and pair[1] == 10
+
+type DefaultUser {.serde.} = ref object
+  id: int
+
+func default(t: typedesc[DefaultUser]): DefaultUser = DefaultUser(id: 0)
+
+var defaultArray = reader([1'u8, 11])
+assert must(decode(defaultArray, array[1, DefaultUser]))[0].id == 11
+var defaultPair = reader([2'u8, 12, 13])
+assert must(decode(defaultPair, (DefaultUser, int)))[0].id == 12

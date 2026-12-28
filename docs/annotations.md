@@ -331,7 +331,13 @@ global schema of the field's type. Standard Nimony overload resolution selects
 [specialized hooks](../tests/thookscope.nim).
 
 Export hooks, default providers and referenced types for cross-module use.
-Importing the outer type is enough; nested models and inherited fields keep
+Re-export foreign types used by `with` and `via` from the model module.
+Use the defining module's name in `with(codecs.Id)` and ensure it identifies
+one exported type. For local import aliases, export a type alias instead.
+System types and `Opt` are available automatically. For `via(Table[string, int])`,
+re-export `Table` and import `sersir/maps` at the call site.
+
+Importing the outer type is enough for nested models and inherited fields to keep
 their own bindings, even when two modules have the same filename. A client
 symbol cannot stand in for a private hook. Private hooks work within the
 model module. See the [binding](../tests/tbinding.nim),
@@ -361,6 +367,11 @@ one branch from its keys. `{"value":5}` selects `true`; `{"error":"no"}`
 selects `false`. Evidence for two branches fails with `invalidValue` on the
 second conflicting key. A single empty branch may serve as the fallback;
 otherwise no evidence fails too.
+
+The name of an inferred selector is reserved. Sending it explicitly fails
+with `invalidValue` at that key, even when the inferred branch agrees with
+the supplied value. This applies in every branch, before unknown-key
+handling and without reading the supplied value.
 
 Use one selector per branch. Each nonempty branch needs a direct, required,
 unconditional key visible under the same name in both directions (a required
