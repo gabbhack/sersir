@@ -1,6 +1,15 @@
 # Changelog
 
-## 1.0.0 · Protocol 4 (release candidate)
+## 1.0.0-rc.1 · Protocol 4
+
+- Fix writing exported fields inside flattened variant payloads. Reject a
+  supplied `untagged` discriminator and validate staged fields before construction.
+- Resolve qualified `with` and `via` types across modules. Check conversion
+  cycles in the selected direction and respect inherited codec policies.
+- Expand enum and boolean case ranges when counting constructors. Diagnose
+  non-defaultable reference slots and reject nil results from custom hooks
+  for required references. Apply the record mode check to `decodeBorrowed`.
+- Check expected diagnostics and coordinated dependency pins in CI.
 
 - **Protocol 4 (`SersirProtocolVersion = 4`):** Static `NamedLayout` /
   `PositionalLayout` record modes, non-parametric base `Deserializer`,
@@ -40,14 +49,14 @@
 - Check bounds and effects, make live owners non-copyable, move decoded
   sequence elements and field slots, and guard ownership in integration CI.
 
-## 1.0 release candidate
+## Historical 1.0.0-rc · Protocol 2 (superseded)
 
 - Add optional [schema plans](docs/design.md#generated-key-dispatch-and-optional-accelerator) for
   static field writers and fast named readers. Existing Protocol 2 adapters
-  keep their current operations.
+  kept their operations in this candidate.
 
 - Define [source, protocol and wire compatibility](docs/release.md).
-  The public source contract targets Nimony `e5cbbd77` and Protocol 2.
+  This candidate targeted Nimony `e5cbbd77` and Protocol 2.
 - Preserve the supplied alias for an inactive field in a variant.
   Accept distinct wire subtypes and reject recursive conversions through
   optional wrappers. Custom conversion chains must remain acyclic.

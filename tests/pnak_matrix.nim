@@ -8,6 +8,7 @@
 ## core pins without rewriting manifests or creating synthetic commits.
 ## Pass --rewrite-pins ONLY for unpinned WIP testing before Stage A pinning.
 import std/[cmdline, envvars, os, osproc, strtabs, strutils, syncio]
+import ../tools/releasepins
 from std/dirs import createDir, removeDir, walkDir
 from std/files import copyFile
 from std/paths import path
@@ -21,12 +22,6 @@ func shell(args: openArray[string]): string =
   for a in args:
     if result.len > 0: result.add ' '
     result.add quoteShellPosix(a)
-
-func isHex(s: string; width: int): bool =
-  if s.len != width: return false
-  for c in s:
-    if c notin {'0'..'9', 'a'..'f'}: return false
-  result = true
 
 var
   problem {.threadvar.}: string
@@ -73,22 +68,6 @@ proc envWith(pairs: openArray[(string, string)]): StringTableRef {.raises.} =
   for (k, v) in pairs:
     result[k] = v
 
-proc extractNimbleCoreSha(nimblePath: string): string {.raises.} =
-  let text = readFile(nimblePath)
-  const Needle = "sersir#"
-  for line in text.splitLines():
-    let pos = line.find(Needle)
-    if pos >= 0 and pos + Needle.len + 40 <= line.len:
-      let sha = line[pos + Needle.len ..< pos + Needle.len + 40]
-      if isHex(sha, 40): return sha
-  result = ""
-
-proc replaceNimblePin(path, newSha: string) {.raises.} =
-  let text = readFile(path)
-  let oldSha = extractNimbleCoreSha(path)
-  if oldSha.len == 40:
-    writeFile(path, text.replace("sersir#" & oldSha, "sersir#" & newSha))
-
 proc saveLog(logDir, name, srcFile: string) {.raises.} =
   if logDir.len > 0 and fileExists(srcFile):
     copyFile(path(srcFile), path(logDir / name))
@@ -101,13 +80,15 @@ proc countSubdirs(dir: string): int {.raises.} =
 proc stageAdapterRewrite(tmp, remotes, name, src, pinCore, outRef: string): string {.raises.} =
   let workDir = tmp / ("stage_" & name & "_" & outRef)
   discard runOk(["git", "clone", "-q", src, workDir])
-  replaceNimblePin(workDir / (name & ".nimble"), pinCore)
+  if not replaceNimblePin(workDir / (name & ".nimble"), pinCore):
+    fail("FAIL " & name & ": expected one active Sersir dependency to rewrite")
   if gitOut(workDir, ["status", "--porcelain"]).len > 0:
     discard gitOut(workDir, ["add", name & ".nimble"])
     discard gitOut(workDir, ["commit", "-q", "-m", "S17: pin local core candidate for Pnak verification"])
   let bare = remotes / (name & ".git")
   if not dirExists(bare):
     discard runOk(["git", "init", "--bare", "-q", bare])
+    discard gitOut(bare, ["symbolic-ref", "HEAD", "refs/heads/" & outRef])
   discard gitOut(workDir, ["push", "-q", bare, "HEAD:refs/heads/" & outRef])
   result = gitOut(workDir, ["rev-parse", "HEAD"])
 
@@ -280,6 +261,9 @@ proc main() {.raises.} =
       if changed != ".github/workflows/ci.yml":
         fail("FAIL real-pins: non-CI files (" & changed & ") changed between pinned core " & jPin &
           " and HEAD " & coreHeadSha & "; pass --rewrite-pins only for unpinned WIP")
+      let (before, code) = gitTry(core, ["show", jPin & ":.github/workflows/ci.yml"])
+      if code != 0 or not onlyAdapterPinsChanged(before, readFile(core / ".github/workflows/ci.yml")):
+        fail("FAIL real-pins: only adapter refs may change in the core CI bump")
     expectedCoreSha = jPin
     jsonPinSha = stageAdapterReal(remotes, "sersir_json", json, jsonSrcSha)
     mpPinSha = stageAdapterReal(remotes, "sersir_msgpack", mp, mpSrcSha)

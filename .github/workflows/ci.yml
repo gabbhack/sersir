@@ -28,33 +28,58 @@ jobs:
       - run: sersir/tools/ci.sh test sersir
 
   integration:
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           path: sersir
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: gabbhack/sersir_json
           ref: 3210bdfa7d5c4d3394797fa38cce7ba15f5a6f5a
           path: sersir_json
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: gabbhack/sersir_msgpack
           ref: 11188915ed6af8de015c5227602e4c0c029c8da0
           path: sersir_msgpack
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: gabbhack/sersir_postcard
           ref: 3dc5826abfe4c56c51f8bc19ed19d778da6e32d6
           path: sersir_postcard
+          fetch-depth: 0
           persist-credentials: false
       - uses: ./sersir/.github/actions/nimony
         with:
           track: pinned
       - run: sersir/tools/ci.sh integration sersir_json sersir_msgpack sersir_postcard
+      - name: Check release tools and coordinated pins
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          GIT_AUTHOR_NAME: Sersir CI
+          GIT_COMMITTER_NAME: Sersir CI
+          GIT_AUTHOR_EMAIL: ci@example.invalid
+          GIT_COMMITTER_EMAIL: ci@example.invalid
+          GIT_ALLOW_PROTOCOL: file
+        run: |
+          # Integration tested the merge. Release pins point at the actual PR commits.
+          if [[ -n "$PR_HEAD" ]]; then git -C sersir checkout --detach "$PR_HEAD"; fi
+          repos=(sersir sersir_json sersir_msgpack sersir_postcard)
+          sersir/tools/ci.sh candidate selftest "${repos[@]}"
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]] || {
+            [[ -n "$PR_HEAD" ]] && git -C sersir diff HEAD^ HEAD -- .github/workflows/ci.yml | grep '^+ *ref: '
+          }; then
+            manifest="$RUNNER_TEMP/candidate.env"
+            sersir/tools/ci.sh candidate record "$manifest" "${repos[@]}"
+            sersir/tools/ci.sh candidate check "$manifest" "${repos[@]}" --check-manifests --check-core-ci
+            sersir/tools/ci.sh pnak "${repos[@]}"
+          fi

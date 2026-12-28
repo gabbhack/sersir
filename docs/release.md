@@ -118,6 +118,8 @@ on the type declaration and removes pre-1.0 competing mechanisms:
 
 The typed NIF plugin, generated symbols, internal modules such as
 `sersir/layout` and the representation of adapter cursors can change.
+Dagon indexes dependencies too. Generator helpers on the `sersir/plugin/markers`
+page are internal even when visible in the index.
 [Document borrowing](ownership.md#borrow-a-document) remains experimental
 on this compiler. Use owned data across asynchronous boundaries. A scoped
 callback must consume its slice before returning.
@@ -145,7 +147,27 @@ before tagging. Check [tpublic](../tests/tpublic.nim), [tcontract](../tests/tcon
 [tprotocol4](../tests/tprotocol4.nim), and the [three-format tests](../tests/integration/positional/reading.nim).
 Review [compiler exceptions](compiler.md) before changing the Nimony pin.
 
-Keep the tested commits reachable when merging coordinated changes.
-If merging rewrites a commit, refresh the corresponding workflow pins and
-repeat integration. Publish the compatible revisions together and include
-the [changelog](../CHANGELOG.md) in the release notes.
+Keep the tested commits reachable when merging coordinated changes. A squash
+or rebase can leave both the CI checkouts and Pnak installs pointing at
+unreachable commits. If the revisions change, repeat the two pinning steps.
+
+1. Freeze the core commit. In each adapter update both the `requires` line
+   in its `.nimble` file and the core `ref` in `.github/workflows/ci.yml`.
+2. Commit only the three adapter `ref` updates in the core workflow. This
+   last commit keeps the core used by consumers identical to the one tested.
+
+Run the following from the core with the three adjacent checkouts clean.
+The integration job runs the same strict checks on a PR whose last commit
+updates checkout refs and on manual workflow dispatch. Every integration
+job also exercises the candidate self-tests.
+
+```bash
+repos=(. ../sersir_json ../sersir_msgpack ../sersir_postcard)
+manifest=$(mktemp)
+tools/ci.sh candidate record "$manifest" "${repos[@]}"
+tools/ci.sh candidate check "$manifest" "${repos[@]}" --check-manifests --check-core-ci
+tools/ci.sh pnak "${repos[@]}"
+```
+
+Repeat integration on the final SHAs. Publish the compatible revisions
+together and include the [changelog](../CHANGELOG.md) in the release notes.
