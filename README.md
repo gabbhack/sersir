@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="assets/logo.svg" width="88" height="88" alt=""><br>
+  <img src="assets/logo.svg" width="112" height="112" alt=""><br>
   Sersir
 </h1>
 

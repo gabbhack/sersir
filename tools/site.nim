@@ -48,10 +48,8 @@ proc stagePackage(docs, repo, section: string) {.raises.} =
     if not core:
       text = text.replace(GitHub & "sersir/blob/" & pin & "/docs/", "../guide/")
       text = text.replace("](guide.md", "](index.md")
-    if filename == "guide.md":
-      writeFile(folder / "index.md", "# ![](logo.svg) " & text[2..^1])
-    else:
-      writeFile(folder / filename, text)
+    let dest = if filename == "guide.md": "index.md" else: filename
+    writeFile(folder / dest, text)
 
   var overview = readFile(repo / "examples/README.md")
   overview = overview.replace("](../README.md", "](" & blob & "README.md")
@@ -74,10 +72,11 @@ proc stageApi(docs, html: string) {.raises.} =
     let dest = docs / "api" / rel
     createDir(path(parentDir(dest)))
     let root = "../".repeat(rel.count('/') + 1)
-    let nav = "<nav><a href=\"" & root & "\"><img src=\"" & root &
-      "guide/logo.svg\" alt=\"\" width=\"26\" height=\"26\"> Sersir</a> · " &
-      "<a href=\"" & root & "reference/\">API reference</a> · " &
-      "<a href=\"" & root & "api/theindex.html\">Symbol index</a></nav>"
+    let nav = "<script src=\"" & root & "paper.js\"></script>" &
+      "<nav class=\"running\" aria-label=\"API\"><a class=\"wordmark\" href=\"" & root & "\">Sersir</a>" &
+      "<a class=\"contents\" href=\"" & root & "reference/\">API</a>" &
+      "<a href=\"" & root & "api/theindex.html\">Symbol index</a>" &
+      "<button type=\"button\" class=\"tone\" aria-label=\"Switch color theme\"></button></nav>"
     let head = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" &
       "<link rel=\"icon\" href=\"" & root & "guide/logo.svg\"><link rel=\"stylesheet\" href=\"" & root & "sersir.css\">"
     var page = readFile(html / rel).replace("<html>", "<html lang=\"en\">")
@@ -104,8 +103,11 @@ proc main() {.raises.} =
   let docs = work / "docs"
   let site = work / "site"
   createDir(path(docs))
+  createDir(path(work / "overrides"))
+  copyFile(path(src / "main.html"), path(work / "overrides/main.html"))
   copyFile(path(src / "mkdocs.yml"), path(work / "mkdocs.yml"))
-  copyFile(path(src / "sersir.css"), path(docs / "sersir.css"))
+  for asset in ["sersir.css", "paper.js"]:
+    copyFile(path(src / asset), path(docs / asset))
   for name in ["index.md", "reference.md"]:
     copyFile(path(src / (name & ".in")), path(docs / name))
   stagePackage(docs, args[1], "guide")
