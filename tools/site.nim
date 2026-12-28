@@ -113,6 +113,7 @@ proc main() {.raises.} =
   createDir(path(docs))
   createDir(path(work / "overrides"))
   copyFile(path(src / "main.html"), path(work / "overrides/main.html"))
+  copyFile(path(args[1] / "assets/logo.svg"), path(work / "overrides/tape.html"))
   for name in ["mkdocs.yml", "fences.py"]:
     copyFile(path(src / name), path(work / name))
   for asset in ["sersir.css", "paper.js"]:
