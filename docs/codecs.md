@@ -10,20 +10,23 @@ to reject an empty order ID on both input and output.
 
 ```nim
 import sersir, sersir_json
-import std/assertions
+import std/syncio
 
 type OrderId {.serde(transparent).} = object
   code {.validate(nonEmpty).}: string
 
 proc nonEmpty(code: string) {.raises: SerdeFailure.} =
-  if code.len == 0: reject(invalidValue, "empty order ID")
+  if code.len == 0:
+    reject(invalidValue, "empty order ID")
 
 try:
   let id = fromJson("\"A17\"", OrderId)
-  assert id.code == "A17" and toJson(id) == "\"A17\""
+  echo toJson(id)
 except SerdeFailure as failure:
   panic diagnostic(failure).message
 ```
+
+Output: `"A17"`
 
 For a change of units, use `via(int)`. The reader decodes an integer and
 calls `fromWire(seconds, Delay)`. The writer calls `toWire(delay, int)` and
@@ -40,12 +43,13 @@ directions.
 
 ```nim
 import sersir, sersir_json
-import std/assertions
+import std/syncio
 
 type Sku* = distinct string
 
 proc checkCode(code: string) {.raises: SerdeFailure.} =
-  if code.len == 0: reject(invalidValue, "empty product code")
+  if code.len == 0:
+    reject(invalidValue, "empty product code")
 
 proc serialize*[S: Serializer](s: var S; sku: Sku) {.raises: SerdeFailure.} =
   checkCode(string(sku))
@@ -63,18 +67,17 @@ type Line {.serde.} = object
 let input = """[{"sku":"P42","count":3}]"""
 try:
   let lines = fromJson(input, seq[Line])
-  assert string(lines[0].sku) == "P42" and lines[0].count == 3
-  assert toJson(lines) == input
+  echo toJson(lines)
 except SerdeFailure as failure:
-  panic diagnostic(failure).message
-
-try:
-  discard fromJson("""[{"sku":"P42","count":3},{"sku":"","count":1}]""", seq[Line])
-  panic "expected an empty product code to fail"
-except SerdeFailure as failure:
-  let e = diagnostic(failure)
-  assert e.kind == invalidValue and e.path == "/1/sku"
+  let error = diagnostic(failure)
+  echo error.path, " ", error.message
 ```
+
+Output: `[{"sku":"P42","count":3}]`
+
+Change `"P42"` to `""`. The same program now prints
+`/0/sku empty product code`. The array supplies the index and the
+record supplies the key.
 
 The generated `Line` codec handles the key `sku` and calls the overload for
 `Sku`. The string codec consumes just the product code, leaving `count`

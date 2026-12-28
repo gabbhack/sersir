@@ -2,7 +2,7 @@
 
 > Typed serialization for Nimony 0.6.5 (e5cbbd77). The 1.0 release candidate uses Sersir Protocol 4 on Linux x86-64, C and native.
 
-Install an adapter with Pnak to get its tested core. Keep the adapters on the same core revision. Compile examples with `nimony c -r file.nim` and `nimony n -r file.nim`.
+Fetch an adapter with Pnak to install its tested core. Until 1.0 reaches main, use `requires "https://github.com/gabbhack/sersir_json#release/1.0-work"` in the project manifest, then `pnak fetch`. Keep the adapters on the same core revision. Compile examples with `nimony c -r file.nim` and `nimony n -r file.nim`.
 
 - Import `sersir` for generated models. Use one grouped owner marker, usually `{.serde.}` on the declaring type. Set an explicit privacy policy for private fields of exported models.
 - Named readers skip unknown keys and reject repeated fields. A bare `Opt[T]` requires a key. Use `omitNone` for optional keys on named formats or supply a default.
@@ -20,11 +20,12 @@ Install an adapter with Pnak to get its tested core. Keep the adapters on the sa
 - [Validation and conversions](https://gabbhack.github.io/sersir/guide/conversions.md)
 - [Error handling and decode limits](https://gabbhack.github.io/sersir/guide/limits.md)
 - [Ownership](https://gabbhack.github.io/sersir/guide/ownership.md)
-- [API index](https://gabbhack.github.io/sersir/api/theindex.html)
+- [API reference by task](https://gabbhack.github.io/sersir/reference.md)
 
 ## Tested programs
 
-- [Encode a model, check the exact text and decode it](https://gabbhack.github.io/sersir/guide/examples/words.nim)
+- [Read a GitHub issue and write just the new title](https://gabbhack.github.io/sersir/guide/examples/github_issue.nim)
+- [Write a small text format and parse it again](https://gabbhack.github.io/sersir/guide/examples/words.nim)
 - [Aliases, defaults and validation](https://gabbhack.github.io/sersir/guide/examples/orders.nim)
 - [Convert via a wire type](https://gabbhack.github.io/sersir/guide/examples/retry_policy.nim)
 - [Attach a codec to one field](https://gabbhack.github.io/sersir/guide/examples/legacy_flag.nim)

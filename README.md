@@ -8,9 +8,56 @@
   <a href="docs/start.md">Get started</a> ·
   <a href="examples/README.md">Examples</a> ·
   <a href="https://gabbhack.github.io/sersir/">Documentation</a> ·
-  <a href="https://gabbhack.github.io/sersir/api/sersir.html">API</a> ·
+  <a href="https://gabbhack.github.io/sersir/reference/">API</a> ·
   <a href="llms.txt">llms.txt</a>
 </p>
+
+## Rename a GitHub issue
+
+Read an issue and prepare an update that changes only its title.
+
+```nim
+import std/syncio
+import sersir, sersir_json
+
+type IssueTitle {.serde.} = object
+  title: string
+
+let data = """{
+  "number": 42, "title": "Fix search"
+}"""
+try:
+  var edit = fromJson(data, IssueTitle)
+  edit.title = "[Docs] " & edit.title
+  echo toJson(edit)
+except SerdeFailure as failure:
+  echo diagnostic(failure).message
+```
+
+Output: `{"title":"[Docs] Fix search"}`
+
+## Install
+
+With [Nimony 0.6.5 and Pnak](docs/compiler.md) on Linux x86-64, run the
+following in an empty directory to try the 1.0 release candidate. The JSON
+package installs Sersir for you.
+
+```sh
+echo 'requires "https://github.com/gabbhack/sersir_json#release/1.0-work"' >> app.nimble
+pnak fetch
+```
+
+Once 1.0 reaches `main`, use this in a fresh project instead.
+
+```sh
+echo 'requires "https://github.com/gabbhack/sersir_json"' >> app.nimble
+pnak fetch
+```
+
+Save the program as `example.nim` and run `nimony c -r example.nim`.
+For an existing project, follow the [installation guide](docs/start.md#install).
+
+## Choose a format
 
 | Format | Choose it for | Record layout |
 | --- | --- | --- |
@@ -18,55 +65,10 @@
 | [MessagePack](https://github.com/gabbhack/sersir_msgpack) | Binary messages that keep field names | Maps with native binary values |
 | [Sersir Postcard](https://github.com/gabbhack/sersir_postcard) | Compact records between peers with the same schema | Fields in declaration order |
 
-## Install
+## Learn by example
 
-Choose an adapter. [Pnak](https://nimony.org/tools.html#pnak) installs the matching core with it.
-Use [Nimony 0.6.5](https://github.com/nim-lang/nimony/commit/e5cbbd7794d574cfa4be22057ba1f9c851d80b74) on Linux x86-64. In a new directory, run
+- [Read nested records](docs/models.md) · [Rename a key](docs/annotations.md) · [Validate a value](docs/conversions.md)
+- [Write a codec](docs/codecs.md) · [Build a format reader and writer](docs/adapters.md)
+- [Handle errors](docs/limits.md) · [Reuse a buffer](docs/ownership.md) · [Migrate to 1.0](docs/release.md)
 
-```sh
-echo 'requires "https://github.com/gabbhack/sersir_json"' >> app.nimble
-pnak fetch
-```
-
-To try the 1.0 candidate before it reaches `main`, append `#release/1.0-work`
-to the URL inside the quotes. If the project has a `pnak.nif` lockfile,
-refresh it with `pnak pin` before `pnak fetch`.
-For a model-only package, [install the core alone](docs/start.md#install).
-
-## Try JSON
-
-Save this as `example.nim` and run `nimony c -r example.nim`.
-The reader accepts an old field name and supplies a missing default.
-
-```nim
-import std/syncio
-import sersir, sersir_json
-
-type User {.serde.} = object
-  firstName {.aliases("name").}: string
-  visits {.defaultValue: 0.}: int
-
-try:
-  let user = fromJson("""{"name":"Ada"}""", User)
-  echo toJson(user)
-except SerdeFailure as failure:
-  let e = diagnostic(failure)
-  echo e.path, ": ", e.message
-```
-
-Output: `{"firstName":"Ada","visits":0}`
-
-## Model defaults
-
-- Declare one `{.serde.}` marker on the type. Set a [visibility policy](docs/annotations.md#presence-and-visibility) for private fields on an exported model.
-- Named readers skip unknown keys and reject repeated fields. Defaults apply to missing keys. A bare `Opt[T]` still requires a key. Use `omitNone` in named formats or supply a default to allow absence.
-- Start with owned data. Set [decode limits](docs/limits.md) for external input. [Borrowed documents](docs/ownership.md) are experimental.
-
-## Go further
-
-- [Write a codec](docs/codecs.md) · [Annotations](docs/annotations.md) · [Variants](docs/models.md) · [Conversions](docs/conversions.md)
-- [Write a format adapter](docs/adapters.md) · [Adapter contract](docs/design.md#implement-an-adapter) · [Conformance tests](docs/conformance.md) · [Contributing](CONTRIBUTING.md)
-
-Upgrade the core and adapters together. See the [Protocol 4 migration guide](docs/release.md#moving-from-protocol-3-to-4).
-
-[1.0.0-rc.1](CHANGELOG.md) · [Compiler support](docs/compiler.md) · [MIT](LICENSE)
+[1.0.0-rc.1](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)

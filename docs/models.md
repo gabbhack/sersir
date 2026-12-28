@@ -1,231 +1,246 @@
-# Models and wire layouts
+# Models and fields
 
-Define ordinary Nimony types. Import `sersir` wherever you declare or use
-models. Put a single grouped owner marker (`{.serde(...).}`,
-`{.serialize(...).}`, or `{.deserialize(...).}`) on each type declaration;
-it supports generic parameters, inheritance, sums and non-nil `ref object`
-models (passing `nil` without explicit optionality such as `Opt[T]` fails with
-`invalidValue`). The following [Packed](../tests/packed.nim) example needs
-`--path:tests`.
+Read a GitHub issue and print its author. Only declare the fields
+you need.
 
 ```nim
-import sersir
-import std/assertions
+import std/syncio
+import sersir, sersir_json
 
 type
-  Outcome[T, E] {.serde.} = object
-    case
-    of Pending: discard
-    of Ready: data: T
-    of Failed: reason: E
-  Header[Id: SomeSignedInt] {.serde.} = object of RootObj
-    id: Id
-  Reply[T] {.serde.} = object of Header[int]
-    outcome: Outcome[T, string]
-from packed import reader
-let wire = [7'u8, 1, 5, 104, 101, 108, 108, 111]
-var d = reader(wire)
+  User {.deserialize.} = object
+    login: string
+  Issue {.deserialize.} = object
+    user: User
+
+let input = """{
+  "number": 42,
+  "title": "Fix search",
+  "user": {"login": "octocat"}
+}"""
+
 try:
-  let r = decode(d, Reply[string])
-  case r.outcome
-  of Ready(data): assert data == "hello"
-  else: assert false
-except SerdeFailure as e: panic diagnostic(e).message
+  let issue = fromJson(input, Issue)
+  echo "@", issue.user.login
+except SerdeFailure as failure:
+  echo diagnostic(failure).message
 ```
 
-## Native sums: `case` without a selector
+Output: `@octocat`
 
-| Constructor | Named record (illustrative) | Positional (Packed, hex) |
-|---|---|---|
-| `Pending()` | `{"Pending":{}}` | `00` |
-| `Ready(data: "hi")` | `{"Ready":{"data":"hi"}}` | `01 02 68 69` |
-| `Failed(reason: "x")` | `{"Failed":{"reason":"x"}}` | `02 01 78` |
+Sersir reads `user.login` and skips `number` and `title`. Use
+`{.deserialize.}` for input, `{.serialize.}` for output and `{.serde.}`
+for both. Each nested object needs its own declaration or [codec](codecs.md).
 
-- One external tag, then one payload record. Shared fields before **and**
-  after `case` live in that record, in declaration order. Unit cases still
-  have a record. Each label of `of A, B:` has a distinct tag.
-- `renameAll` styles constructor names and field names. Identical styled
-  tags fail at build time. Field annotations apply within each layout.
-- Named adapters require exactly one outer key. Unknown, extra and duplicate tags
-  fail, even if payloads ignore unknown fields. Paths include the tag,
-  e.g. `/outcome/Ready/data`.
-- A positional tag is a zero-based **declaration index** via `writeInt` /
-  `readInt`. Reordering or inserting constructors changes the wire format.
-- The writer matches the active constructor by symbol. The reader selects
-  the layout before decoding. No speculative payload reads.
+| Task | Use |
+|---|---|
+| Accept old keys or supply defaults | [Model annotations](annotations.md) |
+| Choose how to represent a variant | [Named sum layouts](#choose-a-named-sum-layout) |
+| Read a selector after its payload | [Case objects](#case-objects-case-kind-k) |
+| Share fields across models | [Generics and inheritance](#parameters-and-inheritance) |
+| Expose a model from another module | [Registration and visibility](#registration-and-visibility) |
 
-### Choose a named sum layout
+## Native sums (`case` without a selector)
 
-For a native `case`, choose the representation on the type. The default
-stays external. Put `tag` and `content` inside the grouped owner marker
-(`{.serde(...).}`, `{.serialize(...).}`, or `{.deserialize(...).}`) so they
-never shadow adapter procedures. For round trips,
-each emitted field name must select its own field and branch on input.
-This table uses `renameAll(CamelCase)` throughout.
-
-| Options | Wire for `Circle(radius: 10)` | How the reader selects a constructor |
-|---|---|---|
-| None beyond naming | `{"circle":{"radius":10}}` | One constructor key |
-| `tag("type")` | `{"type":"circle","radius":10}` | First field, then the rest of the same record |
-| `tag("type"), content("data")` | `{"type":"circle","data":{"radius":10}}` | First field, then one payload record |
-| `untagged` | `{"radius":10}` | Disjoint field names |
+A build can be queued, ready or failed. Each constructor carries the
+fields its caller needs.
 
 ```nim
 import sersir, sersir_json
-import std/assertions
+import std/syncio
 
-type Shape {.serde(tag("type"), content("data"), renameAll(CamelCase)).} = object
+type Build {.serde.} = object
   case
-  of Circle: radius: int
-  of Point: discard
+  of Queued: discard
+  of Ready: artifact: string
+  of Failed: reason: string
 
 try:
-  let shape = fromJson("""{"type":"circle","data":{"radius":10}}""", Shape)
-  case shape
-  of Circle(r): assert r == 10
-  of Point(): assert false
-  assert toJson(Shape.Point()) == """{"type":"point","data":{}}"""
+  echo toJson(Build.Ready(artifact: "app.zip"))
 except SerdeFailure as failure:
   panic diagnostic(failure).message
 ```
 
-- **Internal and adjacent** layouts require the tag **first**. Its value
-  is the styled constructor name. The reader rejects an earlier key before
-  consuming its value, reports duplicate tags as `duplicateField`, and
-  reports an unexpected adjacent payload key as `invalidValue` on that key
-  without skipping it. Use an [explicit selector](#case-objects-case-kind-k)
-  for an unordered internal tag. The new options require `NamedLayout`
-  and reject positional formats at specialization time.
-- With both kinds of `case` in one object, put the native sum before any
-  explicit `case` section (ordinary shared fields may appear before or after
-  the native `case`). Nimony `e5cbbd77` checks only the first `case` for
-  named constructors.
-- Use distinct, nonempty string literals for `tag` and `content`. Naming
-  styles leave these keys unchanged. An internal tag reserves its key
-  across aliases and flattened fields. An adjacent envelope has exactly
-  two keys, in order. Even a unit constructor carries a payload record.
-  Shared fields and unknown-key policy belong to the payload.
-- **Untagged** sums use the [same evidence rules](annotations.md#untagged)
-  as inferred selectors. Each branch has its own field spellings and one
-  constructor. Shared fields provide no evidence. At most one empty branch
-  can serve as the fallback. Conflicting evidence always gives
-  `invalidValue` on the second conflicting key, and a malformed value on a
-  known branch fails on that key without falling back. With no evidence the
-  reader needs a fallback.
-- Error paths follow wire keys. For the circle above, a bad tag is at
-  `/type`. A bad radius is at `/data/radius` for the adjacent layout and
-  `/radius` for internal and untagged layouts.
+Output: `{"Ready":{"artifact":"app.zip"}}`
 
-See the [layout tests](../tests/tsumlayouts.nim) for grouped owner markers,
-flattened payloads, defaults, aliases and malformed input.
+The default named layout has one outer key. Even `Queued()` has a payload
+record, `{"Queued":{}}`. Shared fields before or after `case` go inside the
+payload in declaration order. Unknown, extra or repeated outer keys fail
+even when the payload accepts unknown fields.
 
-## Case objects: `case kind: K`
+Positional formats write a zero-based constructor index followed by the
+payload fields. Each label in `of A, B:` gets a separate index. Inserting
+or reordering labels changes the format.
+
+### Choose a named sum layout
+
+Add these options inside `serde(...)`, `serialize(...)` or
+`deserialize(...)`. All rows below use `renameAll(CamelCase)`.
+
+| Additional options | JSON for `Ready(artifact: "app.zip")` |
+|---|---|
+| Default external tag | `{"ready":{"artifact":"app.zip"}}` |
+| `tag("state")` | `{"state":"ready","artifact":"app.zip"}` |
+| `tag("state"), content("data")` | `{"state":"ready","data":{"artifact":"app.zip"}}` |
+| `untagged` | `{"artifact":"app.zip"}` |
 
 ```nim
-import sersir
+import sersir, sersir_json
+import std/syncio
 
-type
-  Phase = enum idle, running, complete
-  Job[T] {.serde.} = object
-    case phase {.renamed("state").}: Phase
-    of idle: discard
-    of running, complete: payload: T
+type Build {.serde(tag("state"), content("data"), renameAll(CamelCase)).} = object
+  case
+  of Queued: discard
+  of Ready: artifact: string
+  of Failed: reason: string
+
+let input = """{"state":"ready","data":{"artifact":"app.zip"}}"""
+try:
+  case fromJson(input, Build)
+  of Ready(file): echo file
+  of Queued(): echo "Waiting"
+  of Failed(reason): echo reason
+except SerdeFailure as failure:
+  panic diagnostic(failure).message
 ```
 
-`{"payload":7,"state":"running"}` and `{"state":"running","payload":7}`
-both decode to `Job[int](phase: running, payload: 7)`. The selector is a
-normal required field unless explicitly defaulted. Use a boolean or a contiguous enum (`OrdinalEnum`). Default enum serialization
-uses each member's explicit string representation (or exact declared identifier
-when none is given), not ordinals; it ignores custom `$` overloads and rejects
-duplicate string representations at compile time (define an explicit enum codec
-when custom formatting or non-injective mappings are needed). An `else` arm
-covers the remaining boolean or enum values. A range such as `of running .. complete`
-expands to the individual selectors before counting constructors and completing
-the `else` arm. Use boolean literals or enum members as bounds. An `untagged`
-branch still requires exactly one selector.
+Output: `app.zip`
 
-The named reader stages fields until all selectors are known. Inactive
-fields are errors, not unknown keys. Nested and independent cases work;
-the generator emits a constructor per reachable combination of selectors.
-Many independent cases multiply generated code size. Use nested models
-instead of a large product of flags.
+- **Internal and adjacent tags come first.** The reader rejects an earlier
+  key before reading its value. Repeated tags give `duplicateField`.
+  Adjacent records require exactly the tag and the payload, in that order.
+  A different second key gives `invalidValue` at that key.
+- **Tag and content keys are literal.** Use distinct nonempty names.
+  `renameAll` styles constructor and field names, leaving those keys alone.
+  An internal tag reserves its key across aliases and flattened fields.
+  Duplicate styled constructor names fail at compile time.
+- **[Untagged sums](annotations.md#untagged)** need distinct field names.
+  Shared fields cannot select a branch. One empty branch can be a fallback.
+  A malformed known field fails in its own branch.
+- **Paths follow the representation.** An invalid artifact is at
+  `/ready/artifact`, `/artifact` or `/data/artifact`. The tag is at `/state`.
 
-Positional writers prefix **active selectors only**, outer first, in
-source order. Then comes the dense record of remaining active fields.
-The reader resolves selectors before computing the record width. For
-`running` and `7`, Packed writes `07 72 75 6e 6e 69 6e 67 07`.
-[Untagged inference](annotations.md#untagged) needs names and rejects Packed.
+Internal, adjacent and untagged layouts require a named adapter. If a
+model also has an explicit `case` section, put the native sum first.
+
+## Case objects (`case kind: K`)
+
+Use an explicit selector when the payload can appear before its tag.
+Here `progress` arrives before `state`.
+
+```nim
+import sersir, sersir_json
+import std/syncio
+
+type
+  Phase = enum queued, running, complete
+  Job {.serde.} = object
+    case phase {.renamed("state").}: Phase
+    of queued: discard
+    of running, complete: progress: int
+
+try:
+  let job = fromJson("""{"progress":75,"state":"running"}""", Job)
+  echo toJson(job)
+except SerdeFailure as failure:
+  panic diagnostic(failure).message
+```
+
+Output: `{"state":"running","progress":75}`
+
+Use `bool` or a contiguous enum. The selector is required unless you
+default it explicitly. An inactive field, such as `progress` on a queued
+job, is an error. Nested and independent cases work. Many independent
+selectors multiply the number of generated constructors.
+
+- Enum values use their declared names or explicit string representations.
+  A custom `$` has no effect. Duplicate spellings require a custom codec.
+- Ranges such as `of running .. complete` expand to individual selectors.
+  Use enum members or boolean literals as bounds. An `else` arm covers the
+  remaining values. Each untagged branch needs a single selector.
+- Positional formats write active selectors first, outermost first and in
+  declaration order, then the remaining active fields.
 
 ## Parameters and inheritance
 
-- Keep type parameters, constraints and `static` parameters on the model.
-  Generated overloads specialize at the use site. Fields need codecs for
-  that concrete adapter, not a universal constraint on the model.
-- Bases can live in other modules. Use `object of RootObj` or `{.inheritable.}`
-  for a value root. Nimony resolves parent arguments through every level,
-  including nested types such as `seq[T]`.
-- Fields flatten base first. Field names, defaults, hooks and visibility
-  follow the **declaring** type. Collisions include inherited aliases.
-  `denyUnknownFields` or `onUnknownKeys` belongs to the decoded type, not each ancestor.
-- A one-way base requires a subtype with the same direction. A standalone
-  `flattenable` marker grants structural access only for a `flatten` field.
-  Private fields inherited from another module need a matching owner marker.
-- A base with `with`, `transparent` or a native sum requires a nested field
-  or an explicit codec on the subtype. Explicit `case` sections can be inherited.
-  For `via(W)` on a base, the exact wire type `W` may itself be the subtype.
-  See the [subtype conversion](../tests/tconvert.nim).
-- For an implicitly restored non-nil reference, supply `defaultWith(make)`
-  on the field. This includes skipped fields and fields subject to a bare
-  `defaultValue` on the record. A required field needs no factory.
-  Generated readers reject a `nil` result for a non-nil reference from a
-  factory, converter or custom field codec before invoking its validator.
-  A `nil Node` field permits a nullable result. Use `Opt[Node]` to represent
-  absence on the wire.
-- Dispatch is static. No runtime subtype tag, identity table or cycle
-  detection. Use closed sums for polymorphism. Finite non-nil `ref object`
-  values encode by value; serializing `nil` without explicit optionality (such
-  as `Opt[T]`) fails with `SerdeFailure(kind: invalidValue)` instead of
-  emitting an empty object or dereferencing `nil`. Do not pass cyclic graphs.
+Share pagination metadata while varying the type of the items.
+
+```nim
+import sersir, sersir_json
+import std/syncio
+
+type
+  Page {.serde.} = object of RootObj
+    page: int
+  Results[T] {.serde.} = object of Page
+    items: seq[T]
+
+try:
+  let results = Results[int](page: 1, items: @[42, 43])
+  echo toJson(results)
+except SerdeFailure as failure:
+  panic diagnostic(failure).message
+```
+
+Output: `{"page":1,"items":[42,43]}`
+
+Keep generic constraints and `static` parameters on the type. Each use
+needs codecs for the concrete field types and adapter. A value root can
+inherit from `RootObj` or use `{.inheritable.}`.
+
+| When inheriting | Rule |
+|---|---|
+| Field order | Base fields come first. Names, aliases, defaults, hooks and visibility follow the declaring type. |
+| Unknown keys | Set `denyUnknownFields` or `onUnknownKeys` on the type you decode. |
+| Direction | A read-only or write-only base requires the same direction on the child. |
+| Layout | Explicit `case` sections can be inherited. For a base with `with`, `transparent` or a native sum, use a nested field or a custom subtype codec. A base using `via(W)` may use its exact subtype as `W`. |
+
+### References
+
+A `ref object` is encoded by value. Passing `nil` to a non-optional
+reference fails with `invalidValue`. Use `Opt[Node]` for a nullable wire
+value. Use a sum for polymorphism. Dispatch is static and cyclic object
+graphs are unsupported.
+
+Required references need no default. For a missing or skipped non-nil
+reference use `defaultWith(make)`, including under a record-wide
+`defaultValue`. A factory, converter or field codec returning `nil` for a
+non-nil field fails before validation. A field declared `nil Node` permits
+a nullable result.
 
 ## Registration and visibility
 
-For a hand-written representation of one value, see [Write a codec](codecs.md).
+Export the model and choose which private fields can appear in messages.
 
-- Put a single owner marker (`serde`, `serialize` or `deserialize`) on the
-  original type declaration. Aliases (`Alias = Payload`) reuse the target's
-  schema without separate registration and reject visible Sersir policies with
-  the alias symbol and pragma location. Foreign pragmas with the same spelling
-  keep their own module owner and are ignored.
-  - **Compiler erasure limit (Nimony 0.6.5):** Nimony drops custom type pragmas
-    after the first (`{.foreignTag, serde.}` or
-    `{.foreignTag, renameAll(SnakeCase).}`) and resolves type aliases
-    (`Alias = Payload`, `BoxAlias[T] = Box[T]`) to their target before plugin
-    instantiation. Sersir never applies an erased alias policy (aliases of
-    unmarked types or `ref Target` remain unserializable, and aliases of marked
-    types retain the owner's schema unchanged); always put a single grouped
-    Sersir marker as the only (or first) custom type pragma on the original
-    declaration.
-  External modules cannot register foreign types or generic specializations
-  (`Box[int]`); use a local nominal wrapper or an explicit custom codec instead.
-  Separate nominal `ref object` declarations remain distinct from value objects.
-- **Public privacy boundary (D2 / D2+):** Every unexported field on a public
-  boundary — exported models (including `ref object` before `.Obj` and exported
-  generics via their declaration head), private bases of public children,
-  flattened children, exported aliases used externally, and marked nested types
-  reached through non-excluded structural edges (`seq`, `Opt`, `array`, `tuple`,
-  `Table`, generics) or `via(W)` wire types — requires an explicit owner policy: `skipPrivate` on the
-  owner type, `skipped` on the field, or `included` on the private field.
-  `included` applies only to private fields and cannot be combined with skip
-  annotations. A parent policy never replaces a child owner's policy; completely
-  excluded edges do not publish the child. Local use of an unexported type
-  inside its declaring module does not require a policy and never caches local
-  permission for public boundaries.
-- Policy and access are checked separately: `included` lets the owner's codec
-  read and construct the private field across modules without exporting the
-  field to clients.
-- For marked models, importing the outer type and `sersir` suffices for nested
-  types and constructors. Declare and export
-  [hooks](annotations.md#hooks-and-explicit-codecs) in the module that owns the
-  annotated field.
+```nim
+import sersir, sersir_json
+import std/syncio
 
-[Wire tests](../tests/tmodels.nim) · [Cross-module fixture](../tests/sumtypes.nim)
+type Account* {.serde(skipPrivate).} = object
+  login*: string
+  cachedName: string
+
+try:
+  echo toJson(Account(login: "octocat", cachedName: "Octocat"))
+except SerdeFailure as failure:
+  panic diagnostic(failure).message
+```
+
+Output: `{"login":"octocat"}`
+
+- Import `sersir` where you declare or use a model. Clients can import
+  just the outer type and their adapter alongside `sersir`. Export
+  [hooks and referenced types](annotations.md#hooks-and-explicit-codecs)
+  from the model module.
+- Put one grouped marker first among custom type pragmas on the original
+  declaration. Nimony 0.6.5 can drop later custom pragmas. An alias reuses
+  its target's schema. For a foreign type or a specialization such as
+  `Box[int]`, use a local nominal wrapper or an explicit codec.
+- Each private field exposed through a public model needs `skipPrivate`
+  on its declaring type, `skipped` on the field or `included` to keep it.
+  `included` keeps the field private to callers. It applies only to
+  unexported fields and cannot be combined with skips.
+- This rule follows exported aliases, bases, generic arguments, nested
+  fields and containers, flattened records and `via` types. A parent policy
+  cannot replace a child's. Excluded fields do not expose their types.
+  Private models used only in their own module need no visibility policy.

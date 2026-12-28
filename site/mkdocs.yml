@@ -44,22 +44,20 @@ nav:
   - Home: index.md
   - Guide:
     - Get started: guide/start.md
-    - Models:
-      - Annotations: guide/annotations.md
-      - Layouts and variants: guide/models.md
-      - Validation and conversions: guide/conversions.md
-    - Working with data:
-      - Write a codec: guide/codecs.md
-      - Error handling: guide/limits.md
-      - Write a format adapter: guide/adapters.md
-      - Ownership and buffers: guide/ownership.md
+    - Models and fields: guide/models.md
+    - Write a codec: guide/codecs.md
+    - Error handling: guide/limits.md
+    - Write a format adapter: guide/adapters.md
+    - Annotations: guide/annotations.md
+    - Validation and conversions: guide/conversions.md
+    - Ownership and buffers: guide/ownership.md
   - Formats:
     - JSON:
       - JSON guide: json/index.md
       - Nested models: json/models.md
       - Recipes: json/recipes.md
-      - Architecture: json/architecture.md
-      - Benchmarks: json/performance.md
+      - Streams and limits: json/architecture.md
+      - Reuse output buffers: json/performance.md
     - MessagePack:
       - MessagePack guide: msgpack/index.md
       - Recipes: msgpack/recipes.md

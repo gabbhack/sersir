@@ -1,37 +1,16 @@
 # Write a format adapter
 
-A format adapter turns input into records, sequences and scalars and
-writes those values back in the format's syntax. The same adapter works
-with many models. Use a [custom codec](codecs.md) when only one type
-needs a different representation.
+Read a bus route, add a stop and write it back. The model stays the same
+when you replace the parser and writer.
 
 ## 1. Run a small adapter
 
-[words.nim](../examples/words.nim) writes a room's available seats,
-checks the exact text and reads it back. Run it from the Sersir checkout
-with the core library and the Nimony standard library.
-
-```sh
-nimony c -r --path:src examples/words.nim
-```
-
-The program prints one document.
-
-```text
-{ :label :A3 :open true :seats [ 7 11 ] }
-```
-
-Whitespace separates tokens. Braces enclose a record, brackets enclose a
-list, and a colon starts a key or string. The other scalars are integers,
-`true`, `false` and `null`.
-
-The room example runs inside `when isMainModule`. Import the adapter to
-read a different model, add a stop and write the updated route. Save this
-client as `docs/client.nim` in the checkout and run
-`nimony c -r --path:src docs/client.nim`.
+Save [words.nim](../examples/words.nim) next to `route.nim` in a
+[project with Sersir installed](start.md#install). Put this code in
+`route.nim` and run `nimony c -r route.nim`.
 
 ```nim
-import sersir, ../examples/words
+import sersir, words
 import std/syncio
 
 type Route {.serde(denyUnknownFields).} = object
@@ -50,33 +29,39 @@ except SerdeFailure as failure:
 
 Output: `{ :name :B12 :stops [ :Park :Museum :Library ] }`
 
+Braces enclose records. Brackets enclose lists. A colon starts a key
+or string. Whitespace separates tokens. Run `nimony c -r words.nim`
+itself to see a second model with numbers and nullable fields.
+
 ## 2. Connect your parser and writer
 
-Keep the parser's state in a reader object. In the example, `Words` holds
-the tokens and a position. `peek` checks for premature end of input.
-`take` advances past one token. Replace those operations with access to
-your own parser.
+The reader keeps a list of tokens and its current position. `peek` sees
+the next token, `take` consumes it, and `emit` appends one token to the
+writer. Here is the full implementation for a boolean in `words.nim`.
+
+```nimrod
+proc readBool*(d: var Words): bool {.raises: SerdeFailure.} =
+  case d.take()
+  of "true": true
+  of "false": false
+  else: reject(wrongType, "expected a boolean")
+
+proc writeBool*(s: var WordWriter; x: bool) = s.emit($x)
+```
 
 - **Token stream.** Keep one token of lookahead. Handle separators and
-  escapes in the parser. Return decoded keys and strings to Sersir.
-- **Parsed tree.** Keep the current node and a stack of open containers.
-  Each stack entry tracks the parent node and the next child index. On
-  entering a container, push a frame. Each successful field or element
-  probe advances the index and selects the child as the current node.
-  A field probe also returns the key. Reading a scalar consumes that node.
-  Closing a nested container restores the parent frame.
+  escapes in the parser. Return decoded keys and strings.
+- **Parsed tree.** Keep a stack of parent nodes and child indices. Each
+  field or element selects the next child. Closing a nested container
+  restores its parent.
+- **Writer.** Emit one token at a time or collect child nodes in the
+  current container. `finishWrite` can join the tokens or print the tree.
 
-For example, let a TOML parser resolve dotted keys and table headers
-and reject duplicate definitions. Expose a table as a named record and
-an array of tables as a sequence of records. Decide how to represent
-dates and times, or reject them with `unsupportedValue`. For formats
-that allow repeated keys, preserve each occurrence so the model can
-detect duplicates.
-
-On output, `WordWriter` collects one token at a time. Its `emit` helper
-appends a token and `finishWrite` joins the tokens with a single space.
-For a format with a tree-based printer, collect child nodes in the
-current container and pass the completed root to the printer.
+For example, let a TOML parser resolve dotted keys, table headers and
+duplicate definitions. Expose a table as a named record and an array
+of tables as a sequence of records. Choose a representation for dates
+or reject them with `unsupportedValue`. For formats that allow repeated
+keys, preserve each occurrence so the model can detect duplicates.
 
 ## 3. Implement both directions
 
@@ -107,7 +92,7 @@ Both `recordMode` overloads take their argument by value and return
 | Element | `nextElement(index, count)` returns whether a child follows. | `writeElement(index)` can emit a separator. Here `finishWrite` handles spacing. |
 | Sequence end | `closeSeq()` checks and consumes `]`. | `endSeq()` emits `]`. |
 
-Follow `:seats [ 7 11 ]`. On write, the record codec calls `writeField`
+In the room example in `words.nim`, follow `:seats [ 7 11 ]`. On write, the record codec calls `writeField`
 for `seats`. The sequence codec calls `beginSeq(2)`, then `writeElement`
 before each integer and finally `endSeq`. The writer receives exact counts
 even though this format omits them from the document.
@@ -135,7 +120,7 @@ the failed adapter. Bytes already sent to a stream cannot be recalled.
 ## 5. Check errors and round trips
 
 Check both directions against independent fixtures as well as a round
-trip. The example checks the error kind and path for both reads and writes.
+trip. The room example checks the error kind and path for both reads and writes.
 
 - **Invalid input.** Use `invalidSyntax` for malformed input and `wrongType`
   for a valid value of the wrong kind. The small parser checks tokens on
