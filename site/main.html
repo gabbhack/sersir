@@ -55,7 +55,7 @@
     ["02", "Models and fields", "guide/models/"],
     ["03", "Write a codec", "guide/codecs/"],
     ["04", "Error handling", "guide/limits/"],
-    ["05", "Write a format reader", "guide/adapters/"],
+    ["05", "Write a format adapter", "guide/adapters/"],
     ["A", "API reference", "reference/"]
   ] %}
 {% endif %}
@@ -68,9 +68,12 @@
   {% if cover %}
     <section class="cover {{ volume }}" id="cover" aria-label="{{ name }} contents">
       <figure>
-        <div class="plate">
+        <picture class="plate">
+          {% if not home %}
+            <source media="(prefers-reduced-motion: no-preference)" srcset="{{ base_url }}/guide/logo.svg#read">
+          {% endif %}
           <img width="650" height="650" src="{{ base_url }}/{{ volume }}/logo.svg" alt="Punched paper tape folded into an S">
-        </div>
+        </picture>
         <figcaption>
           <a href="{{ '#reading' if not home else 'examples/#readingnim' }}">
             <span>Fig. {{ figure }} &nbsp;—&nbsp; <span class="caption-prefix">Reading as </span>{{ name if home else 'JSON' }}</span>
@@ -103,7 +106,7 @@
     </section>
   {% endif %}
   <header class="md-header" data-md-component="header">
-    <nav class="running md-grid" aria-label="Handbook">
+    <nav class="running md-grid {{ volume }}" aria-label="Handbook">
       <a class="wordmark" data-md-component="logo" href="{{ base_url }}/">Sersir</a>
       <a class="contents" href="{{ base_url }}/#contents">Contents</a>
       {% include "partials/search.html" %}

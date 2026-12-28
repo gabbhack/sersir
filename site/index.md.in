@@ -25,7 +25,7 @@ Sersir reads and writes Nimony models in three formats. Start with a
 
 ## Format authors
 
-- [Write a format reader](guide/adapters.md) · [Run the parser](guide/examples/index.md#readernim)
+- [Write a format adapter](guide/adapters.md) · [Run the example](guide/examples/index.md#wordsnim)
 - [Adapter contract](guide/design.md#implement-an-adapter) · [Protocol 4](guide/design.md) · [Conformance tests](guide/conformance.md)
 - [Compatibility](guide/release.md) · [Compiler support](guide/compiler.md)
 

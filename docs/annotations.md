@@ -60,7 +60,7 @@ marker selects whether a model defines one paired schema or a single direction:
 
 Allowed vs rejected patterns under the 1.0 PAIR contract:
 
-```text
+```nimrod
 # Allowed: paired model with symmetric key, explicit default, or omitNone
 type User {.serde(renameAll(SnakeCase)).} = object
   userId* {.aliases("id").}: int

@@ -28,7 +28,13 @@ markdown_extensions:
       permalink: true
   - tables
   - pymdownx.highlight
-  - pymdownx.superfences
+  - pymdownx.superfences:
+      custom_fences:
+        - { name: nim, class: nim, format: fences.render }
+        - { name: nimony, class: nim, format: fences.render }
+        - { name: nimrod, class: nim, format: fences.render }
+        - { name: sh, class: sh, format: fences.render }
+        - { name: bash, class: sh, format: fences.render }
 validation:
   nav:
     omitted_files: warn
@@ -45,7 +51,7 @@ nav:
     - Working with data:
       - Write a codec: guide/codecs.md
       - Error handling: guide/limits.md
-      - Write a format reader: guide/adapters.md
+      - Write a format adapter: guide/adapters.md
       - Ownership and buffers: guide/ownership.md
   - Formats:
     - JSON:

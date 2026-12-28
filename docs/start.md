@@ -19,7 +19,7 @@ speaks your wire format.
 For the example below, add the following line to your project's `.nimble`
 file. Create `app.nimble` if starting in an empty directory.
 
-```text
+```nimrod
 requires "https://github.com/gabbhack/sersir_json"
 ```
 

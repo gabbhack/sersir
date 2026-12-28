@@ -1,55 +1,56 @@
-# Write a format reader
+# Write a format adapter
 
-A parser understands the grammar of a document. A Sersir reader exposes
-that document as records, sequences and scalar values.
+A format adapter turns input into records, sequences and scalars and
+writes those values back in the format's syntax. The same adapter works
+with many models. Use a [custom codec](codecs.md) when only one type
+needs a different representation.
 
-The model's
-`deserialize` overload asks the reader for each value in turn. Use a
-[custom codec](codecs.md) when only one type needs a different representation.
+## 1. Run a small adapter
 
-## 1. Run a small parser
-
-[reader.nim](../examples/reader.nim) reads a room's available seats. It
-needs only Sersir and the Nimony standard library. Run it from the Sersir
-checkout.
+[words.nim](../examples/words.nim) writes a room's available seats,
+checks the exact text and reads it back. Run it from the Sersir checkout
+with the core library and the Nimony standard library.
 
 ```sh
-nimony c -r --path:src examples/reader.nim
+nimony c -r --path:src examples/words.nim
 ```
 
-The example splits a document into whitespace-separated tokens. Braces
-enclose a record, brackets enclose a list, and a colon starts a key or
-string. The other scalars are integers, `true`, `false` and `null`.
+The program prints one document.
 
 ```text
 { :label :A3 :open true :seats [ 7 11 ] }
 ```
 
-The program prints `A3 has 2 free seats` and checks four failures. Its
-`when isMainModule` block runs only when you execute the file directly.
+Whitespace separates tokens. Braces enclose a record, brackets enclose a
+list, and a colon starts a key or string. The other scalars are integers,
+`true`, `false` and `null`.
 
-Import the same reader to decode a different model. Save this client as
-`docs/client.nim` in the checkout and run `nimony c -r --path:src docs/client.nim`.
+The room example runs inside `when isMainModule`. Import the adapter to
+read a different model, add a stop and write the updated route. Save this
+client as `docs/client.nim` in the checkout and run
+`nimony c -r --path:src docs/client.nim`.
 
 ```nim
-import sersir, ../examples/reader
+import sersir, ../examples/words
 import std/syncio
 
-type Route {.deserialize(denyUnknownFields).} = object
+type Route {.serde(denyUnknownFields).} = object
   name: string
   stops: seq[string]
 
 try:
-  var source = initWords("{ :name :B12 :stops [ :Park :Museum ] }")
-  let route = decode(source, Route)
-  echo route.name, " has ", route.stops.len, " stops"
+  var reader = initWords("{ :name :B12 :stops [ :Park :Museum ] }")
+  var route = decode(reader, Route)
+  route.stops.add("Library")
+  var writer = WordWriter()
+  echo encode(writer, route)
 except SerdeFailure as failure:
   panic diagnostic(failure).message
 ```
 
-Output: `B12 has 2 stops`
+Output: `{ :name :B12 :stops [ :Park :Museum :Library ] }`
 
-## 2. Connect your parser
+## 2. Connect your parser and writer
 
 Keep the parser's state in a reader object. In the example, `Words` holds
 the tokens and a position. `peek` checks for premature end of input.
@@ -72,80 +73,87 @@ dates and times, or reject them with `unsupportedValue`. For formats
 that allow repeated keys, preserve each occurrence so the model can
 detect duplicates.
 
-## 3. Implement the reader operations
+On output, `WordWriter` collects one token at a time. Its `emit` helper
+appends a token and `finishWrite` joins the tokens with a single space.
+For a format with a tree-based printer, collect child nodes in the
+current container and pass the completed root to the printer.
+
+## 3. Implement both directions
 
 Import `sersir/protocol` and check `SersirProtocolVersion` at compile time
-as in the example. Export the operations beside the reader type with
-`*`. Pass the reader as `var` to operations that use the cursor. They may
-raise `SerdeFailure`. Nimony checks the [protocol signatures](../src/sersir/protocol.nim)
-when compiling a call. No registration step is needed.
+as in the example. Export the operations beside their types with `*`.
+Pass the reader and writer as `var` when advancing the cursor or appending
+output. Operations may raise `SerdeFailure`. Nimony checks the
+[protocol signatures](../src/sersir/protocol.nim) at compile time.
 
-Start with `Deserializer` for scalar values, presence and containers.
-Add `recordMode` and `nextField` to satisfy `NamedDeserializer`, then
-`finishRead` for `Decoder`. Implement every required operation, even if a
-format must reject an unsupported value.
+- `Deserializer` reads scalars, presence and containers. Add `recordMode`
+  and `nextField` for `NamedDeserializer`, then `finishRead` for `Decoder`.
+- `Serializer` writes scalars, presence and containers, including field
+  names. Add `recordMode` for `NamedSerializer`, then `finishWrite` for
+  `Encoder[string]`.
 
-| Call | What the reader does |
-|---|---|
-| `readString()`, `readBool()`, `readInt()` | Consume one value of the requested kind. Return an owned string, a boolean or an `int64`. Sersir checks narrower integer ranges. |
-| `readPresence()` | For `Opt[T]`, consume `null` and return `false`. Otherwise leave the value for its codec and return `true`. |
-| `recordMode(d)` | Return `NamedLayout()` for records with keys. This operation takes the reader by value. |
-| `openRecord()` | Consume `{` or enter the current table. |
-| `nextField(index, count)` | Return `ByName(name: key)` with the value still pending, or `NameEnd()` at the end. A named reader ignores the schema width `count`. |
-| `closeRecord()` | Check and consume `}` or leave the table. |
-| `openSeq()` | Enter the list. Return `UnknownCount()` for the token stream or `ExactCount(length: n)` for a known length. |
-| `nextElement(index, count)` | Return `true` with one element pending, or `false` at the end. |
-| `closeSeq()` | Check and consume `]` or leave the list. |
-| `finishRead()` | Check that the entire document has been consumed. |
+Both `recordMode` overloads take their argument by value and return
+`NamedLayout()`. Formats without field names use
+[positional records](design.md#implement-an-adapter).
 
-Follow the cursor at `:seats`. The record reader consumes the key and
-leaves `[` for `openSeq`. The sequence codec calls `nextElement` at
-positions 0, 1 and 2. The first two calls each lead to a `readInt`.
-The last sees `]` and returns `false`, leaving the bracket for `closeSeq`.
-The record then reports `NameEnd()` and `closeRecord` consumes `}`.
-Even an empty container gets one end probe and one close.
+| Value or event | Reader | Writer |
+|---|---|---|
+| Scalar | `readString()`, `readBool()` or `readInt()` consumes a token. Integers use `int64`. | `writeString(x)`, `writeBool(x)` or `writeInt(x)` emits a token. |
+| Option | `readPresence()` consumes `null` and returns `false`, or leaves the child pending and returns `true`. | `writePresence(false)` emits `null`. After `writePresence(true)` the codec writes one child. |
+| Record | `openRecord()` consumes `{`. | `beginRecord(count)` emits `{`. |
+| Field | `nextField(index, count)` returns `ByName(name: key)` or `NameEnd()`. A named reader ignores the schema width. | `writeField(index, name)` emits the key. |
+| Record end | `closeRecord()` checks and consumes `}`. | `endRecord()` emits `}`. |
+| Sequence | `openSeq()` consumes `[` and returns `UnknownCount()` or `ExactCount(length: n)` for known lengths. | `beginSeq(count)` emits `[`. |
+| Element | `nextElement(index, count)` returns whether a child follows. | `writeElement(index)` can emit a separator. Here `finishWrite` handles spacing. |
+| Sequence end | `closeSeq()` checks and consumes `]`. | `endSeq()` emits `]`. |
 
-Use `RecordPosition` for field indices and `ElementPosition` for sequence
-indices. Both start at zero. The sequence codec passes the original
-`ContainerSize` back to `nextElement`. For formats without field names,
-see [positional records](design.md#implement-an-adapter).
+Follow `:seats [ 7 11 ]`. On write, the record codec calls `writeField`
+for `seats`. The sequence codec calls `beginSeq(2)`, then `writeElement`
+before each integer and finally `endSeq`. The writer receives exact counts
+even though this format omits them from the document.
 
-Some formats prefix every option with a presence byte. Consume it even
-for a present value. Only a reader that always advances on a successful
-`readPresence` can mark that operation with `framedPresence`. The example
-peeks at present values, so it leaves the marker off.
+On read, `nextField` consumes the key and leaves `[` for `openSeq`.
+The sequence codec passes the original `ContainerSize` to `nextElement`
+at positions 0, 1 and 2. The first two calls lead to `readInt`. The last
+sees `]` and returns `false`, leaving the bracket for `closeSeq`. Even
+an empty container gets one end probe and one close. Both directions use
+zero-based `RecordPosition` for fields and `ElementPosition` for elements.
 
 ## 4. Finish one document
 
-Construct a fresh reader with `initWords(input)`. The call
-`decode(reader, Room)` reads one value and calls `finishRead` once after
-success. A second value is `trailingData`. For a stream of messages,
-give the reader one framed message at a time. Inside a custom codec use
-`deserialize` for each child and leave finalization to `decode`.
+Use a fresh reader or writer per document. `decode(reader, T)` calls
+`deserialize` for one value and then `finishRead` to reject trailing input.
+`encode(writer, value)` calls `serialize` and returns the output of
+`finishWrite`. Each finalizer runs once after success. Nested codecs
+call `deserialize` or `serialize` for each child and leave the document
+open for their caller.
 
-Translate malformed syntax to `reject(invalidSyntax, message)` and valid
-values of a different type to `reject(wrongType, message)`. Preserve the
-parser's line and column in the message when available. Catch `SerdeFailure`
-at the boundary, inspect `diagnostic(failure)` and discard the failed reader.
+For a stream, give the reader one framed message at a time. Catch
+`SerdeFailure` at the boundary, inspect `diagnostic(failure)` and discard
+the failed adapter. Bytes already sent to a stream cannot be recalled.
 
-The example splits on whitespace and checks tokens as the model asks
-for them. It reports `wrongType` for both `:yes` and `tru` in a boolean
-field. A parser that validates the grammar first can report `invalidSyntax`
-for the misspelling `tru`.
+## 5. Check errors and round trips
 
-In the room example, changing `11` to `-1` still gives a valid integer.
-The `uint16` codec rejects it with `outOfRange` and the enclosing codecs
-supply `/seats/1`.
+Check both directions against independent fixtures as well as a round
+trip. The example checks the error kind and path for both reads and writes.
 
-## 5. Check the contract
+- **Invalid input.** Use `invalidSyntax` for malformed input and `wrongType`
+  for a valid value of the wrong kind. The small parser checks tokens on
+  demand and reports `wrongType` for both `:yes` and `tru` in a boolean
+  field. A full parser can report the misspelling's line and column.
+- **Range errors.** Changing `11` to `-1` still gives a valid integer.
+  The `uint16` codec rejects it with `outOfRange` at `/seats/1`.
+- **Unrepresentable text.** The writer checks keys and strings for the
+  same whitespace that the parser splits on. A label of `A 3` fails with
+  `unsupportedValue` at `/label`. An empty string is a single `:` token.
+- **Nested options.** This format has one null token. The writer tracks
+  a pending present value and rejects `some(none)` because it would decode
+  as `none`. The reader peeks at present values. Reserve `framedPresence`
+  for readers that always advance on a successful `readPresence`.
 
-Start with fixed inputs for empty and nested containers, a wrong scalar
-type, truncation and trailing data. Check both the error kind and the
-path. The example uses `denyUnknownFields`. To ignore unknown keys,
-implement `skipValue` so it validates and consumes one entire value.
-Without it, a required skip fails with `unsupportedValue`.
-
-The example buffers every token. Before accepting untrusted input,
-[bound the input and traversal](limits.md), including skipped values.
-For a full adapter, use [the conformance suite](conformance.md) to check
-the reader against independent fixtures before adding a writer.
+The example uses `denyUnknownFields`. To ignore unknown keys, implement
+`skipValue` so it validates and consumes one entire value. Without it, a
+required skip fails with `unsupportedValue`. Before accepting untrusted
+input, [bound the input and traversal](limits.md), including skipped
+values. Use [the conformance suite](conformance.md) to check a full
+adapter's reader and writer independently.

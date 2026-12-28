@@ -126,4 +126,4 @@ failed reader or writer. Reserve `fromJson`, `toJson`, `decode`, `encode`,
 the document open for its caller.
 
 See [validation order and conversions](conversions.md), [field hooks](annotations.md#hooks-and-explicit-codecs)
-and [how to write a format reader](adapters.md).
+and [how to write a format adapter](adapters.md).
