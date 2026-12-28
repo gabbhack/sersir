@@ -73,9 +73,7 @@ except SerdeFailure as failure:
 Output: `{"login":"octocat","name":"The Octocat"}`
 
 A JSON `TextSpan` requires plain text. Escapes in that field give
-`unsupportedValue`. For text you need to keep, `fromJsonView` with
-`TextView` can share the input for plain strings and own decoded escapes.
-A single shared view can keep the entire input alive.
+`unsupportedValue`. Choose `string` for a field that may contain escapes.
 
 The document borrowing API is not yet stable on Nimony 0.6.5.
 
@@ -93,33 +91,14 @@ The document borrowing API is not yet stable on Nimony 0.6.5.
 
 ## Reuse a writer buffer
 
-`toJsonInto` replaces the previous document. Consume each result before
-writing the next one.
+Pass a separate `var string` to `toJsonInto` or a `var seq[byte]`
+to `toMsgPackInto` or `toPostcardInto`. Each call replaces the previous
+message. Consume the result before the next write.
 
-```nim
-import sersir, sersir_json
-import std/[assertions, syncio]
-
-type Issue {.serialize.} = object
-  number: int
-
-var output = newStringOfCap(128)
-try:
-  toJsonInto(output, Issue(number: 42))
-  assert output == """{"number":42}"""
-  toJsonInto(output, Issue(number: 43))
-  echo output
-except SerdeFailure as failure:
-  panic diagnostic(failure).message
-```
-
-Output: `{"number":43}`
-
-Use `toMsgPackInto(output, value)` with a `var seq[byte]` for MessagePack.
 Keep the destination separate from all inputs, including borrowed
-documents. A failed write leaves an empty destination and preserves the
-structured error. Growth, shared storage or a custom codec can still
-allocate. Reuse carries no capacity guarantee.
+documents. A failed write leaves it empty and preserves the structured
+error. Buffer growth, shared storage or a custom codec can still allocate.
+Reuse carries no capacity guarantee.
 
 ## Field staging
 

@@ -1,5 +1,5 @@
 ## Assemble a project site from the four tested checkouts and fresh Dagon output.
-import std/[algorithm, cmdline, os, osproc, strutils, syncio]
+import std/[cmdline, os, osproc, strutils, syncio]
 import releasepins
 from std/dirs import createDir, walkDir, walkDirRec
 from std/files import copyFile
@@ -37,7 +37,7 @@ proc stagePackage(docs, repo, section: string) {.raises.} =
     if kind != pcFile or not filename.endsWith(".md"): continue
     var text = readFile(repo / "docs" / filename)
     # Keep guide and example links local. Source code links follow the tested revision.
-    text = text.replace("](../examples/README.md)", "](examples/index.md)")
+    text = text.replace("](../examples/README.md", "](examples/index.md")
     text = text.replace("](../examples/", "](examples/")
     # Zensical cannot check repository files once their links point to GitHub.
     let links = text.split("](../")
@@ -55,20 +55,15 @@ proc stagePackage(docs, repo, section: string) {.raises.} =
   overview = overview.replace("](../README.md", "](" & blob & "README.md")
   overview = overview.replace("](../docs/guide.md", "](../index.md")
   overview = overview.replace("](../docs/", "](../")
-  # Follow the reading order in the overview, with unlisted files last.
-  var programs: seq[(int, string)] = @[]
   for kind, file in walkDir(path(repo / "examples"), relative = true, checkDir = true):
-    let name = $file
-    if kind != pcFile or not name.endsWith(".nim"): continue
-    let pos = overview.find("](" & name & ")")
-    programs.add ((if pos < 0: overview.len else: pos), name)
-  programs.sort(proc(a, b: (int, string)): int =
-    if a[0] == b[0]: cmp(a[1], b[1]) else: cmp(a[0], b[0]))
-  for entry in programs:
-    let program = entry[1]
-    let source = readFile(repo / "examples" / program)
-    writeFile(examples / program, source)
-    overview.add "\n## " & program & "\n\n```nim\n" & source & "```\n"
+    let program = $file
+    if kind != pcFile or not program.endsWith(".nim"): continue
+    let source = repo / "examples" / program
+    copyFile(path(source), path(examples / program))
+    let marker = "<!-- example: " & program & " -->"
+    if marker in overview:
+      overview = overview.replace(marker, "```nim\n" & readFile(source) & "```")
+  if "<!-- example:" in overview: fail(name & ": unknown program in examples/README.md")
   writeFile(examples / "index.md", overview)
 
 proc stageApi(docs, html: string) {.raises.} =
@@ -118,8 +113,15 @@ proc main() {.raises.} =
     copyFile(path(src / name), path(work / name))
   for asset in ["sersir.css", "paper.js"]:
     copyFile(path(src / asset), path(docs / asset))
-  for name in ["index.md", "reference.md"]:
-    copyFile(path(src / (name & ".in")), path(docs / name))
+  const marker = "<!-- cover -->"
+  let readme = readFile(args[1] / "README.md").split(marker)
+  if readme.len != 3: fail("README.md: expected one cover example")
+  let program = readFile(args[1] / "examples/issue_cache.nim")
+  if ("```nim\n" & program & "```") notin readme[1]:
+    fail("README.md: cover differs from examples/issue_cache.nim")
+  let contents = readFile(src / "index.md.in")
+  writeFile(docs / "index.md", contents.replace(marker, marker & readme[1] & marker))
+  copyFile(path(src / "reference.md.in"), path(docs / "reference.md"))
   stagePackage(docs, args[1], "guide")
   stagePackage(docs, args[2], "json")
   stagePackage(docs, args[3], "msgpack")

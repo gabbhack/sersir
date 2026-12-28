@@ -53,7 +53,19 @@ for source in examples/*.nim; do
 done
 # Run the tutorial clients against the module readers assemble from the guide.
 if [[ $PWD == "$core" ]] && ! "$json"; then
-  awk '/^```nimrod$/ { part=1; next } /^```$/ { part=0 } part' docs/adapters.md > "$work/words.nim"
+  awk '
+    NR==FNR { source=source $0 "\n"; next }
+    /^```nimrod$/ { part=1; chunk=""; next }
+    part && /^```$/ {
+      if (!index(source, chunk)) {
+        print "docs/adapters.md:" FNR " differs from examples/words.nim" > "/dev/stderr"
+        exit 1
+      }
+      printf "%s", chunk
+      part=0
+    }
+    part { chunk=chunk $0 "\n" }
+  ' examples/words.nim docs/adapters.md > "$work/words.nim"
   paths+=(--path:"$work")
 fi
 git ls-files -z '*.md' 'site/*.md.in' > "$work/docs"

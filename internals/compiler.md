@@ -1,13 +1,13 @@
 # Compiler constraints
 
-Use [Nimony 0.6.5 at `e5cbbd77`](../docs/compiler.md) on Linux x86-64.
-The generator consumes semantic NIF. Keep these constraints in mind when
-changing the compiler pin or the [model generator](generator.md).
+The generator consumes semantic NIF. Check these assumptions when
+changing the [compiler pin](../docs/compiler.md) or the [model generator](generator.md).
 
 ## Model declarations
 
-- Group type options under one unqualified Sersir pragma. Nimony can
-  discard later custom pragmas before the plugin sees them.
+- The plugin sees only the custom pragmas Nimony preserves. Check
+  [grouped options](../docs/annotations.md#paired-and-directional-declarations)
+  before changing how the plugin reads type annotations.
 - Recover field pragmas from the generic declaration. A specialization
   can lose annotations even when its field types resolve correctly.
 - Inspect the original declaration for export visibility. A specialization
@@ -20,10 +20,9 @@ changing the compiler pin or the [model generator](generator.md).
   [sum layout](../docs/models.md#choose-a-named-sum-layout). Otherwise
   Nimony can fail to resolve a qualified constructor.
 
-## Backend support
+## Before updating Nimony
 
-Run `nimony check` separately. Exercise `nimony c` and `nimony n` in
-debug and release builds. LLVM is unsupported. Before changing the pin,
-run the [core and integration suites](../CONTRIBUTING.md#verification)
-with all supported memory managers. Include the cross-package checks for
-read-only inputs, mutable cursors and escaping views.
+Run `nimony check` separately. Run the [core and integration suites](../CONTRIBUTING.md#verification)
+on each [supported backend](../docs/compiler.md#backend-support) and memory
+manager. Include the cross-package checks for read-only inputs, mutable
+cursors and escaping views.

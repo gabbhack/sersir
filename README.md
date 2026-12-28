@@ -14,6 +14,8 @@
 
 ## One model, two formats
 
+<!-- cover -->
+
 Cache a GitHub issue as MessagePack and serve it as JSON.
 
 ```nim
@@ -40,6 +42,8 @@ except SerdeFailure as failure:
 
 Output: `{"issue_number":42,"title":"Dark mode","queue":"triage"}`
 
+<!-- cover -->
+
 `aliases` accepts GitHub's `number`. `renameAll` writes `issueNumber` as
 `issue_number`. A missing queue defaults to `"triage"`, and `omitNone`
 leaves out the null closing date. The model ignores `state`.
@@ -59,18 +63,17 @@ Save [the program](examples/issue_cache.nim) as `example.nim` and run `nimony c 
 [Try a closed issue](docs/start.md#try-the-cache) or
 [prepare a title update](examples/github_issue.nim).
 
-## Choose a format
+## Format adapters
 
-| Format | Choose it for | Record layout |
-| --- | --- | --- |
-| [JSON](https://github.com/gabbhack/sersir_json) | Web APIs, configuration files and streams | Named fields in UTF-8 |
-| [MessagePack](https://github.com/gabbhack/sersir_msgpack) | Binary messages that keep field names | Maps with native binary values |
-| [Sersir Postcard](https://github.com/gabbhack/sersir_postcard) | Compact records between peers with the same schema | Fields in declaration order |
+[JSON](https://github.com/gabbhack/sersir_json) ·
+[MessagePack](https://github.com/gabbhack/sersir_msgpack) ·
+[Sersir Postcard](https://github.com/gabbhack/sersir_postcard) ·
+[Compare formats](https://gabbhack.github.io/sersir/#choose-a-format)
 
 ## Learn by example
 
 - [Read nested records](docs/models.md) · [Rename a key](docs/annotations.md) · [Validate a value](docs/conversions.md)
-- [Write a codec](docs/codecs.md) · [Build a format reader and writer](docs/adapters.md)
+- [Explore the architecture](docs/architecture.md) · [Write a codec](docs/codecs.md) · [Build a format reader and writer](docs/adapters.md)
 - [Handle errors](docs/limits.md) · [Reuse a buffer](docs/ownership.md)
 
 [1.0.0-rc.1](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)

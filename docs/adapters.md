@@ -1,7 +1,7 @@
 # Write a format adapter
 
 Turn a bus route into text, then read it back. A `Serializer` writes
-tokens. A `Deserializer` recognizes them. The same model works with both.
+tokens. A `Deserializer` recognizes them. See [where an adapter fits](architecture.md#adapter).
 
 ## 1. Run a small adapter
 

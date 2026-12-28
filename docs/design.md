@@ -1,22 +1,29 @@
 # Sersir Protocol 4
 
-An adapter handles the syntax of a format. A codec reads or writes one
-value through that adapter. Put a version check in the adapter module so
-incompatible clients fail at compile time.
+Check at compile time whether a writer can emit named fields and
+finish a document as a string. Then exercise it on an empty list.
 
 ```nim
 import std/syncio
 import sersir/protocol
+import sersir_json/writer
 
-when SersirProtocolVersion != 4:
-  {.error: "This adapter requires Sersir Protocol 4".}
-
-echo "Sersir Protocol ", SersirProtocolVersion
+when JsonWriter[string] is NamedSerializer and JsonWriter[string] is Encoder[string]:
+  var w = writer("")
+  try:
+    w.beginSeq(0)
+    w.endSeq()
+    echo w.finishWrite()
+  except SerdeFailure as failure:
+    echo diagnostic(failure).message
+else:
+  {.error: "Check the writer signatures".}
 ```
 
-Output: `Sersir Protocol 4`
+Output: `[]`
 
-For a working example, [build a text reader and writer](adapters.md).
+For the version check and a complete implementation, [build a text
+reader and writer](adapters.md).
 
 ## Compatibility boundary
 
@@ -73,7 +80,7 @@ operations and their fallbacks. Specialization selects them at compile time.
 Both directions must agree on layout, including native byte strings.
 `readTextSpan` and `readByteSpan` return offsets into the exact input of
 `decodeBorrowed`. Reject unavailable or transformed data. Never mark a peek
-with `framedPresence` (see [recursive options](#structural-annotations)).
+with `framedPresence` (see [recursive options](#recursive-options)).
 
 ### Native maps
 
@@ -143,45 +150,20 @@ mutation. For derived fields, a writer may also implement
 
 ## Paired schema boundary
 
-Use one marker on the type. The compiler checks a shared declaration
-even when the application only calls one direction.
+A [paired declaration](annotations.md#paired-and-directional-declarations)
+must restore every omitted field. Each emitted key must identify the
+same field on read. Selectors, positions and representations must agree
+even if the client calls only one direction.
 
-| Marker | What the compiler checks |
-| --- | --- |
-| `{.serde.}` | Each emitted key resolves to the same field on read. Positions, selectors, exclusions and representations agree. Every permitted absence has a restoration rule. |
-| `{.deserialize.}` | Read-only options are allowed. A response may contain more fields than the model. |
-| `{.serialize.}` | Write-only names, skips and predicates are allowed. `skipSerializeIf` runs once for the field. |
+A read-only child stays read-only through `flatten`, `Opt` and `seq`.
+Match the parent direction or supply a representation with `with(C)` or
+`via(W)`. For asymmetric messages, use [separate request and response types](../examples/README.md#prepare-an-issue-update).
 
-Use [separate request and response types](start.md#use-different-request-and-response-types)
-when reads and writes have different shapes. A read-only child stays
-read-only through `flatten`, `Opt` and `seq`. Give the parent a matching
-direction or supply a representation with `with(C)` or `via(W)`.
+Sersir checks the signatures of [hand-written codecs](codecs.md). A
+string writer and a record reader can both type-check but fail together
+with `wrongType`. [Test against independent fixtures](conformance.md#choosing-fixtures).
 
-Sersir checks the signatures of [hand-written codecs](codecs.md).
-Test both directions against independent fixtures. A writer that emits
-a string and a reader that expects a record can both type-check and
-then fail with `wrongType`. A successful read can also drop unknown
-keys and reset skipped fields.
-
-### Missing and null values
-
-| Declaration | Key absent | Key present |
-| --- | --- | --- |
-| `Opt[T]` | `missingField` | Null reads as `none`. Writing `none` keeps the key. |
-| `defaultValue` or `defaultWith` | Use the default or call the factory once | Validate the actual value, including null. |
-| `omitNone` | Restore outer `none` | Pass the value through the option codec. Omit outer `none` on write. |
-| `skipped` | Use explicit restoration or a valid default | Validate and skip the value. Repeated keys still fail. |
-
-`omitNone` needs a named, ordinary option field without a default.
-JSON and MessagePack reject `some(none)` with `unsupportedValue`.
-Postcard writes independent presence flags.
-
-### Structural annotations
-
-A [transparent wrapper](annotations.md#transparent-wrappers-and-flat-records)
-forwards one field to a value codec. A flattened record contributes
-its fields to the enclosing record. The enclosing reader handles
-unknown keys and collisions.
+## Recursive options
 
 Use `{.framedPresence.}` on `readPresence` only when both possible
 results advance the cursor. A recursive transparent chain through
@@ -189,32 +171,10 @@ results advance the cursor. A recursive transparent chain through
 finish the chain on absence but rejects presence with `unsupportedValue`
 to avoid reading the same token again.
 
-### Generated readers
-
-For [tagged variants](models.md#choose-a-named-sum-layout), a leading tag
-chooses the payload codec. The internal tag occupies the first field.
-An adjacent tag and content use a separate two-field envelope. Untagged
-variants require unambiguous fields. Positional readers use the constructor
-ordinal.
-
-Readers distinguish a missing field from a present `none`. They collect
-fields before constructing the selected variant. Defaults apply to missing
-keys only. See [model annotations](annotations.md) for aliases and hooks.
-
 ## Errors
 
-Use `reject(kind, message)` inside a traversal. Add one unescaped field
-name or index with `atPath`. It escapes `~` and `/` on failure and
-preserves the nested path.
-
-| Condition | Kind |
-| --- | --- |
-| Malformed syntax or framing | `invalidSyntax` |
-| Valid value of another type | `wrongType` |
-| Numeric overflow | `outOfRange` |
-| Extra input after a document | `trailingData` |
-| Representation unavailable in the format | `unsupportedValue` |
-
-[Catch the first failure](limits.md) at the message boundary and discard
-the cursor. A length prefix can reveal truncation earlier than an
-end marker. Test both cases in the [adapter suite](conformance.md).
+Use `reject(kind, message)` inside a traversal and
+[add a path segment](codecs.md#4-compose-values-and-report-errors)
+for a nested failure. See [error kinds](limits.md#find-the-failing-field)
+for how to classify a failure. A length prefix can reveal truncation
+earlier than an end marker. Test both cases in the [adapter suite](conformance.md).
