@@ -17,6 +17,13 @@ freshly decoded wire value. `toWire` accepts a normal or `sink T` parameter
 without moving out of the caller's borrowed model. Never retain a view into a
 temporary value.
 
+For cross-module conversions, export the conversion functions and wire
+types from the model module. The binder knows `system` and `std/opt`, so
+`via(Opt[int])` works without re-exporting `Opt`. For
+`via(Table[string, int])`, re-export `Table` from the model module and
+import `sersir/maps` where you encode or decode. The client can import
+[just the model](../tests/ts23selective.nim).
+
 ```nim
 import sersir, sersir_json
 import std/assertions
@@ -62,8 +69,10 @@ except SerdeFailure as failure:
   `via(W)` replaces the record codec and excludes record options and field
   annotations. A validated, converted, or custom-codec model cannot be
   flattened.
-- **Recursion.** Static `via` chains (including multi-hop `A -> via(B) -> via(A)`
-  and chains through `Opt` or `transparent`) are rejected at compile time. For
+- **Recursion.** Sersir checks `via` cycles separately for reading and writing.
+  A type marked only for writing ends a read chain at its manual reader,
+  and vice versa. Cycles such as `A -> via(B) -> via(A)`, including cycles
+  through `Opt` or `transparent`, are rejected at compile time. For
   `transparent -> Opt[Chain] -> Chain`, adapters whose `readPresence` does not
   guarantee cursor advancement reject non-progressing cycles before recursion;
   adapters with framed presence flags (such as Postcard) allow finite chains.

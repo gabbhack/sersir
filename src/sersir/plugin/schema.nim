@@ -63,7 +63,7 @@ type
     parent*: RecordId
     gate*: GateId
     role*: FieldRole
-    isRef*: bool
+    isRef*, allowNil*: bool
   Arm* = object
     id*: GateId
     labels*: seq[NifCursor]
@@ -112,6 +112,7 @@ type
     layouts*: Pool[LayoutId, Layout]
     participant*: FieldId
     validators*: seq[Options]
+    baseVia*: seq[Options]
     viaChecks*: seq[ViaCheck]
 
 proc `=copy`(dest: var Layout; src: Layout) {.error.}
@@ -234,6 +235,11 @@ proc innerObject*(decl: TypeDecl): bool =
   # onto that inner declaration. `R = ref T` has no such inner object.
   let name = if decl.genericHead.hasMore: decl.genericHead else: decl.name
   result = name.symId.symBasename.endsWith(".Obj")
+
+proc markedRegistration*(decl: TypeDecl; refs: int; origin, direction: string): bool =
+  # The marker belongs to the nominal type, not every reference to its
+  # fields. Only `ref object` has a reference in the declaration itself.
+  refs == ord(decl.innerObject) and decl.marked(origin, direction)
 
 func displayName*(name: string): string =
   if name.endsWith(".Obj"): name[0 .. ^5] else: name
@@ -585,7 +591,7 @@ proc declHasMarker(decl: TypeDecl; declarations: NifCursor; origin, name: string
     if head.hasMore: return head.asTypeDecl.hasMarker(origin, name)
   result = false
 
-proc parts(ctx: Context; hierarchy: seq[TypeDecl]; enforce = true;
+proc parts(ctx: Context; hierarchy: seq[TypeDecl]; flattening = false;
            forcePaired = false; scope = RootRecord): seq[Part] {.raises: SchemaError.} =
   result = @[]
   for i in countdown(hierarchy.high, 0):
@@ -597,17 +603,20 @@ proc parts(ctx: Context; hierarchy: seq[TypeDecl]; enforce = true;
         if declHasMarker(hierarchy[j], ctx.declarations, ctx.origin, "serde"):
           derivedPaired = true
           break
-    if derivedPaired and i > 0:
+    if i > 0 and not selfPaired:
       let hasWrite = declHasMarker(decl, ctx.declarations, ctx.origin, "serialize")
       let hasRead = declHasMarker(decl, ctx.declarations, ctx.origin, "deserialize")
-      if not selfPaired and (hasWrite xor hasRead):
+      if hasWrite xor hasRead:
         let kind = if hasRead: "read-only" else: "write-only"
-        bad(decl.pragmas, "paired schema cannot inherit from " & kind & " base " & decl.sourceName &
-            "; mark " & decl.sourceName & " with {.serde.} or use a directional subtype")
+        if derivedPaired:
+          bad(decl.pragmas, "paired schema cannot inherit from " & kind & " base " & decl.sourceName &
+              "; mark " & decl.sourceName & " with {.serde.} or use a matching directional subtype")
+        if (ctx.mode == ReadOnlyMode and hasWrite) or (ctx.mode == WriteOnlyMode and hasRead):
+          bad(decl.pragmas, ctx.direction & " cannot inherit from " & kind & " base " & decl.sourceName)
     let partPaired = selfPaired or derivedPaired
     let partMode = if partPaired: PairedMode else: ctx.mode
     let owner = decl.sourceModule
-    var opts = options(decl.pragmas, typeDisplayName(decl), ctx.origin, true, mode = partMode, checkMode = enforce)
+    var opts = options(decl.pragmas, typeDisplayName(decl), ctx.origin, true, mode = partMode, checkMode = true)
     opts.paired = partPaired
     opts.pairedScope = scope
     opts.source = owner
@@ -624,9 +633,9 @@ proc parts(ctx: Context; hierarchy: seq[TypeDecl]; enforce = true;
         opts.specialize(head, instance)
     opts.depth = i
     # The registering module can see its own ancestors' private fields.
-    # An external ancestor must opt in itself for the requested direction.
-    if owner == ctx.registration or decl.marked(ctx.origin, ctx.direction) or
-        decl.hasMarker(ctx.origin, "flattenable"):
+    # A standalone flattenable marker applies only to the actual flattened child.
+    if owner == ctx.registration or selfPaired or declHasMarker(decl, ctx.declarations, ctx.origin, ctx.direction) or
+        (flattening and i == 0 and opts.flattenable):
       opts.owner = owner
     result.add Part(owner: opts, body: decl.body)
 
@@ -645,21 +654,19 @@ proc isOptType(typ, declarations: NifCursor): bool =
     return false
   result = false
 
-proc isRefType(typ, declarations: NifCursor): bool =
+proc refKind(typ, declarations: NifCursor): tuple[isRef, allowNil: bool] =
+  result = (false, false)
   var cur = typ
   var seen: seq[SymId] = @[]
-  while true:
-    if cur.typeKind == RefT: return true
-    if cur.kind != Symbol or cur.symId in seen: return false
+  while cur.kind == Symbol and cur.symId notin seen:
     seen.add cur.symId
     let node = findTypeDecl(declarations, cur.symId)
-    if not node.hasMore: return false
-    let decl = node.asTypeDecl
-    if decl.body.typeKind == RefT: return true
-    if decl.body.kind == Symbol:
-      cur = decl.body
-      continue
-    return false
+    if not node.hasMore: return
+    cur = node.asTypeDecl.body
+  if cur.typeKind == RefT:
+    var modifier = cur.firstChild
+    skip modifier
+    result = (true, modifier.hasMore and modifier.exprKind == NilX)
 
 proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: GateId;
               role: FieldRole; parent = RootRecord) {.raises: SchemaError.}
@@ -735,6 +742,29 @@ proc requireRecord*(decl: TypeDecl; declarations: NifCursor; operation: string; 
   bad(p, operation & " requires independent fields, not incomplete storage on " & name & context &
       "; write a manual whole-value projection")
 
+proc inspectCases(parts: seq[Part]; label: string; transparent = false): NifCursor {.raises: SchemaError.} =
+  # Direct and flattened records must agree on which sections can be inherited.
+  result = default(NifCursor)
+  var explicitCase = false
+  for part in parts:
+    if part.owner.depth > 0 and
+        (part.owner.withCodec.hasMore or part.owner.transparent or part.owner.tagging.kind != ExternalTag):
+      bad(part.owner.ownerNode, "cannot structurally inherit from base " & part.owner.label &
+          " with a whole-model codec or layout; use a nested field or an explicit codec on " & label)
+    var item = part.body.firstChild
+    skip item
+    while item.hasMore:
+      if transparent and item.stmtKind == CaseS:
+        bad(item, "transparent cannot be a variant: " & label)
+      if native(item):
+        if part.owner.depth > 0:
+          bad(item, "cannot structurally inherit from native sum base " & part.owner.label & "; use a nested field")
+        if result.hasMore: bad(item, "multiple native sum sections")
+        if explicitCase: bad(item, "put the native sum before explicit case sections on " & label)
+        result = item
+      elif item.stmtKind == CaseS: explicitCase = true
+      skip item
+
 proc expandRecord(m: var Layout; ctx: Context; field: sink Field) {.raises: SchemaError.} =
   # The container has no key. Its leaves share the enclosing layout's
   # slots, gate and collision domain, not its naming or default policy.
@@ -770,7 +800,7 @@ proc expandRecord(m: var Layout; ctx: Context; field: sink Field) {.raises: Sche
   let ownerPaired = field.opts.paired
   let childScope = if ownerPaired: field.opts.pairedScope else: parent
   m.records.add Record(field: ensureMove(field))
-  let parts = ctx.parts(hierarchy, forcePaired = ownerPaired, scope = childScope)
+  let parts = ctx.parts(hierarchy, flattening = true, forcePaired = ownerPaired, scope = childScope)
   if parts.len == 0: bad(loc, "empty flatten hierarchy")
   if isOptType(fieldTyp, ctx.declarations):
     bad(loc, "cannot flatten an optional or variant record on " & label)
@@ -782,20 +812,7 @@ proc expandRecord(m: var Layout; ctx: Context; field: sink Field) {.raises: Sche
     if part.owner.withCodec.hasMore or part.owner.viaWire.hasMore:
       bad(loc, "cannot flatten a converted or custom-codec model on " & label)
     if part.owner.transparent: bad(loc, "cannot flatten a transparent wrapper on " & label)
-  var hasNativeSum = false
-  var seenExplicitCase = false
-  for part in parts:
-    var item = part.body.firstChild
-    skip item
-    while item.hasMore:
-      if native(item):
-        if hasNativeSum: bad(item, "multiple native sum sections")
-        if seenExplicitCase:
-          bad(item, "put the native sum before explicit case sections on " & label)
-        hasNativeSum = true
-      elif item.stmtKind == CaseS:
-        seenExplicitCase = true
-      skip item
+  let hasNativeSum = inspectCases(parts, label).hasMore
   if not hasNativeSum:
     for part in parts:
       if part.owner.tagging.kind != ExternalTag:
@@ -926,9 +943,12 @@ proc addField(m: var Layout; ctx: Context; owner: Options; n: NifCursor; gate: G
           if key in other.inputs: bad(n, "duplicate read name: " & key & conflict)
   let flatten = o.flatten
   let named = o.noRead != o.noWrite or o.predicate.hasMore or o.missing.kind == RestoreNone
-  let fieldIsRef = not flatten and isRefType(decl.typ, ctx.declarations)
+  let reference = refKind(decl.typ, ctx.declarations)
+  if fieldMode != WriteOnlyMode and reference.isRef and not reference.allowNil and
+      (o.missing.kind == ImplicitDefault or (o.noRead and o.missing.kind == Required)):
+    bad(n, "cannot implicitly default non-nil reference " & o.label & "; use defaultWith(make)")
   let field = Field(name: name, decl: decl, opts: o, inputs: inputs, output: output,
-    gate: gate, role: role, parent: parent, isRef: fieldIsRef)
+    gate: gate, role: role, parent: parent, isRef: reference.isRef, allowNil: reference.allowNil)
   if flatten:
     m.expandRecord(ctx, ensureMove(field))
     return
@@ -946,21 +966,38 @@ proc symbol(n: NifCursor): NifCursor =
   t.addSymUse n.symId, n.info
   result = snapshot(t)
 
-proc remaining(tag, declarations: NifCursor; arms: seq[Arm]): seq[NifCursor] {.raises: SchemaError.} =
-  # A constant selector lets the constructor initialize only live fields.
-  var names: seq[NifCursor] = @[]
+proc selectorValues(tag, declarations: NifCursor): seq[NifCursor] =
+  result = @[]
   if tag.typeKind == BoolT:
-    names = @[ident("false"), ident("true")]
+    result = @[ident("false"), ident("true")]
   elif tag.kind == Symbol:
     let node = findTypeDecl(declarations, tag.symId)
     if node.hasMore and node.asTypeDecl.body.typeKind in {EnumT, OnumT}:
       for item in node.asTypeDecl.body.children:
-        if item.tagText == "efld": names.add symbol(item.asLocal.name)
+        if item.tagText == "efld": result.add symbol(item.asLocal.name)
+
+proc addRange(arm: var Arm; span, tag, declarations: NifCursor; label: string) {.raises: SchemaError.} =
+  # Both constructor generation and costing need one concrete selector per value.
+  proc matches(value, bound: NifCursor): bool =
+    if value.kind == Symbol: return bound.kind == Symbol and value.symId == bound.symId
+    result = bound.kind == TagLit and value.identText == bound.tagText
+  let first = span.firstChild
+  var last = first
+  skip last
+  var inside = false
+  for value in selectorValues(tag, declarations):
+    if matches(value, first): inside = true
+    if inside:
+      arm.labels.add value
+      if matches(value, last): return
+  bad(span, "case range requires bool literals or enum members on " & label & "; list the labels explicitly")
+
+proc remaining(tag, declarations: NifCursor; arms: seq[Arm]): seq[NifCursor] {.raises: SchemaError.} =
   var used: seq[string] = @[]
   for arm in arms:
     for label in arm.labels: used.add spelling(label)
   result = @[]
-  for name in names:
+  for name in selectorValues(tag, declarations):
     if spelling(name) notin used: result.add name
 
 proc isUntaggedSelector(typ, declarations: NifCursor): bool =
@@ -1002,7 +1039,11 @@ proc addCase(m: var Layout; ctx: Context; owner: Options;
     inc m.gates
     var arm = Arm(id: GateId(m.gates))
     if part.tagText == "of":
-      for label in body.children: arm.labels.add label
+      for value in body.children:
+        if not native and value.kind == TagLit and value.tagText == "range":
+          arm.addRange(value, m.fields[tag].decl.typ, ctx.declarations, label)
+        else:
+          arm.labels.add value
       skip body
     else:
       if native: bad(part, "expected a sum constructor")
@@ -1142,7 +1183,7 @@ proc walkBoundaryType(typ: NifCursor; ctx: Context; path: string; visited: var s
         skip elem
       return
     if decl.body.typeKind != ObjectT: return
-    if refs != ord(decl.innerObject) or not decl.marked(ctx.origin, ctx.direction): return
+    if not decl.markedRegistration(refs, ctx.origin, ctx.direction): return
     let key: BoundaryKey = (sym: decl.name.symId, refs: refs)
     let nameKey = $refs & ":" & decl.name.symId.symText
     if key in visited or nameKey in visitedNames: return
@@ -1328,21 +1369,10 @@ proc analyzeImpl(model, declarations: NifCursor; hierarchy: seq[TypeDecl];
   for decl in hierarchy:
     let via = if decl.name.symId == hierarchy[0].name.symId: modelName else: rootName
     decl.requireRecord(declarations, direction, via)
-  var sum = default(NifCursor)
-  var explicitCase = false
   for part in parts:
-    var field = part.body.firstChild
-    skip field
-    while field.hasMore:
-      if result.opts.transparent and field.stmtKind == CaseS:
-        bad(field, "transparent cannot be a variant: " & result.name)
-      if native(field):
-        if sum.hasMore: bad(field, "multiple native sum sections")
-        if explicitCase:
-          bad(field, "put the native sum before explicit case sections on " & result.name)
-        sum = field
-      elif field.stmtKind == CaseS: explicitCase = true
-      skip field
+    if part.owner.depth > 0 and part.owner.viaWire.hasMore:
+      result.baseVia.add part.owner
+  let sum = inspectCases(parts, result.name, result.opts.transparent)
   if not sum.hasMore and customSum:
     bad(hierarchy[0].name, "sum layout requires a native sum on " & result.name)
   if not sum.hasMore or result.opts.untagged:

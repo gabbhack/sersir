@@ -153,6 +153,8 @@ proc checkViaCycle*(input, defs: NifCursor; origin: string): NifBuilder {.raises
       break
     if peeledOpt: continue
     if not foundObj: break
+    # A manual codec may terminate a chain in the unmarked direction.
+    if not decl.markedRegistration(refs, origin, direction): break
     let key = $refs & ":" & decl.name.symId.symText
     if key in visited:
       if sawVia:

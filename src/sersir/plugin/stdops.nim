@@ -3,13 +3,27 @@
 {.feature: "staticContracts".}
 import plugins, std/[tables, opt], anchors
 
+proc nilDefault(n: NifCursor): bool =
+  # HasDefault accepts T(nil) even for a non-nil ref. Check the resolved
+  # initializer, so a model's own default(T) still works.
+  if n.exprKind == ConvX:
+    let c = n.asConversion
+    if c.typ.typeKind == RefT and c.operand.exprKind == NilX:
+      for part in c.typ.children:
+        if part.otherKind == NotnilU: return true
+  elif n.exprKind in {ExprX, OconstrX, TupconstrX} or n.otherKind == KvU:
+    for child in n.children:
+      if nilDefault(child): return true
+  result = false
+
 proc expand(input: NifCursor): NifBuilder =
   var arg = callArgs(input)
   # As in derivecodec, keep the expansion until the adapter is concrete:
   # otherwise rechecking a generic body reopens the resolved call.
   let inst = arg.firstChild
+  let defs = loadTypeDefinitions()
   if inst.kind == Symbol:
-    let decl = findDecl(loadTypeDefinitions(), inst.symId)
+    let decl = findDecl(defs, inst.symId)
     if not decl.hasMore: return needTypes(inst.symId)
     if isTypevarDecl(decl): return deferExpansion()
   skip arg
@@ -21,6 +35,12 @@ proc expand(input: NifCursor): NifBuilder =
   skip arg # tuple type
   var ops = createTree()
   case pluginName(input)
+  of "ssCheckSlot":
+    if nilDefault(arg):
+      return errorTree("sersir: cannot default a non-nil reference in an array or tuple", input)
+    result = createTree()
+    result.withTree StmtsS, input.info: discard
+    return
   of "optSome": ops.bindSym "some"
   of "tableStore": ops.bindSym "[]="
   of "tableLookup": ops.bindSym "contains"

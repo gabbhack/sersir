@@ -23,6 +23,8 @@ proc nextMatchedField*(d: var Named; index: RecordPosition; names: openArray[str
   case d.nextField(index, names.len)
   of NameEnd(): return MatchEnd()
   of ByName(key):
+    if key == "" and names[0] == "": assert not expected.found
+    if key == "wire": assert expected.found and names[int(expected.id)] == key
     if key == "extra": assert expected.found and names[int(expected.id)] == "extra"
     if key == "past": return MatchHit(spelling: SpellingId(names.len))
     if key == "negative": return MatchHit(spelling: SpellingId(-4))
@@ -106,3 +108,12 @@ var many = script(@["f15", "f25", "f01"], @[15, 25, 1])
 assert must(decode(many, Wide)).f15 == 15 and many.skipped == 1 and perfect == 4
 var collision = script(@["fh00", "fx00", "fa00"], @[1, 2, 3])
 assert must(decode(collision, Colliding)).fa00 == 3 and collision.skipped == 1 and fallback == 4
+
+type HintKeys {.deserialize.} = object
+  first {.renamed("").}: int
+  second {.renameDeserialize("wire").}: int
+var hints = script(@["", "wire"], @[11, 12])
+let hintRow = must(decode(hints, HintKeys))
+assert hintRow.first == 11 and hintRow.second == 12
+assert canHint("id_1.A-z")
+assert not canHint("") and not canHint("a/b") and not canHint("é")

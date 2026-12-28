@@ -1,7 +1,10 @@
 ## Owner module declaring direct codecs/wires and re-exporting third-module types (#4).
 import sersir, s23time, s23unix, s23iso, s23seldep
+import std/opt
+from std/tables import Table, getOrDefault
+from handlers import GenericOffset
 export s23time, s23unix, s23seldep
-export IsoText
+export IsoText, Table, GenericOffset
 
 var directCodecWrites* {.threadvar.}: int
 var directCodecReads* {.threadvar.}: int
@@ -37,8 +40,25 @@ type
     mapped* {.via(ReexpWire).}: int
     item*: T
 
+  Qualified*[T] {.serde.} = object
+    tag* {.with(s23seldep.ReexpCodec).}: int
+    wire* {.via(s23seldep.ReexpWire).}: int
+    wires* {.via(seq[s23seldep.ReexpWire]).}: int
+    generic* {.with(handlers.GenericOffset[T]).}: int
+
+  Optional* {.deserialize(via(Opt[int])).} = object
+    n*: int
+  NamedCount* {.deserialize(via(Table[string, int])).} = object
+    n*: int
+
+  WrongQualifier* {.serialize.} = object
+    x* {.with(s23unix.ReexpCodec).}: int
+
   BadSelectiveHidden* {.serde(via(ReexpHidden)).} = object
     n*: int
+
+func fromWire*(x: Opt[int]; t: typedesc[Optional]): Optional = Optional(n: x.get(0))
+func fromWire*(x: Table[string, int]; t: typedesc[NamedCount]): NamedCount = NamedCount(n: x.getOrDefault("n"))
 
 proc serialize*[S: Serializer](s: var S; x: int; c: typedesc[DirectCodec]) {.raises: SerdeFailure.} =
   inc directCodecWrites

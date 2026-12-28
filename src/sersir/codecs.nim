@@ -185,6 +185,8 @@ proc deserialize*[D: Deserializer; E: HoleyEnum](d: var D; t: typedesc[E]): E {.
 
 # Fixed-size products use sequence framing, including named tuples. Require
 # each slot and reject surplus elements before attempting to decode them.
+template ssCheckSlot[T](inst: typed; value: (T, )) {.plugin: "plugin/stdops".}
+
 func requireItem(more: bool) {.inline, raises: SerdeFailure.} =
   if not more: reject(invalidValue, "missing element")
 
@@ -200,7 +202,12 @@ proc serialize*[S: Serializer; N: static[int]; T: Serializable[S]](s: var S; x: 
 proc deserialize*[D: Deserializer; N: static[int]; T: Deserializable[D] and HasDefault](d: var D;
     t: typedesc[array[N, T]]): array[N, T] {.raises: SerdeFailure.} =
   ## Require exactly `N` elements. The destination storage must be defaultable.
-  result = default(array[N, T])
+  when N == 0:
+    result = []
+  else:
+    when T is (ref) or T is object or T is tuple:
+      ssCheckSlot((D, ), (default(T), ))
+    result = default(array[N, T])
   let count = d.openSeq()
   var i = 0
   while i < N:
@@ -231,6 +238,7 @@ proc serialize*[S: Serializer; T: tuple](s: var S; x: T) {.raises: SerdeFailure.
 proc deserialize*[D: Deserializer; T: tuple and HasDefault](d: var D; t: typedesc[T]): T
     {.raises: SerdeFailure.} =
   ## Read one element per field into a defaultable tuple. Reject missing or extra elements.
+  ssCheckSlot((D, ), (default(T), ))
   result = default(T)
   let count = d.openSeq()
   var i = 0

@@ -264,6 +264,16 @@ type
     of true: a: int
     of false: b: int
 
+  Target* {.serde(flattenable, untagged).} = object
+    case
+    of ById: id*: int
+    of ByName: name*: string
+
+  Destination* {.serde.} = object
+    case
+    of Local: path*: string
+    of Remote: target* {.flatten.}: Target
+
   P24FlatStrict {.serde(denyUnknownFields).} = object
     case outer: bool
     of true: part {.flatten.}: P24UntaggedPart
@@ -327,6 +337,21 @@ block p24AuditIntegration:
   assert eOrdM.kind == invalidValue and eOrdM.path == "/kind"
   let eFlatM = rejected(fromMsgPack(mpInactive, P24FlatStrict))
   assert eFlatM.kind == invalidValue and eFlatM.path == "/kind"
+
+  # A selector inferred from a key is never itself a valid input key.
+  let active = """{"outer":true,"a":1,"kind":false}"""
+  let mpActive = [0x83'u8, 0xa5, 111, 117, 116, 101, 114, 0xc3,
+                  0xa1, 97, 1, 0xa4, 107, 105, 110, 100, 0xc2]
+  for err in [rejected(fromJson(active, P24OrdStrict)), rejected(readStream(active, P24FlatStrict)),
+              rejected(fromMsgPack(mpActive, P24OrdStrict)), rejected(fromMsgPack(mpActive, P24FlatStrict))]:
+    assert err.kind == invalidValue and err.path == "/kind"
+
+  # An exported flattened payload is scoped to its enclosing native branch.
+  let targetJson = """{"Remote":{"name":"alice"}}"""
+  let targetBytes = @[0x81'u8, 0xa6, 82, 101, 109, 111, 116, 101, 0x81, 0xa4, 110, 97, 109, 101,
+                      0xa5, 97, 108, 105, 99, 101]
+  assert must(toJson(must(fromMsgPack(targetBytes, Destination)))) == targetJson
+  assert must(toMsgPack(must(fromJson(targetJson, Destination)))) == targetBytes
 
   # #6: directional internal tag conflict checks only the active direction.
   assert must(toJson(P24WriteOnlyTag.Alpha(kind: 7))) == """{"kind":"Alpha","other":7}"""

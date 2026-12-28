@@ -241,8 +241,8 @@ proc checkBinding*(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   result.withTree StmtsS, input.info: discard
 
 proc qualifier(n: NifCursor; s: Scope; callable: bool): string =
-  # Only these namespaces have an identity we can establish independently
-  # of the client's imports. Other dot roots must denote a value or type.
+  # These namespaces have a known identity before the owner's exports
+  # have been queried. Other roots may also denote enum types.
   if n.exprKind == DotX and n.firstChild.kind == Ident:
     let name = n.firstChild.identText
     if name == "system": return systemModule()
@@ -331,20 +331,25 @@ proc typeArg(c: var Bindings; node: NifCursor; s: Scope): NifCursor =
   var tree = createTree()
   if n.exprKind == DotX:
     let dot = n.asDot
-    if not dot.field.isName: return unsupported(n, s)
+    if not dot.field.isName or not dot.obj.isProvider: return unsupported(n, s)
     let owner = qualifier(n, s, true)
-    if owner != "":
+    let reexport = owner == "" and s.role in ["with", "via"] and s.owner != c.client and dot.obj.kind == Ident
+    if owner != "" or reexport:
       let obj = if s.module == alias(s.owner): qualified(s.module, dot.obj) else: dot.obj
       tree.openTree("ssDot", n.info)
       tree.addIntLit int(c.receivers.nextId)
       c.receivers.add obj
       tree.addStrLit s.owner
       tree.addStrLit s.role & " on " & s.label
-      tree.addSubtree c.reference(s, dot.field, owner)
+      if reexport:
+        # A.B can also be an enum argument. Probe A and B through the
+        # declaring module, even when the client imported only the model.
+        c.importOwnerSymbol(s.info, s.owner, s.file, dot.obj.identText, dot.obj)
+        tree.addStrLit dot.obj.identText
+      tree.addSubtree c.reference(s, dot.field, if reexport: s.owner else: owner)
       tree.addSubtree dot.field
       tree.closeTree()
       return snapshot(tree)
-    if not dot.obj.isProvider: return unsupported(n, s)
     if s.role in ["with", "via"] and s.owner == c.client:
       var refNode = createTree()
       refNode.openTree("ssRef", n.info)
@@ -362,7 +367,8 @@ proc typeArg(c: var Bindings; node: NifCursor; s: Scope): NifCursor =
     c.checks.verify(c.anchor, result, ".", s.role & " on " & s.label)
   elif n.exprKind == AtX:
     let head = n.firstChild.ungroup
-    if not head.isName and qualifier(head, s, true) == "":
+    if not head.isName and qualifier(head, s, true) == "" and
+        not (s.role in ["with", "via"] and head.exprKind == DotX):
       return unsupported(n, s)
     tree.openTree(n.tagId, n.info)
     var first = true
@@ -463,7 +469,7 @@ type Candidates = object
   key: QueryId
   module: string
 
-proc candidates(a: Answers; n: NifCursor; call: bool): Candidates =
+proc candidates(a: Answers; n: NifCursor; call: bool; allExports = false): Candidates =
   result = Candidates()
   var arg = n.firstChild
   skip arg
@@ -496,7 +502,7 @@ proc candidates(a: Answers; n: NifCursor; call: bool): Candidates =
         elif allowImported: fallback.add head
       if result.syms.len > start and start == 0: result.module = module
       module = ""
-    if result.syms.len == start and fallback.len > 0:
+    if (allExports or result.syms.len == start) and fallback.len > 0:
       for sym in fallback: result.syms.add sym
     if result.syms.len > 0 and (not call or first): break
     first = false
@@ -515,6 +521,24 @@ proc choice(a: var Answers; n: NifCursor; syms: seq[NifCursor]; closed: bool): N
     for sym in syms: tree.addSubtree sym
   snapshot(tree)
 
+proc reexportedType(a: var Answers; refNode: NifCursor; module, label: string): NifCursor =
+  # Nimony does not retain the imported namespace on a re-export. Only
+  # narrow the exact owner's exports by filename. Never query the client.
+  let found = a.candidates(refNode, false, allExports = true)
+  if found.syms.len > 0 and not a.declarations.firstChild.hasMore:
+    for sym in found.syms:
+      if sym.symId notin a.requested: a.requested.add sym.symId
+    return refNode
+  var matches: seq[NifCursor] = @[]
+  for sym in found.syms:
+    let decl = findTypeDecl(a.declarations, sym.symId)
+    if decl.hasMore and decl.asTypeDecl.name.filename == module & ".nim":
+      matches.add sym
+  if matches.len == 1: return matches[0]
+  var err = errorTree("sersir: cannot resolve " & module & "." & renderNode(refNode.firstChild) &
+      " in " & label & "; export the type from the model module", refNode.info)
+  snapshot(err)
+
 proc dot(a: var Answers; n: NifCursor): NifCursor =
   var arg = n.firstChild
   let index = ReceiverId(arg.intValue)
@@ -525,8 +549,12 @@ proc dot(a: var Answers; n: NifCursor): NifCursor =
   skip arg
   let label = arg.stringValue
   skip arg
-  if receiver.exprKind == ErrX or (typ.kind == TagLit and typ.tagText == "module"): return arg
-  if receiver.kind != Symbol or moduleId(receiver.symText) != owner:
+  let qualifier = if arg.kind == StrLit: arg.stringValue else: ""
+  if qualifier != "": skip arg
+  if receiver.exprKind == ErrX or (typ.kind == TagLit and typ.tagText == "module"):
+    if qualifier != "": return a.reexportedType(arg, qualifier, label)
+    return arg
+  if receiver.kind != Symbol or (qualifier == "" and moduleId(receiver.symText) != owner):
     var err = errorTree("sersir: unsupported selector in " & label, n.info)
     return snapshot(err)
   skip arg

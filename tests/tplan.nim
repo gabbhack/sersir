@@ -351,3 +351,43 @@ proc runR1ParityTests() =
   assert r1ValCalls == 1
 
 runR1ParityTests()
+
+type
+  PlanBase {.deserialize.} = object of RootObj
+    active {.validate(r1Positive).}: int
+  PlanLayer {.deserialize.} = object of PlanBase
+    extra {.defaultValue.}: int
+  PlanLeaf {.deserialize.} = object of PlanLayer
+    value {.defaultValue.}: int
+  PlanChild {.deserialize(flattenable).} = object
+    case flag: R1Flag
+    of r1On: amount: int
+    else: discard
+  PlanParent {.deserialize.} = object of PlanLayer
+    child {.flatten.}: PlanChild
+
+template checkPublication(T, mode: untyped) {.untyped.} =
+  block:
+    proc readTo(r: var ScriptReader; dst: var T): bool {.raises: SerdeFailure.} =
+      ssReadBodyWith((T, ), "", mode, CodecSite[T], (r, dst), (ScriptReader, ))
+      return true
+    assert ("construct=" & mode) in ssPlanDump((T, ), mode)
+    var before = default(T)
+    before.active = 17
+    when T is PlanLeaf:
+      var d = script(@["active"], @[-2])
+    else:
+      var d = script(@["active", "a", "b", "c"], @[-2], @["r1Off", "r1Off", "r1Off"])
+    let e = rejected(readTo(d, before))
+    assert e.kind == invalidValue and e.path == "/active" and before.active == 17
+
+checkPublication(PlanLeaf, "direct")
+checkPublication(PlanLeaf, "batch")
+checkPublication(R1Row, "direct")
+checkPublication(R1Row, "shared")
+
+# A flattened choice requires child constructors even under a direct hint.
+assert "construct=shared" in ssPlanDump((PlanParent, ), "direct")
+var inherited = script(@["active", "extra", "flag", "amount"], @[7, 25, 42], @["r1On"])
+let parent = must(decodeWith(inherited, PlanParent, "direct"))
+assert parent.active == 7 and parent.extra == 25 and parent.child.flag == r1On and parent.child.amount == 42

@@ -241,8 +241,8 @@ Return one of:
   The generator counts the item once. Strict schemas, unknown-key hooks,
   internal tags and non-skippable readers never set `canSkip`.
 
-If `expected.found`, `expected.id` is a spelling index for a possible next key
-consisting of ASCII letters, digits, dot, dash or underscore. Use it only after
+If `expected.found`, `expected.id` is a spelling index for a possible next nonempty key
+consisting of ASCII letters, digits, dot, dash or underscore (see `canHint`). Use it only after
 an exact wire comparison. A miss must leave the cursor unchanged. Pass `names`
 and `plan` unmodified to `matchKey(key, names, plan)` from `sersir/keys`; the
 hashing algorithm remains internal to Sersir. No key borrow crosses a cursor
@@ -253,7 +253,10 @@ mutation. For derived fields, a writer may also implement
 
 - `seq[T]` builds an owned collection. Fixed `array[N,T]` and tuples (including
   named tuples) use sequence framing and reject missing or extra elements.
-  Reading these fixed products requires defaultable storage.
+  Reading these fixed products requires defaultable storage. A non-nil
+  reference has no implicit default. Supply `default(Node)` for fixed
+  products containing a required `Node` reference or use `seq[Node]`.
+  An empty `array[0, Node]` needs no initializer.
 - `import sersir/maps` adds `Table[K,V]` for `Keyable` keys with codecs.
   String keys prefer named records (`nextField` receives width zero until
   `NameEnd`; paths use the actual key). Otherwise require native maps or

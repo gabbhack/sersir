@@ -60,3 +60,12 @@ block extremeLimits:
   assert satAdd(top, 1, top) == top
   assert satAdd(top - 5, 10, top) == top
   assert satMul(0, top, 10) == 0
+  let exact = @[ChoiceSpec(armLabels: @[top])]
+  let fits = estimateChoices(exact, top)
+  assert fits.total == top and not fits.saturated and not fits.exceeds
+  let huge = estimateChoices(makeBoolChoices(100), top)
+  assert huge.total == top and huge.exceeds and huge.saturated
+  let sum = estimateRecord(RecordSpec(children: @[RecordSpec(choices: exact)]), top)
+  assert sum.row == 1 and sum.parts == top and sum.total == top and sum.exceeds and sum.saturated
+  let empty = estimateChoices(@[], 0)
+  assert empty.total == 1 and empty.exceeds and empty.saturated

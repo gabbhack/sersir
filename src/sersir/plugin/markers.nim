@@ -1,7 +1,8 @@
-{.feature: "staticContracts".}
 ## Use these pragmas through `import sersir`. Declare one grouped owner marker
 ## (`{.serde(...).}`, `{.serialize(...).}`, or `{.deserialize(...).}`) on the
 ## type declaration. Field pragmas can be combined independently.
+##
+## `CodecSite` and the `ss`-prefixed templates are internal compiler helpers.
 ##
 ## Named readers skip unknown keys by default. Active fields (including bare
 ## `Opt[T]`) require their key unless marked `omitNone`, excluded, or defaulted. Repeating a known key, even via an alias
@@ -13,6 +14,7 @@
 ## for use across modules. Hooks read or write one value, never a key,
 ## separator or complete message. Use `var` for the adapter and propagate
 ## `SerdeFailure` to preserve nested error paths.
+{.feature: "staticContracts".}
 
 # Also imported by the plugin to bind its own symbols. Do not instantiate
 # the marker concepts in this module.
@@ -149,7 +151,7 @@ template untagged*() {.pragma.}
   ## Infer a branch from disjoint keys instead of writing a tag.
   ## Use on a native sum type or an explicit boolean or ordinal enum
   ## discriminator. One empty branch may be the fallback. Conflicting evidence
-  ## fails.
+  ## or an explicit key for the inferred discriminator fails with `invalidValue`.
 
 # A compiler-owned module witness for both derivation paths. Specialize
 # once per model, not once per backend, direction or adapter. No value

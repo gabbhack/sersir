@@ -8,6 +8,8 @@ when declared(selfConversion) or declared(convertValue) or declared(tag) or decl
         declared(ignoreValue) or declared(openVariant) or declared(closeVariant) or
     declared(readVariant) or declared(finishVariant) or declared(writeTag) or declared(readTag) or
     declared(readContent) or declared(finishContent) or declared(ssWriteBody) or declared(ssReadBody) or
+    declared(CodecSite) or declared(ssReadBodyWith) or declared(ssPlanDump) or declared(ssHasMarker) or
+    declared(ssCheckConst) or declared(ssForwarder) or declared(ssCheckSlot) or
     declared(ssRegister) or declared(ssDefaultExpr) or declared(ssCheckHook) or declared(ssBindExpr) or
         declared(ssCheckBinding) or declared(ssCheckViaCycle) or declared(ssCheckVia) or
     declared(ssPrefer) or declared(ssExact) or declared(ssExplicit) or declared(ssLabels) or
