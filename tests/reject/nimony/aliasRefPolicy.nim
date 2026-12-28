@@ -1,7 +1,7 @@
 # id: aliasRefPolicy
 # mode: check
 # category: nimony
-# expect: Type mismatch
+# expect: ref Data not nil does not match constraint T
 import sersir, packed
 type
   Data* {.serde.} = object

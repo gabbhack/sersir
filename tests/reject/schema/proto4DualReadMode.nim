@@ -18,7 +18,5 @@ proc nextField(d: var DualReader; index: RecordPosition; count: int): NamedField
 proc nextField(d: var DualReader; index: RecordPosition; count: int): PositionalField = IndexEnd()
 proc closeRecord(d: var DualReader) = discard
 proc finishRead(d: var DualReader) = discard
-type Row {.serde.} = object
-  a: int
 var d: DualReader
-discard decode(d, Row)
+discard decode(d, int)

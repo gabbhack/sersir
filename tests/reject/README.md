@@ -2,8 +2,8 @@
 
 Compile-time rejection cases are stored as standalone `.nim` files grouped by diagnostic source:
 
-- `tests/reject/schema/` — Sersir schema/plugin diagnostics (`Error: sersir:`). A parser error, missing import, or non-schema Nimony error fails the runner even when compilation exits non-zero.
-- `tests/reject/nimony/` — Nimony compiler, typecheck, concept, visibility, and static-evaluation errors (must fail with a non-`sersir:` compiler diagnostic).
+- `tests/reject/schema/` — Sersir schema/plugin diagnostics (`Error: sersir:`).
+- `tests/reject/nimony/` — Nimony compiler, typecheck, concept, visibility, and static-evaluation errors.
 
 ## File Header Format
 
@@ -16,7 +16,16 @@ Every `.nim` file starts with 4 metadata comment lines:
 # expect: <exact stable diagnostic substring>
 ```
 
-`id` must match the filename stem (`<caseId>.nim`) and be globally unique; `category` must match the parent directory (`schema` or `nimony`).
+`id` must match the filename stem (`<caseId>.nim`) and be globally unique.
+`category` must match the parent directory (`schema` or `nimony`).
+Use a nonempty `expect` specific to the failure, including a type or symbol when possible.
+Only the error text and its details count. Include the literal `Error:` to match a primary source location.
+
+An error from the other category fails the case even when the expected error is present.
+For an unavoidable secondary diagnostic, add a line such as
+`# allow: undeclared identifier: 'nextField'` immediately after the header.
+Each secondary error must match one of these substrings. An allowed diagnostic
+is optional and cannot satisfy `expect`.
 
 ## Running
 

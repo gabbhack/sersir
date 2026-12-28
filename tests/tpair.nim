@@ -172,7 +172,7 @@ proc testA04() =
 
 # ---------------------------------------------------------------------------
 # A51 positive controls: directional parent with one-sided child, and paired
-# parent overriding one-sided child via explicit deserWith(C)
+# parent overriding one-sided child via explicit with(C)
 # ---------------------------------------------------------------------------
 type
   ChildReadOnly {.deserialize(flattenable).} = object
@@ -207,7 +207,7 @@ proc testA51() =
   assert must(decode(ro, ParentOverride)).child.n == 21
 
 # ---------------------------------------------------------------------------
-# A52: manual overload non-certification counterexample + deserWith fix
+# A52: manual overload non-certification counterexample + with(C) fix
 # ---------------------------------------------------------------------------
 var manualWriteCalls: int
 var manualReadCalls: int
@@ -307,7 +307,7 @@ proc testA52() =
   let err2 = rejected(decode(tr2, ParentScalarRead))
   assert manualReadCalls == 1 and err2.kind == wrongType and err2.path == "/child"
 
-  # Positive control: explicit deserWith(AgreedCodec) fixes both directions.
+  # Positive control: explicit with(AgreedCodec) fixes both directions.
   agreedWriteCalls = 0
   agreedReadCalls = 0
   var pw = PackedWriter()

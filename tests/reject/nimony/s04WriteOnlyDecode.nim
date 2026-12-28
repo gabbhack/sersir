@@ -1,7 +1,7 @@
 # id: s04WriteOnlyDecode
 # mode: check
 # category: nimony
-# expect: Type mismatch
+# expect: Model does not match constraint T
 import sersir, packed
 type Model {.serialize(renameAll(SnakeCase), skipPrivate).} = object
   userId*: int

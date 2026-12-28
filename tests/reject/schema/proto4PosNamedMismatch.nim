@@ -16,7 +16,5 @@ proc openRecord(d: var Mismatch) = discard
 proc nextField(d: var Mismatch; index: RecordPosition; count: int): NamedField = NameEnd()
 proc closeRecord(d: var Mismatch) = discard
 proc finishRead(d: var Mismatch) = discard
-type Row {.serde.} = object
-  a: int
 var d: Mismatch
-discard decode(d, Row)
+discard decode(d, int)

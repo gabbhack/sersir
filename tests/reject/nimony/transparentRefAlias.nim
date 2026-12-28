@@ -1,7 +1,7 @@
 # id: transparentRefAlias
 # mode: check
 # category: nimony
-# expect: Type mismatch
+# expect: ref Payload not nil does not match constraint T
 import sersir, packed
 type
   Payload {.serde.} = object

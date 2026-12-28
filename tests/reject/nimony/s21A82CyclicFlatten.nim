@@ -2,6 +2,7 @@
 # mode: check
 # category: nimony
 # expect: illegal recursion in type
+# allow: sersir: flatten requires a value record on A.b
 import sersir, named
 type
   A {.serde(flattenable).} = object

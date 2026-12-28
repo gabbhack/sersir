@@ -2,6 +2,7 @@
 # mode: check
 # category: schema
 # expect: sersir: deserializer must declare one recordMode
+# allow: BadSumReader does not match constraint NamedDeserializer
 import sersir
 type BadSumReader = object
 func recordMode(d: BadSumReader): NamedLayout = NamedLayout()

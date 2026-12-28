@@ -216,7 +216,7 @@ proc testA17() =
   checkDupOrders("switch,batch,ungrouped")
   checkDupOrders("switch,batch,grouped")
 
-  # Also verify PlannedFields (nextPlannedField) path on both orders.
+  # Also verify MatchedFields (nextMatchedField) path on both orders.
   var p1 = initPlannedTree(nRec(@["user_id", "old/a~"], @[nInt(1)]))
   let ep1 = rejected(decode(p1, AliasRow))
   assert ep1.kind == duplicateField and ep1.path == "/old~1a~0"
