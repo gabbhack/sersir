@@ -115,8 +115,7 @@ Output: `app.zip`
   An internal tag reserves its key across aliases and flattened fields.
   Duplicate styled constructor names fail at compile time.
 - **[Untagged sums](annotations.md#untagged)** need distinct field names.
-  Shared fields cannot select a branch. One empty branch can be a fallback.
-  A malformed known field fails in its own branch.
+  Once a field selects a branch, a malformed value fails in that branch.
 - **Paths follow the representation.** An invalid artifact is at
   `/ready/artifact`, `/artifact` or `/data/artifact`. The tag is at `/state`.
 

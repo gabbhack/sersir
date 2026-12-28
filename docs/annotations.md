@@ -257,8 +257,9 @@ reads and writes `"Y"` and `"N"` for a single boolean.
 | Read | `deserialize(d, T, C): T` |
 
 The third argument is `typedesc[C]`. Pass the adapter as `var` and handle
-one value. The surrounding record handles keys and separators. Only the
-active direction needs an overload. See [Write a codec](codecs.md).
+one value. The surrounding record handles keys and separators. For both
+`with(C)` and [`via(W)`](conversions.md#convert-a-port-to-an-integer), a
+one-way model needs only the matching overload.
 
 - Declare hooks, predicates and factories beside the model. Plain,
   backtick-quoted, module-qualified and specialized names such as

@@ -23,8 +23,8 @@ except SerdeFailure as failure:
 Output: `wrongType at /1/number`
 
 Branch on `kind`. Use `message` for explanation and `path` to locate the
-value. Indices start at zero. The root path is `""`. In a path segment,
-`~` becomes `~0` and `/` becomes `~1`.
+value. The root path is `""`. In a path segment, `~` becomes `~0` and `/`
+becomes `~1`.
 
 | Kind | What happened |
 |---|---|
@@ -69,19 +69,26 @@ Output: `outOfRange at /body`
 bounds are inclusive. Zero permits only zero. Negative settings give
 `invalidValue`. Choose limits for your transport and schema.
 
-| Setting | Counts |
-|---|---|
-| `maxDepth` | Open records, maps and sequences. The root container counts as one. |
-| `maxItems` | Fields, map pairs or elements in one container. |
-| `maxTotalItems` | Items across all containers. A map pair counts once. |
-| `maxStringBytes` | Decoded UTF-8 bytes per string, including each key. |
-| `maxBinaryBytes` | Bytes per native binary or extension payload. JSON arrays of bytes use item limits. |
-| `maxInputBytes` | The complete input, including framing and whitespace. |
+### Size a policy for an issue update
 
-For `{"x":["ab","c"],"y":[]}` the depth is 2, the widest container has
-2 items and the total is 4. A length-prefixed reader may reject a value
-earlier than a streaming reader. A stream may probe one extra byte to
-distinguish the limit from end of input.
+Find the smallest limits that admit this exact JSON document.
+
+```json
+{"labels":["ui","bug"],"assignees":[]}
+```
+
+| Setting | Minimum | What determines it |
+|---|---:|---|
+| `maxDepth` | 2 | One array is open inside the root object at a time. |
+| `maxItems` | 2 | Both the object and the longer array have two entries. |
+| `maxTotalItems` | 4 | Two fields plus two labels. The empty array adds no elements. |
+| `maxStringBytes` | 9 | The longest string is the key `assignees`. |
+| `maxBinaryBytes` | 0 | JSON has no native binary payloads. |
+| `maxInputBytes` | 38 | The document fits exactly, without a final newline. |
+
+Allow room for longer names, additional fields and whitespace in real
+requests. A length-prefixed reader can reject a value before a streaming
+reader has seen its last element.
 
 - `DecodeLimits()` and `DefaultDecodeLimits` set depth to 128 and leave
   the other settings at `high(int)`. The three adapters cap depth at 128.
