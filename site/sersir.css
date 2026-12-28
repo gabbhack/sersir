@@ -25,7 +25,7 @@
 body:has(.running.json) { --press: #234f9b; --accent: light-dark(#204888, #a5c7ff); }
 body:has(.running.msgpack) { --press: #116253; --accent: light-dark(#09594a, #80debf); }
 body:has(.running.postcard) { --press: #843451; --accent: light-dark(#81294c, #ffa1c4); }
-body[data-md-color-scheme], body.api {
+body[data-md-color-scheme][data-md-color-primary], body.api {
   --wash: color-mix(in srgb, var(--accent) 8%, var(--paper));
   --md-default-bg-color: var(--paper);
   --md-default-fg-color: var(--ink);
