@@ -158,9 +158,11 @@ unreachable commits. If the revisions change, repeat the two pinning steps.
    last commit keeps the core used by consumers identical to the one tested.
 
 Run the following from the core with the three adjacent checkouts clean.
-The integration job runs the same strict checks on a PR whose last commit
-updates checkout refs and on manual workflow dispatch. Every integration
-job also exercises the candidate self-tests.
+Use the adapter commits from [the integration job](../.github/workflows/ci.yml),
+even after merging. The job checks pins and Pnak on manual dispatch and
+when a PR tip or a push to `main` updates the adapter refs. For a merge
+commit the candidate tool also checks the release branch's parent to find
+the pinned core. Every integration job exercises the candidate self-tests.
 
 ```bash
 repos=(. ../sersir_json ../sersir_msgpack ../sersir_postcard)

@@ -120,8 +120,10 @@ proc writeManifest(mode, outPath, core, json, mp, pc: string; explicitCoreSha: s
   var corePinSha = explicitCoreSha
   if corePinSha.len == 0:
     corePinSha = cSha
-    let (parentOut, pCode) = gitTry(core, ["rev-parse", "--verify", "HEAD~1"])
-    if pCode == 0:
+    # The CI-only pin bump is HEAD on the release branch or the second parent after merge.
+    for rev in ["HEAD^", "HEAD^2^"]:
+      let (parentOut, pCode) = gitTry(core, ["rev-parse", "--verify", rev])
+      if pCode != 0: continue
       let parent = parentOut.strip()
       let changed = gitOut(core, ["diff", "--name-only", parent, cSha])
       if changed == ".github/workflows/ci.yml":
@@ -130,6 +132,7 @@ proc writeManifest(mode, outPath, core, json, mp, pc: string; explicitCoreSha: s
         let pPin = extractNimbleCoreSha(pc / "sersir_postcard.nimble")
         if jPin == parent and mPin == parent and pPin == parent:
           corePinSha = parent
+          break
 
   if mode == "candidate":
     if not requireCleanRepo("sersir", core, err): return false
@@ -383,6 +386,15 @@ proc cmdSelftest(core, json, mp, pc: string) {.raises.} =
     fail("selftest FAIL: Stage B manifest missing auto-detected SERSIR_CORE_SHA=" & mcSha)
   if not checkManifest(tmp / "stageB.env", mCore, mJson, mMp, mPc, true, true, "", err): fail(err)
   echo "selftest A107 (Stage B CI-only bump + adapter manifests) PASSED"
+
+  # GitHub keeps the previous main tip as first parent, not the pinned core.
+  let release = gitOut(mCore, ["rev-parse", "HEAD"])
+  discard gitOut(mCore, ["checkout", "--detach", "-q", mcSha])
+  discard gitOut(mCore, ["commit", "--allow-empty", "-q", "-m", "Advance main"])
+  discard gitOut(mCore, ["merge", "--no-ff", "--no-edit", "-q", release])
+  if not writeManifest("candidate", tmp / "merge.env", mCore, mJson, mMp, mPc, "", err): fail(err)
+  if not checkManifest(tmp / "merge.env", mCore, mJson, mMp, mPc, true, true, "", err): fail(err)
+  echo "selftest A107 (merged Stage B + adapter manifests) PASSED"
 
   # Stage B (negative): add an empty same-src commit to m_json so sersir/ci.yml drifts -> MUST FAIL.
   discard gitOut(mJson, ["commit", "--allow-empty", "-q", "-m", "Synthetic adapter commit with identical src"])

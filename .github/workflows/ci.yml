@@ -85,9 +85,9 @@ jobs:
           if [[ -n "$PR_HEAD" ]]; then git -C sersir checkout --detach "$PR_HEAD"; fi
           repos=(sersir sersir_json sersir_msgpack sersir_postcard)
           sersir/tools/ci.sh candidate selftest "${repos[@]}"
-          if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]] || {
-            [[ -n "$PR_HEAD" ]] && git -C sersir diff HEAD^ HEAD -- .github/workflows/ci.yml | grep '^+ *ref: '
-          }; then
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]] ||
+            git -C sersir diff HEAD^ HEAD -- .github/workflows/ci.yml | grep '^+ *ref: '
+          then
             manifest="$RUNNER_TEMP/candidate.env"
             sersir/tools/ci.sh candidate record "$manifest" "${repos[@]}"
             sersir/tools/ci.sh candidate check "$manifest" "${repos[@]}" --check-manifests --check-core-ci

@@ -146,10 +146,27 @@
 }
 /* Dagon emits complete pages with its own declaration styles. */
 .api { color: var(--ink); overflow-wrap: anywhere; }
-.api nav { font-weight: 600; padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
+.api nav { font-size: .875rem; font-weight: 600; padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
+.api nav a { white-space: nowrap; }
 .api nav img { vertical-align: middle; margin-right: .25rem; }
 .api a { color: var(--teal); }
 .api .moduledoc { background: #f0f8f6; border-color: var(--teal); }
 .api pre.sig { line-height: 1.6; }
 .api .doc { margin-left: 0; }
 .api :target { background: #eefff9; }
+@media (prefers-color-scheme: dark) {
+  .api {
+    --ink: #f0faf8;
+    --teal: #53daba;
+    --line: #39474a;
+    background: #132123;
+  }
+  .api :is(h1, ul.decls > li, th, td) { border-color: var(--line); }
+  .api :is(.doc, .name) { color: var(--ink); }
+  .api .op, .api pre.code .com { color: #b7c8c9; }
+  .api .kw, .api pre.code :is(.kw, .esc) { color: #ffaccb; }
+  .api .prim, .api pre.code .num { color: #b6baff; }
+  .api pre.code .str { color: #80ebc7; }
+  .api :is(.moduledoc, pre.code) { background: #1c3032; }
+  .api :target { background: #224441; }
+}

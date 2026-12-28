@@ -9,6 +9,7 @@ function target(file, ref, dir) {
 }
 {
   sub(/<meta>/, "<meta charset=\"utf-8\">")
+  if (FILENAME ~ /^std\//) sub(/<small>[^<]*\/std\//, "<small>std/")
   page[FILENAME] = page[FILENAME] $0 ORS
   present[FILENAME] = 1
   n = split($0, parts, / id="/)

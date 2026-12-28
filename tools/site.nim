@@ -81,6 +81,7 @@ proc stageApi(docs, html: string) {.raises.} =
     let head = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" &
       "<link rel=\"icon\" href=\"" & root & "guide/logo.svg\"><link rel=\"stylesheet\" href=\"" & root & "sersir.css\">"
     var page = readFile(html / rel).replace("<html>", "<html lang=\"en\">")
+    page = page.replace("</title>", " · Sersir API</title>")
     page = page.replace("</head><body>", head & "</head><body class=\"api\">" & nav)
     writeFile(dest, page.replace("ul.decls &gt;", "ul.decls >"))
 
