@@ -96,14 +96,41 @@ case ${1:-} in
     "$0" test "$msgpack"
     if [[ -n ${4:-} ]]; then "$0" test "$postcard"; fi
     ;;
-  docs)
-    cd "$SERSIR"
+  docs|site)
+    if [[ $# != 4 && ( $1 == site || $# != 1 ) ]]; then
+      echo "usage: $0 docs [JSON MSGPACK POSTCARD] | site JSON MSGPACK POSTCARD" >&2
+      exit 2
+    fi
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
-    # Dagon resolves HTML links relative to the project root. Put the driver
-    # beside a copy of the facade, without adding optional imports to sersir.
-    cp -R src "$tmp/src"
-    echo 'import sersir, sersir/[binary, conformance, keys, maps, series]' > "$tmp/src/api.nim"
+    # Keep one project root so Dagon can link types across package boundaries.
+    cp -R "$SERSIR/src" "$tmp/src"
+    driver="$tmp/src/api.nim"
+    printf '## - [Sersir](sersir.html)\n## - [Symbol index](theindex.html)\n' > "$driver"
+    if [[ $# == 4 ]]; then
+      # Dagon lists declarations where they are defined, not on re-exporting facades.
+      adapter_docs() {
+        local repo=$1 name=$2
+        shift 2
+        cp -R "$repo/src/$name" "$tmp/src/"
+        {
+          head -n 1 "$repo/src/$name.nim"
+          echo '##'
+          printf '## - %s\n' "$@"
+          tail -n +2 "$repo/src/$name.nim"
+        } > "$tmp/src/$name.nim"
+        echo "## - [$name]($name.html)" >> "$driver"
+      }
+      adapter_docs "$2" sersir_json '[Read a document](sersir_json/views.html)' \
+        '[Write a document](sersir_json/writer.html)' '[Stream JSON](sersir_json/io.html)'
+      adapter_docs "$3" sersir_msgpack '[Decode bytes](sersir_msgpack/reader.html)' \
+        '[Encode values](sersir_msgpack/writer.html)' '[Inspect a document](sersir_msgpack/value.html)' \
+        '[Extensions and timestamps](sersir_msgpack/wire.html)'
+      adapter_docs "$4" sersir_postcard '[Decode bytes](sersir_postcard/reader.html)' \
+        '[Encode values](sersir_postcard/writer.html)'
+      echo 'import sersir_json, sersir_json/io, sersir_msgpack, sersir_msgpack/value, sersir_postcard' >> "$driver"
+    fi
+    echo 'import sersir, sersir/[binary, conformance, keys, maps, series]' >> "$driver"
     (cd "$tmp/src" && "${NIMONY:-nimony}" --silentMake doc --path:. --nimcache:../cache --outdir:../html api.nim)
     test -s "$tmp/html/theindex.html"
     grep -q 'class="moduledoc"' "$tmp/html/sersir.html"
@@ -111,9 +138,20 @@ case ${1:-} in
     for module in binary borrow codecs conformance core derive errors keys maps numbers plugin/markers protocol series; do
       grep -q 'class="doc"' "$tmp/html/sersir/$module.html" || { echo "Missing API docs: $module" >&2; exit 1; }
     done
-    mkdir -p nimcache/docs
-    cp -R "$tmp/html/." nimcache/docs/
-    echo "Open $SERSIR/nimcache/docs/sersir.html"
+    (cd "$tmp/html" && shopt -s globstar && LC_ALL=C awk -f "$SERSIR/tools/doclinks.awk" **/*.html)
+    if [[ $1 == site ]]; then
+      "${NIMONY:-nimony}" --silentMake c --nimcache:"$tmp/build" -o:"$tmp/assemble" "$SERSIR/tools/site.nim"
+      "$tmp/assemble" "$tmp" "$SERSIR" "$2" "$3" "$4"
+      output="$SERSIR/nimcache/site"
+      mkdir -p "$SERSIR/nimcache"
+      if [[ -d $output ]]; then mv "$output" "$tmp/previous"; fi
+      mv "$tmp/site" "$output"
+      echo "Built $output"
+    else
+      mkdir -p "$SERSIR/nimcache/docs"
+      cp -R "$tmp/html/." "$SERSIR/nimcache/docs/"
+      echo "Open $SERSIR/nimcache/docs/sersir.html"
+    fi
     ;;
   bench) (cd "${2:-$SERSIR}" && bench/run.sh) ;;
   candidate)
@@ -130,5 +168,5 @@ case ${1:-} in
     "${NIMONY:-nimony}" --silentMake c --nimcache:"$tmp/cache" -o:"$tmp/pnak_matrix" "$SERSIR/tests/pnak_matrix.nim"
     "$tmp/pnak_matrix" "$@"
     ;;
-  *) echo "usage: $0 {test [package]|bench-check [package]|docs|bench [package]|integration JSON MSGPACK [POSTCARD]|candidate ...|pnak ...}" >&2; exit 2 ;;
+  *) echo "usage: $0 {test [package]|bench-check [package]|docs [JSON MSGPACK POSTCARD]|site JSON MSGPACK POSTCARD|bench [package]|integration JSON MSGPACK [POSTCARD]|candidate ...|pnak ...}" >&2; exit 2 ;;
 esac

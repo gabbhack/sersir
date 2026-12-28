@@ -1,0 +1,45 @@
+# API reference
+
+Use the [symbol index](api/theindex.html) to find a declaration by name.
+The generated pages include dependencies and private helpers. The
+[compatibility guide](guide/release.md) identifies the supported entry points.
+
+## Models and codecs
+
+| Import | Use |
+| --- | --- |
+| [sersir](api/sersir.html) | Declare and use models |
+| [sersir/plugin/markers](api/sersir/plugin/markers.html) | Look up annotation names and arguments |
+| [sersir/core](api/sersir/core.html) | [Write a custom codec](guide/codecs.md) |
+| [sersir/codecs](api/sersir/codecs.html) | Built-in representations |
+| [sersir/errors](api/sersir/errors.html) | Failures, paths and diagnostics |
+| [sersir/borrow](api/sersir/borrow.html) | Documents and spans |
+| [sersir/maps](api/sersir/maps.html) | Native maps |
+| [sersir/series](api/sersir/series.html) | Incremental sequence traversal |
+
+## Formats
+
+| Import | Read | Write | Additional modules |
+| --- | --- | --- | --- |
+| [sersir_json](api/sersir_json.html) | [Documents and views](api/sersir_json/views.html) | [JSON output](api/sersir_json/writer.html) | [Blocking streams](api/sersir_json/io.html) |
+| [sersir_msgpack](api/sersir_msgpack.html) | [Reader](api/sersir_msgpack/reader.html) | [Writer](api/sersir_msgpack/writer.html) | [Value tree](api/sersir_msgpack/value.html), [extensions and timestamps](api/sersir_msgpack/wire.html) |
+| [sersir_postcard](api/sersir_postcard.html) | [Reader](api/sersir_postcard/reader.html) | [Writer](api/sersir_postcard/writer.html) | [Schema compatibility](postcard/index.md#schema-compatibility) |
+
+## Format authors
+
+Start with the [adapter contract](guide/design.md#implement-an-adapter)
+and the [protocol concepts](api/sersir/protocol.html). Choose one record
+layout, implement scalar and container operations, then validate a complete
+message. The [conformance guide](guide/conformance.md) includes wrappers
+for an independent reader and writer.
+
+- [Key matching](api/sersir/keys.html)
+- [Binary primitives](api/sersir/binary.html)
+- [Numeric conversions](api/sersir/numbers.html)
+- [Conformance tests](api/sersir/conformance.html)
+
+## Machine-readable documentation
+
+The guides also ship as Markdown alongside the original example programs.
+Start with [Sersir](llms.txt), [JSON](json/llms.txt),
+[MessagePack](msgpack/llms.txt) or [Postcard](postcard/llms.txt).

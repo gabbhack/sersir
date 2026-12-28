@@ -1,0 +1,74 @@
+---
+title: Serialization for Nimony
+hide:
+  - navigation
+  - toc
+  - footer
+---
+
+<div class="landing">
+  <div class="hero">
+    <div>
+      <a class="version" href="guide/release/">1.0.0-rc.1 &nbsp; / &nbsp; Protocol 4</a>
+      <h1>One model.<br><em>Three formats.</em></h1>
+      <p>Define a Nimony type once. Read and write JSON, MessagePack and Sersir Postcard directly, without building an intermediate tree.</p>
+      <div class="actions">
+        <a class="start" href="guide/start/">Get started <span aria-hidden="true">→</span></a>
+        <a href="guide/codecs/">Write a codec</a>
+      </div>
+    </div>
+    <div class="demo">
+      <div class="filename"><img src="guide/logo.svg" height="22" width="22" alt=""> reading.nim</div>
+      <pre><code><b>import</b> sersir
+
+<b>type</b> <i>Reading</i> <u>{.serde.}</u> = <b>object</b>
+  channel: <i>uint16</i>
+  delta: <i>int16</i>
+  label: <i>string</i>
+
+<b>let</b> row = <i>Reading</i>(
+  channel: <strong>7</strong>, delta: <strong>-2</strong>, label: <u>"OK"</u>)</code></pre>
+      <fieldset>
+        <legend class="sr">Choose the output format for this record</legend>
+        <input class="sr" type="radio" name="format" id="json" checked>
+        <label for="json">JSON</label>
+        <input class="sr" type="radio" name="format" id="msgpack">
+        <label for="msgpack">MessagePack</label>
+        <input class="sr" type="radio" name="format" id="postcard">
+        <label for="postcard">Postcard</label>
+        <div class="output json">
+          <div><code>toJson(row)</code> <span>37 bytes</span></div>
+          <samp>{"channel":7,"delta":-2,"label":"OK"}</samp>
+          <a href="json/examples/#readingnim">import sersir_json ↗</a>
+        </div>
+        <div class="output msgpack">
+          <div><code>toMsgPack(row)</code> <span>26 bytes · hex</span></div>
+          <samp>83 a7 63 68 61 6e 6e 65 6c 07 a5 64 65 6c 74 61 fe a5 6c 61 62 65 6c a2 4f 4b</samp>
+          <a href="msgpack/examples/#readingnim">import sersir_msgpack ↗</a>
+        </div>
+        <div class="output postcard">
+          <div><code>toPostcard(row)</code> <span>6 bytes · hex</span></div>
+          <samp>03 07 03 02 4f 4b</samp>
+          <a href="postcard/examples/#readingnim">import sersir_postcard ↗</a>
+        </div>
+      </fieldset>
+    </div>
+  </div>
+  <div class="formats">
+    <a href="json/">
+      <img src="json/logo.svg" alt="" width="44" height="44">
+      <h2>JSON <span aria-hidden="true">↗</span></h2>
+      <p>Exchange UTF-8 documents with a web API or process an array one item at a time.</p>
+    </a>
+    <a href="msgpack/">
+      <img src="msgpack/logo.svg" alt="" width="44" height="44">
+      <h2>MessagePack <span aria-hidden="true">↗</span></h2>
+      <p>Keep field names in binary messages. Send raw bytes, typed maps and timestamps.</p>
+    </a>
+    <a href="postcard/">
+      <img src="postcard/logo.svg" alt="" width="44" height="44">
+      <h2>Postcard <span aria-hidden="true">↗</span></h2>
+      <p>Send compact records between peers that agree on field order and types.</p>
+    </a>
+  </div>
+</div>

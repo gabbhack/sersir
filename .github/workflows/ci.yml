@@ -61,6 +61,16 @@ jobs:
       - uses: ./sersir/.github/actions/nimony
         with:
           track: pinned
+      - name: Build the guides, examples and API reference
+        run: |
+          export PIPX_HOME="$RUNNER_TEMP/pipx" PIPX_BIN_DIR="$RUNNER_TEMP/bin"
+          export PATH="$PIPX_BIN_DIR:$PATH"
+          pipx install zensical==0.1.8
+          sersir/tools/ci.sh site sersir_json sersir_msgpack sersir_postcard
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: sersir/nimcache/site
+          retention-days: 7
       - run: sersir/tools/ci.sh integration sersir_json sersir_msgpack sersir_postcard
       - name: Check release tools and coordinated pins
         env:
@@ -83,3 +93,18 @@ jobs:
             sersir/tools/ci.sh candidate check "$manifest" "${repos[@]}" --check-manifests --check-core-ci
             sersir/tools/ci.sh pnak "${repos[@]}"
           fi
+
+  pages:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'gabbhack/sersir'
+    needs: [verify, integration]
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency: pages
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

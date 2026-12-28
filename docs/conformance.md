@@ -94,8 +94,7 @@ locally, not on GitHub workers. Only the exact compiler build is cached. The
 with read-only permissions. It needs no repository secret and does not
 persist credentials. Never use `pull_request_target` for these tests.
 
-Refresh pins with each coordinated change. First commit
-adapter code and tests. Pin those full commit SHAs in the core integration
-job, then pin the tested core commit in each adapter workflow. Only CI
-files may differ from a pinned test tree. After a squash merge, refresh
-pins to reachable commits on `main` and rerun integration.
+Follow the [release sequence](release.md#release-verification). Pin the
+core commit in each adapter's manifest and workflow. Then change only
+the three adapter refs in the core workflow. Keep those commits reachable
+when merging and rerun integration if any revision changes.

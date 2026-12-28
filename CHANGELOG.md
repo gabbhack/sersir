@@ -2,6 +2,9 @@
 
 ## 1.0.0-rc.1 · Protocol 4
 
+- Add [a first model](docs/start.md), [a codec tutorial](docs/codecs.md),
+  [runnable examples](examples/README.md) and [llms.txt](llms.txt).
+  Build [one handbook and API reference](site/README.md) for all four packages.
 - Fix writing exported fields inside flattened variant payloads. Reject a
   supplied `untagged` discriminator and validate staged fields before construction.
 - Resolve qualified `with` and `via` types across modules. Check conversion
