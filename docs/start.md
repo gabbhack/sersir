@@ -1,38 +1,50 @@
 # Get started
 
-Turn a [GitHub issue](https://docs.github.com/en/rest/issues/issues#get-an-issue)
-into an [update request](https://docs.github.com/en/rest/issues/issues#update-an-issue).
-The example uses a saved response, so you can run it offline.
+Use a saved [GitHub issue](https://docs.github.com/en/rest/issues/issues#get-an-issue)
+to cache a ticket or build an [update request](https://docs.github.com/en/rest/issues/issues#update-an-issue).
+Both examples run offline.
 
 ## Install
 
 With [Nimony 0.6.5 and Pnak](compiler.md) on Linux x86-64, run the
-following in an empty directory to try the 1.0 release candidate. The JSON
-package installs Sersir for you.
-
-```sh
-echo 'requires "https://github.com/gabbhack/sersir_json#release/1.0-work"' >> app.nimble
-pnak fetch
-```
-
-Once 1.0 reaches `main`, use this in a fresh project instead.
+following in an empty directory. Both adapters share the same Sersir core.
 
 ```sh
 echo 'requires "https://github.com/gabbhack/sersir_json"' >> app.nimble
+echo 'requires "https://github.com/gabbhack/sersir_msgpack"' >> app.nimble
 pnak fetch
 ```
 
-In an existing project, edit the requirement in the current `.nimble` file.
-If `pnak.nif` already exists, run `pnak pin` before `pnak fetch` and review
-the changed lockfile.
+For a JSON-only project, omit `sersir_msgpack`. If your module only
+declares models, depend on `sersir` directly.
 
-For a model-only package, use `sersir` in place of `sersir_json`. Keep
-the same version suffix across [formats](#change-the-format).
+## Try the cache
+
+Save [the cover example](../examples/issue_cache.nim) as `example.nim`.
+
+```sh
+nimony c -r example.nim
+```
+
+Output: `{"issue_number":42,"title":"Dark mode","queue":"triage"}`
+
+The same `Ticket` type reads the GitHub response and the MessagePack
+cache. Try changing the input and run the program again.
+
+| Change in `reply` | What you get |
+| --- | --- |
+| Leave `"number": 42` as is | `aliases` reads `number` and `renameAll` writes `issue_number`. |
+| Add `"queue": "design"` | The supplied queue replaces the `"triage"` default. |
+| Replace `null` with `"2026-04-14T09:30:00Z"` | The output includes `closed_at`. `omitNone` skips a missing or null date. |
+| Add `"issue_number": 43` alongside `"number": 42` | The reader rejects two keys for the same field. |
+
+See [field annotations](annotations.md) for the rules. Extra fields
+such as `state` are ignored by default.
 
 ## Rename an issue
 
-Save the following as `example.nim`. The response includes `number`.
-The update needs only `title`, so that's the only field in the model.
+To update only the title, leave the other fields out of the model.
+Replace the contents of `example.nim` with this program.
 
 ```nim
 import std/syncio
@@ -119,5 +131,5 @@ can import just `sersir`.
 | [sersir_postcard](https://github.com/gabbhack/sersir_postcard) | Devices with a shared schema | `fromPostcard` | `toPostcard` |
 
 Postcard relies on field order and types. Both peers must agree on the
-record definition. [Version stored records](release.md#wire-and-data-versioning)
-before changing their layout.
+record definition. [Version the schema](conformance.md#schema-driven-messages) outside
+the payload before changing its layout.

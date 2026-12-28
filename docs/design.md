@@ -17,20 +17,19 @@ echo "Sersir Protocol ", SersirProtocolVersion
 Output: `Sersir Protocol 4`
 
 For a working example, [build a text reader and writer](adapters.md).
-For changes to an existing adapter, see the [migration guide](release.md#moving-from-protocol-3-to-4).
 
 ## Compatibility boundary
 
 The protocol number versions the source API. It never appears in a
-message. [Version stored data](release.md#wire-and-data-versioning) separately.
+message. [Version stored data](conformance.md#schema-driven-messages) separately.
 
 - Base concepts, event signatures and order, diagnostic paths and
   finalization are stable within this protocol version.
 - Optional capabilities extend an adapter. Existing adapters keep their
   original behavior when they omit them.
-- Use the [public imports](release.md#choose-a-boundary). Generated
-  symbols, `sersir/layout` and the plugin's internal data structures can
-  change. [Borrowed documents](ownership.md#borrow-a-document) are experimental.
+- Import `sersir` for models, `sersir/core` for hand-written codecs and
+  `sersir/protocol` for adapters. Generated symbols, `sersir/layout` and
+  the plugin's internal data structures can change.
 
 ## Implement an adapter
 

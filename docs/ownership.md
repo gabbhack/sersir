@@ -77,7 +77,7 @@ A JSON `TextSpan` requires plain text. Escapes in that field give
 `TextView` can share the input for plain strings and own decoded escapes.
 A single shared view can keep the entire input alive.
 
-Document borrowing is experimental on Nimony 0.6.5.
+The document borrowing API is not yet stable on Nimony 0.6.5.
 
 - Keep the input alive and unchanged, and the document by value.
   Read the model through `doc.value`. Use `doc[part]` only for spans

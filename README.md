@@ -12,50 +12,52 @@
   <a href="llms.txt">llms.txt</a>
 </p>
 
-## Rename a GitHub issue
+## One model, two formats
 
-Read an issue and prepare an update that changes only its title.
+Cache a GitHub issue as MessagePack and serve it as JSON.
 
 ```nim
-import std/syncio
-import sersir, sersir_json
+import std/[opt, syncio]
+import sersir, sersir_json, sersir_msgpack
 
-type IssueTitle {.serde.} = object
+type Ticket {.serde(renameAll(SnakeCase)).} = object
+  issueNumber {.aliases("number").}: int
   title: string
+  queue {.defaultValue: "triage".}: string
+  closedAt {.omitNone.}: Opt[string]
 
-let data = """{
-  "number": 42, "title": "Fix search"
+let reply = """{
+  "number": 42, "title": "Dark mode",
+  "state": "open", "closed_at": null
 }"""
 try:
-  var edit = fromJson(data, IssueTitle)
-  edit.title = "[Docs] " & edit.title
-  echo toJson(edit)
+  let ticket = fromJson(reply, Ticket)
+  let cached = toMsgPack(ticket)
+  echo toJson(fromMsgPack(cached, Ticket))
 except SerdeFailure as failure:
   echo diagnostic(failure).message
 ```
 
-Output: `{"title":"[Docs] Fix search"}`
+Output: `{"issue_number":42,"title":"Dark mode","queue":"triage"}`
+
+`aliases` accepts GitHub's `number`. `renameAll` writes `issueNumber` as
+`issue_number`. A missing queue defaults to `"triage"`, and `omitNone`
+leaves out the null closing date. The model ignores `state`.
 
 ## Install
 
 With [Nimony 0.6.5 and Pnak](docs/compiler.md) on Linux x86-64, run the
-following in an empty directory to try the 1.0 release candidate. The JSON
-package installs Sersir for you.
-
-```sh
-echo 'requires "https://github.com/gabbhack/sersir_json#release/1.0-work"' >> app.nimble
-pnak fetch
-```
-
-Once 1.0 reaches `main`, use this in a fresh project instead.
+following in an empty directory. Both adapters share the same Sersir core.
 
 ```sh
 echo 'requires "https://github.com/gabbhack/sersir_json"' >> app.nimble
+echo 'requires "https://github.com/gabbhack/sersir_msgpack"' >> app.nimble
 pnak fetch
 ```
 
-Save the program as `example.nim` and run `nimony c -r example.nim`.
-For an existing project, follow the [installation guide](docs/start.md#install).
+Save [the program](examples/issue_cache.nim) as `example.nim` and run `nimony c -r example.nim`.
+[Try a closed issue](docs/start.md#try-the-cache) or
+[prepare a title update](examples/github_issue.nim).
 
 ## Choose a format
 
@@ -69,6 +71,6 @@ For an existing project, follow the [installation guide](docs/start.md#install).
 
 - [Read nested records](docs/models.md) · [Rename a key](docs/annotations.md) · [Validate a value](docs/conversions.md)
 - [Write a codec](docs/codecs.md) · [Build a format reader and writer](docs/adapters.md)
-- [Handle errors](docs/limits.md) · [Reuse a buffer](docs/ownership.md) · [Migrate to 1.0](docs/release.md)
+- [Handle errors](docs/limits.md) · [Reuse a buffer](docs/ownership.md)
 
 [1.0.0-rc.1](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)
