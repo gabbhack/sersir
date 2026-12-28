@@ -65,7 +65,7 @@ Output: `{"firstName":"Ada","visits":0}`
 ## Go further
 
 - [Write a codec](docs/codecs.md) · [Annotations](docs/annotations.md) · [Variants](docs/models.md) · [Conversions](docs/conversions.md)
-- [Implement an adapter](docs/design.md#implement-an-adapter) · [Conformance tests](docs/conformance.md) · [Contributing](CONTRIBUTING.md)
+- [Write a format reader](docs/adapters.md) · [Adapter contract](docs/design.md#implement-an-adapter) · [Conformance tests](docs/conformance.md) · [Contributing](CONTRIBUTING.md)
 
 Upgrade the core and adapters together. See the [Protocol 4 migration guide](docs/release.md#moving-from-protocol-3-to-4).
 

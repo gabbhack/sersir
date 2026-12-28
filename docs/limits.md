@@ -1,4 +1,20 @@
-# Bound a decode
+# Error handling
+
+Catch `SerdeFailure` at the message boundary. Use the diagnostic’s kind to
+decide how to respond, its path to locate the value and its message to
+explain what went wrong.
+
+## Find the failing field
+
+In the [booking example](../examples/booking.nim), the pair `[600, 540]`
+ends before it starts. The codec rejects the second number with
+`invalidValue`. The path `/Reserve/window/1` identifies that number inside
+the booking. The [codec guide](codecs.md) shows how to report a nested path.
+
+Discard a failed reader or writer. If a stream handler has already
+delivered values, an error in the next value cannot undo that work.
+
+## Bound a decode
 
 For input from another process, choose limits for your transport and schema.
 The same `DecodeLimits` value works for JSON slices, retained views, borrowed

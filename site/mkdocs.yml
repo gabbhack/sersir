@@ -58,7 +58,8 @@ nav:
       - Validation and conversions: guide/conversions.md
     - Working with data:
       - Write a codec: guide/codecs.md
-      - Decode limits: guide/limits.md
+      - Error handling: guide/limits.md
+      - Write a format reader: guide/adapters.md
       - Ownership and buffers: guide/ownership.md
   - Formats:
     - JSON:
