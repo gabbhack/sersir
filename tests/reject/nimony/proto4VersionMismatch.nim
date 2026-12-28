@@ -1,7 +1,8 @@
 # id: proto4VersionMismatch
 # mode: check
 # category: nimony
-# expect: requires Sersir Protocol 3
+# expect: incompatible adapter protocol
 import sersir/protocol
-when SersirProtocolVersion != 3:
-  {.error: "requires Sersir Protocol 3".}
+const AdapterProtocol = 99
+when SersirProtocolVersion != AdapterProtocol:
+  {.error: "incompatible adapter protocol".}

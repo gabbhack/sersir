@@ -75,8 +75,7 @@ proc gate(b: Build) {.raises.} =
   if mode == "release":
     b.sizes("check", "runtime")
     discard command(["rm", "-rf", "--", b.dir / "build"])
-    let protocol = readFile(work() / b.config.version / "sersir/src/sersir/protocol.nim")
-    let p = project("imports", layouts = b.config.version == "layouts", flattenable = requiresFlattenable(protocol))
+    let p = project("imports", layouts = b.config.version == "layouts")
     writeFile(b.dir / "domain.nim", p.domain)
     writeFile(b.dir / "client.nim", Client & p.app)
     discard b.compile("seed")
@@ -90,8 +89,7 @@ proc logRow(csv: string; c: Config; rep, name: string; values: Fields) {.raises.
   appendLine(csv, row.join(","))
 
 proc builds(b: Build; csv, rep: string) {.raises.} =
-  let protocol = readFile(work() / b.config.version / "sersir/src/sersir/protocol.nim")
-  let p = project("both", usesExceptions(protocol), b.config.version == "layouts", requiresFlattenable(protocol))
+  let p = project("both", layouts = b.config.version == "layouts")
   let cache = b.dir / "build"
   for phase in Phases:
     if phase in ["clean", "first"]:
@@ -186,7 +184,7 @@ proc memory*(cfg: Options) {.raises.} =
   var arms = if cfg.flag("paired"): @["before", "after"] else: @["single"]
   if cfg.flag("layouts"): arms.add "layouts"
   if getEnv("SERSIR_PREFLIGHT").len == 0:
-    let pins = cfg.versions(Baseline)
+    let pins = cfg.versions()
     mkdir(outdir, true)
     for version, refs in pins: cfg.exportSources(work() / version, refs)
     saveMeta(s, cfg, pins, backends, managers, reps, buildReps, base, seed)

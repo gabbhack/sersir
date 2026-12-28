@@ -1,5 +1,5 @@
 ## Verify exact parity between SchemaPlan/cost.nim constructor estimates and
-## actual emitted `(oconstr ...)` nodes in Nimony `.s.nif` output (R4 / S12).
+## actual emitted `(oconstr ...)` nodes in Nimony `.s.nif` output.
 import std/[envvars, os, osproc, strutils, syncio, tables]
 from std/dirs import removeDir
 from std/paths import path

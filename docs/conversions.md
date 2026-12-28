@@ -72,10 +72,8 @@ between seconds and milliseconds.
 | Read | `fromWire(w, T): T` | `w: W` or `w: sink W` can take the freshly decoded value. |
 | Write | `toWire(value, W): W` | `value: T` or `value: sink T` leaves the caller's model intact. |
 
-Only the active direction needs an overload. Use a `func`, a non-raising
-`proc` or a `proc` raising `SerdeFailure`. Never retain a view into a
-temporary. Export conversion functions and wire types from the model
-module. See [cross-module hooks](annotations.md#hooks-and-explicit-codecs)
+Use a `func`, a non-raising `proc` or a `proc` raising `SerdeFailure`.
+Never retain a view into a temporary. See [cross-module hooks](annotations.md#hooks-and-explicit-codecs)
 for `Opt`, tables and imported types.
 
 ## Check a retry delay
@@ -134,4 +132,4 @@ A transparent `Chain` wrapping `Opt[Chain]` needs a reader that consumes
 a presence flag to continue. JSON and MessagePack accept null but reject
 a non-null value with `unsupportedValue` because the same token would
 be read again. Sersir Postcard can read finite chains. See
-[option framing](design.md#structural-annotations).
+[option framing](design.md#recursive-options).

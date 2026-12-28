@@ -1,5 +1,4 @@
-## Positive controls for R2 (via D2+ privacy & opaque with(C) & local-only via)
-## and R3 (symbol-based stdlib Table/Opt vs user-defined Table/Opt models).
+## Check privacy through conversions and distinguish standard containers from user types.
 import std/[assertions, opt, tables]
 import sersir, sersir/maps, checkcalls
 include packed
@@ -134,7 +133,7 @@ block r2PublicViaWithPolicyAllowed:
   var r4 = reader(b4)
   assert must(decode(r4, PublicViaSeq)).items == 7
 
-# R3 positive controls: real std/tables.Table[string, GoodModel], std/opt.Opt[GoodModel],
+# Standard containers include std/tables.Table[string, GoodModel], std/opt.Opt[GoodModel],
 # and a user-defined paired Table[T] model.
 type
   GoodModel* {.serde.} = object

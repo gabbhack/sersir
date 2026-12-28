@@ -121,8 +121,8 @@ proc column*(name: string): string {.raises.} =
   of "ssBindExpr", "ssCheckBinding", "ssCheckVia", "ssCheckViaCycle": result = "binding"
   of "ssHasMarker": result = "marker"
   of "keyLiteral": result = "key_literal"
-  of "ssRegister", "ssPlanDump", "deriveSerde", "deriveSerialize", "deriveDeserialize": result = "derive"
-  of "optSome", "tableLookup", "tableStore": result = "stdops"
+  of "ssPlanDump": result = "derive"
+  of "optSome", "tableLookup", "tableStore", "ssCheckSlot": result = "stdops"
   else: fail("Unrecognized plugin input: " & name)
 
 proc operation*(file: string): string {.raises.} =

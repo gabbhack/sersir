@@ -12,63 +12,68 @@
   <a href="llms.txt">llms.txt</a>
 </p>
 
-## Rename a GitHub issue
+## One model, two formats
 
-Read an issue and prepare an update that changes only its title.
+<!-- cover -->
+
+Cache a GitHub issue as MessagePack and serve it as JSON.
 
 ```nim
-import std/syncio
-import sersir, sersir_json
+import std/[opt, syncio]
+import sersir, sersir_json, sersir_msgpack
 
-type IssueTitle {.serde.} = object
+type Ticket {.serde(renameAll(SnakeCase)).} = object
+  issueNumber {.aliases("number").}: int
   title: string
+  queue {.defaultValue: "triage".}: string
+  closedAt {.omitNone.}: Opt[string]
 
-let data = """{
-  "number": 42, "title": "Fix search"
+let reply = """{
+  "number": 42, "title": "Dark mode",
+  "state": "open", "closed_at": null
 }"""
 try:
-  var edit = fromJson(data, IssueTitle)
-  edit.title = "[Docs] " & edit.title
-  echo toJson(edit)
+  let ticket = fromJson(reply, Ticket)
+  let cached = toMsgPack(ticket)
+  echo toJson(fromMsgPack(cached, Ticket))
 except SerdeFailure as failure:
   echo diagnostic(failure).message
 ```
 
-Output: `{"title":"[Docs] Fix search"}`
+Output: `{"issue_number":42,"title":"Dark mode","queue":"triage"}`
+
+<!-- cover -->
+
+`aliases` accepts GitHub's `number`. `renameAll` writes `issueNumber` as
+`issue_number`. A missing queue defaults to `"triage"`, and `omitNone`
+leaves out the null closing date. The model ignores `state`.
 
 ## Install
 
 With [Nimony 0.6.5 and Pnak](docs/compiler.md) on Linux x86-64, run the
-following in an empty directory to try the 1.0 release candidate. The JSON
-package installs Sersir for you.
-
-```sh
-echo 'requires "https://github.com/gabbhack/sersir_json#release/1.0-work"' >> app.nimble
-pnak fetch
-```
-
-Once 1.0 reaches `main`, use this in a fresh project instead.
+following in an empty directory. Both adapters share the same Sersir core.
 
 ```sh
 echo 'requires "https://github.com/gabbhack/sersir_json"' >> app.nimble
+echo 'requires "https://github.com/gabbhack/sersir_msgpack"' >> app.nimble
 pnak fetch
 ```
 
-Save the program as `example.nim` and run `nimony c -r example.nim`.
-For an existing project, follow the [installation guide](docs/start.md#install).
+Save [the program](examples/issue_cache.nim) as `example.nim` and run `nimony c -r example.nim`.
+[Try a closed issue](docs/start.md#try-the-cache) or
+[prepare a title update](examples/github_issue.nim).
 
-## Choose a format
+## Format adapters
 
-| Format | Choose it for | Record layout |
-| --- | --- | --- |
-| [JSON](https://github.com/gabbhack/sersir_json) | Web APIs, configuration files and streams | Named fields in UTF-8 |
-| [MessagePack](https://github.com/gabbhack/sersir_msgpack) | Binary messages that keep field names | Maps with native binary values |
-| [Sersir Postcard](https://github.com/gabbhack/sersir_postcard) | Compact records between peers with the same schema | Fields in declaration order |
+[JSON](https://github.com/gabbhack/sersir_json) ·
+[MessagePack](https://github.com/gabbhack/sersir_msgpack) ·
+[Sersir Postcard](https://github.com/gabbhack/sersir_postcard) ·
+[Compare formats](https://gabbhack.github.io/sersir/#choose-a-format)
 
 ## Learn by example
 
 - [Read nested records](docs/models.md) · [Rename a key](docs/annotations.md) · [Validate a value](docs/conversions.md)
-- [Write a codec](docs/codecs.md) · [Build a format reader and writer](docs/adapters.md)
-- [Handle errors](docs/limits.md) · [Reuse a buffer](docs/ownership.md) · [Migrate to 1.0](docs/release.md)
+- [Explore the architecture](docs/architecture.md) · [Write a codec](docs/codecs.md) · [Build a format reader and writer](docs/adapters.md)
+- [Handle errors](docs/limits.md) · [Reuse a buffer](docs/ownership.md)
 
 [1.0.0-rc.1](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)

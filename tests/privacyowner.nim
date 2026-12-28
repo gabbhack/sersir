@@ -1,10 +1,10 @@
-## Owner module for S03b single-owner, alias, and D2/D2+ privacy boundary tests.
+## Owner module for alias and privacy boundary tests.
 import std/[assertions, opt]
 import sersir, named, packed
 import checkcalls
 
 type
-  # A09: original type, exported alias, and separate nominal ref object.
+  # original type, exported alias, and separate nominal ref object.
   Data* {.serde.} = object
     id*: int
   DataAlias* = Data
@@ -13,7 +13,7 @@ type
   UnmarkedDataRef* = ref object
     id*: int
 
-  # A47 & §06: explicit owner policies on exported types.
+  # explicit owner policies on exported types.
   WithSkipPrivate* {.serde(skipPrivate).} = object
     id*: int
     cache {.defaultValue: "init".}: string
@@ -26,7 +26,7 @@ type
     number*: int
     secret {.included.}: int
 
-  # A54: single owner generic family.
+  # single owner generic family.
   OwnedBox*[T] {.serde.} = object
     item*: T
     tag {.skipped, defaultValue: 7.}: int
@@ -34,7 +34,7 @@ type
   UnmarkedBox*[T] = object
     item*: T
 
-  # A56: exported ref object, generic ref object, and generic `when`.
+  # exported ref object, generic ref object, and generic `when`.
   PublicRefBad* {.serde.} = ref object
     id*: int
     secret: int
@@ -58,14 +58,14 @@ type
     else:
       otherSecret {.skipped, defaultValue: "none".}: string
 
-  # A57: unexported Hidden without policy (legal locally, rejected on public boundary).
+  # unexported Hidden without policy (legal locally, rejected on public boundary).
   Hidden {.serde.} = object
     id*: int
     cache: string
 
   PublicAliasOfHidden* = Hidden
 
-  # A57: completely excluded edges do NOT publish Hidden.
+  # completely excluded edges do NOT publish Hidden.
   EnvelopeExcludedField* {.serde.} = object
     id*: int
     hidden* {.skipped.}: Hidden
@@ -74,7 +74,7 @@ type
     id*: int
     hidden: Hidden
 
-  # A57: Hidden WITH explicit owner policy is allowed across public boundaries.
+  # Hidden WITH explicit owner policy is allowed across public boundaries.
   HiddenAllowed {.serde.} = object
     id*: int
     cache {.skipped, defaultValue: "local".}: string
@@ -87,7 +87,7 @@ type
     items*: seq[HiddenAllowed]
     maybe*: Opt[HiddenAllowed]
 
-  # A57: private base WITH policy vs WITHOUT policy.
+  # private base WITH policy vs WITHOUT policy.
   BareBaseNoPolicy = object of RootObj
     cache: string
 
@@ -106,7 +106,7 @@ type
   ChildOfIncludedBase* {.serde.} = object of IncludedBase
     id*: int
 
-  # A57: public envelope exposing bare Hidden (used in negative tests).
+  # public envelope exposing bare Hidden (used in negative tests).
   EnvelopeBadDirect* {.serde(skipPrivate).} = object
     h*: Hidden
 
@@ -160,7 +160,7 @@ proc baseCache*(x: ChildOfAllowedBase): string = x.cache
 proc makeIncludedChild*(): ChildOfIncludedBase = ChildOfIncludedBase(cache: "keep", id: 9)
 proc baseCache*(x: ChildOfIncludedBase): string = x.cache
 
-# A47: both explicit owner policies work inside the declaring module as well.
+# both explicit owner policies work inside the declaring module as well.
 proc runOwnerPolicies*() =
   var kw1 = default(KeyWriter)
   assert must(encode(kw1, WithSkipPrivate(id: 3, cache: "live"))) == @["id"]
@@ -180,7 +180,7 @@ proc runOwnerPolicies*() =
   let sk2 = must(decode(in4, WithSkippedField))
   assert sk2.number == 7 and sk2.secret == 19
 
-# A57: local use of bare Hidden inside its declaring module is allowed and
+# local use of bare Hidden inside its declaring module is allowed and
 # must NEVER cache local permission for public boundaries or external clients.
 proc runLocalHidden*() =
   var w = default(PackedWriter)

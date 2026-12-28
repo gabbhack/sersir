@@ -8,32 +8,8 @@ hide:
 
 <!-- cover -->
 
-Change only the title of a GitHub issue.
-
-```nim
-import std/syncio
-import sersir, sersir_json
-
-type IssueTitle {.serde.} = object
-  title: string
-
-let data = """{
-  "number": 42, "title": "Fix search"
-}"""
-try:
-  var edit = fromJson(data, IssueTitle)
-  edit.title = "[Docs] " & edit.title
-  echo toJson(edit)
-except SerdeFailure as failure:
-  echo diagnostic(failure).message
-```
-
-Output: `{"title":"[Docs] Fix search"}`
-
-<!-- cover -->
-
-[Get started](guide/start.md) with the GitHub example or
-[download a complete program](guide/examples/github_issue.nim).
+[Download the example](guide/examples/issue_cache.nim) and
+[try a closed issue](guide/start.md#try-the-cache).
 
 ## Choose a format
 
@@ -52,11 +28,12 @@ Output: `{"title":"[Docs] Fix search"}`
 
 ## Add a format
 
-[Build a reader and writer](guide/adapters.md) for a small text format.
+[Explore the architecture](guide/architecture.md) or
+[build a reader and writer](guide/adapters.md) for a small text format.
 Then check the [adapter contract](guide/design.md) and
 [test your implementation](guide/conformance.md).
 
 ## Reference
 
-[Compiler setup](guide/compiler.md) · [Compatibility](guide/release.md) ·
+[Compiler setup](guide/compiler.md) ·
 [Documentation for AI tools](llms.txt)

@@ -85,7 +85,7 @@ case ${1:-} in
         "${NIMONY:-nimony}" --silentMake $mode -r --nimcache:"$tmp/cache" "${paths[@]}" "$test"
       done
     done
-    (cd "$SERSIR" && tools/examples.sh --json "$json")
+    (cd "$SERSIR" && tools/examples.sh --json "$json" --msgpack "$msgpack")
     "${NIMONY:-nimony}" --silentMake check --nimcache:"$tmp/mm" \
       --path:"$SERSIR/src" --path:"$SERSIR/tests" --path:"$json/src" --path:"$msgpack/src" \
       --path:"$SERSIR/bench/compile/mm" "$SERSIR/bench/compile/mm/app.nim"

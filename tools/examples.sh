@@ -5,11 +5,19 @@ core=$(cd "$(dirname "$0")/.." && pwd)
 paths=(--path:"$core/src")
 if [[ $PWD != "$core" ]]; then paths+=(--path:"$PWD/src"); fi
 json=false
-if [[ $# == 2 && $1 == --json ]]; then
+msgpack=false
+if [[ $# -ge 2 && $1 == --json ]]; then
   json=true
   paths+=(--path:"$2/src")
-elif [[ $# != 0 ]]; then
-  echo "usage: $0 [--json JSON_CHECKOUT]" >&2
+  shift 2
+fi
+if "$json" && [[ $# == 2 && $1 == --msgpack ]]; then
+  msgpack=true
+  paths+=(--path:"$2/src")
+  shift 2
+fi
+if [[ $# != 0 ]]; then
+  echo "usage: $0 [--json JSON_CHECKOUT [--msgpack MSGPACK_CHECKOUT]]" >&2
   exit 2
 fi
 work=$(mktemp -d)
@@ -21,6 +29,10 @@ run_example() {
     if grep -Eq '^[[:space:]]*(from|import)[[:space:]]+([^#]*[,[:space:]])?sersir_json([/,[:space:]]|$)' "$source"; then
       if ! "$json"; then
         echo "$label: JSON example belongs to integration (--json PATH)"
+        return
+      fi
+      if ! "$msgpack" && grep -Eq '^[[:space:]]*(from|import)[[:space:]]+([^#]*[,[:space:]])?sersir_msgpack([/,[:space:]]|$)' "$source"; then
+        echo "$label: add --msgpack PATH for the cross-format example"
         return
       fi
     elif "$json"; then
@@ -39,8 +51,23 @@ run_example() {
 for source in examples/*.nim; do
   if [[ -f $source ]]; then run_example "$source" "$source"; fi
 done
-# The format tutorial imports words.nim beside the client program.
-if [[ $PWD == "$core" ]]; then paths+=(--path:"$core/examples"); fi
+# Run the tutorial clients against the module readers assemble from the guide.
+if [[ $PWD == "$core" ]] && ! "$json"; then
+  awk '
+    NR==FNR { source=source $0 "\n"; next }
+    /^```nimrod$/ { part=1; chunk=""; next }
+    part && /^```$/ {
+      if (!index(source, chunk)) {
+        print "docs/adapters.md:" FNR " differs from examples/words.nim" > "/dev/stderr"
+        exit 1
+      }
+      printf "%s", chunk
+      part=0
+    }
+    part { chunk=chunk $0 "\n" }
+  ' examples/words.nim docs/adapters.md > "$work/words.nim"
+  paths+=(--path:"$work")
+fi
 git ls-files -z '*.md' 'site/*.md.in' > "$work/docs"
 if [[ $PWD == "$core" ]]; then git ls-files -z 'src/*.nim' >> "$work/docs"; fi
 while IFS= read -r -d '' doc; do

@@ -60,5 +60,5 @@ messages and [ownership rules](ownership.md).
 For positional formats like [Sersir Postcard](https://github.com/gabbhack/sersir_postcard),
 save separate fixtures for signed and unsigned fields. The same value
 `01` represents signed −1 or unsigned 1. A round trip using only the new
-model can miss a change in meaning. [Version the schema](release.md#wire-and-data-versioning)
-outside the payload.
+model can miss a change in meaning. Store the schema version outside the
+payload and check it before decoding.

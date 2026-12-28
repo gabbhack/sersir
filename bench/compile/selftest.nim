@@ -39,7 +39,7 @@ proc plugins() {.raises.} =
     let row = outputs(@[output])
     require row["read"] == 1 and row["body_bytes"] == float(reply.len), "Wrong plugin operation"
     for key in ["flag", "need", "defer"]: require row[key] == 0, "Matched a model name or nested tag"
-  for op in ["optSome", "tableLookup", "tableStore"]:
+  for op in ["optSome", "tableLookup", "tableStore", "ssCheckSlot"]:
     writeFile(input, request(op, "readFlag"))
     for i, root in ["needtypes", "deferexpansion", "stmts"]:
       writeFile(output, bif([tag(1, 1), ident(1), tag(2)], @["dependency", root], @["needtypesDemo"]))
@@ -47,10 +47,10 @@ proc plugins() {.raises.} =
       for j, key in ["need", "defer", "stdops", "binding", "flag"]:
         require row[key] == float(ord(j == i)), "Wrong classification: " & key
   writeFile(output, bif([0], @[]))
-  for i, op in ["keyLiteral", "ssHasMarker", "ssRegister", "ssPlanDump", "ssWriteBody", "ssEnumWrite",
+  for i, op in ["keyLiteral", "ssHasMarker", "ssPlanDump", "ssWriteBody", "ssEnumWrite",
       "ssReadBodyWith", "ssEnumRead", "ssBindExpr", "ssCheckBinding", "ssCheckVia", "ssCheckViaCycle"]:
     writeFile(input, request(op, "EntryPayloadX"))
-    let key = ["key_literal", "marker", "derive", "derive", "write", "write",
+    let key = ["key_literal", "marker", "derive", "write", "write",
       "read", "read", "binding", "binding", "binding", "binding"][i]
     require outputs(@[output])[key] == 1, "Wrong column for " & op
   writeFile(input, request("optSomeOther", "tableStore"))
@@ -143,9 +143,8 @@ proc samples() {.raises.} =
   let path = dir / "raw.csv"
   writeFile(path, rows.join("\n"))
   compareRuntime(dir, tree.root, true)
-  # Without a manifest, an archive can only validate series still in the CSV.
-  var legacy = parseJson("""{"fixtures":[["sersir","core","codecs",[]]],"reps":2,"compare_allocations":true}""")
-  compareRuntime(dir, legacy.root, true)
+  var missingCases = parseJson("""{"fixtures":[["sersir","core","codecs",[]]],"reps":2,"compare_allocations":true}""")
+  rejects: compareRuntime(dir, missingCases.root, true)
   for drop in [",c,core,\"read\"", ",core,\"read\""]:
     var partial: Strings = @[]
     for row in rows:
@@ -161,11 +160,6 @@ proc samples() {.raises.} =
   rejects: compareRuntime(dir, tree.root, true)
 
 proc checks() {.raises.} =
-  require not usesExceptions("const SersirProtocolVersion* = 1"), "Protocol 1"
-  for v in ["2", "3", "4"]: require usesExceptions("const\n  SersirProtocolVersion* = " & v), "Protocol " & v
-  for v in ["1", "2", "3"]: require not requiresFlattenable("const SersirProtocolVersion* = " & v), "Pre-1.0 " & v
-  require requiresFlattenable("const\n  SersirProtocolVersion* = 4"), "Protocol 4 flattenable"
-  rejects: discard usesExceptions("# SersirProtocolVersion* = 2")
   require spread(delta(@[10.0, 90.0, 20.0], @[100.0, 80.0, 25.0])) == "5 [-10, 90]", "Paired differences"
   require spread(delta(@[100.0, 80.0, 25.0], @[101.0, 90.0, 30.0])) == "5 [1, 10]", "Layout differences"
   let row = @["sample core/flat 100 800 5000 64 0", "VmHWM: 512 kB"]
@@ -197,7 +191,7 @@ proc offline() {.raises.} =
   let root = work() / "offline"
   mkdir(root, true)
   var meta, pins, ops, checks: Fields = default(Fields)
-  for i, repo in Repos: pins[repo] = escapeJson(Baseline[i])
+  for i, repo in Repos: pins[repo] = escapeJson(repeat(char(ord('a') + i), 40))
   meta["versions"] = "{\"single\":" & objectText(pins) & "}"
   meta["nimony"] = escapeJson(Revision)
   meta["phases"] = strings(Phases)
@@ -296,25 +290,25 @@ proc variantsCheck() {.raises.} =
   require counts.row == 2 and counts.parts == 3 and counts.total == 5, "Wrong NIF constructor count"
   require counts.byType.getOrDefault("FieldSlot") == 1, "Missing unrelated constructor type"
   require counts.byType.getOrDefault("Part0") == 1 and counts.byType.getOrDefault("Part1") == 1, "Missing Part breakdown"
-  # Five §15 shapes parse, generate and match target estimator counts.
+  # Five model shapes parse, generate and match target estimator counts.
   let expected = [(1024, 0, 1024), (512, 2, 514), (256, 4, 260), (32, 10, 42), (1, 20, 21)]
   for i, label in DefaultModels:
     let spec = parseModelSpec(label)
-    let gen = generateVariantModel(spec, flattenable = true)
+    let gen = generateVariantModel(spec)
     require "type\n" in gen.code and "Row {.serde.} = object" in gen.code, "Missing Row in " & label
     if spec.partCount > 0:
       require "Part0 {.serde(flattenable).} = object" in gen.code, "Missing flattenable Part0 in " & label
     let est = estimateMixed(spec.rootCases, spec.partCount)
     require (est.row, est.parts, est.total) == expected[i] and not est.exceeds, "Target mismatch: " & label
-  # Regression (#11): 0+0 must generate a valid type section with Row.
+  # 0+0 must generate a valid type section with Row.
   let zeroSpec = parseModelSpec("0+0")
-  let zeroGen = generateVariantModel(zeroSpec, flattenable = true)
+  let zeroGen = generateVariantModel(zeroSpec)
   require "type\n  Row {.serde.} = object\n    id*: int\n" in zeroGen.code, "Invalid 0+0 generated model"
   let zeroEst = estimateMixed(0, 0)
   require (zeroEst.row, zeroEst.parts, zeroEst.total) == (1, 0, 1) and not zeroEst.exceeds, "Target mismatch: 0+0"
-  # A84: saturation without overflow vs linear independent children.
+  # Check saturation without overflow vs linear independent children.
   let huge = estimateMixed(100, 0)
-  require huge.saturated and huge.exceeds and huge.row == DefaultConstructorLimit + 1, "Missing A84 saturation"
+  require huge.saturated and huge.exceeds and huge.row == DefaultConstructorLimit + 1, "Missing saturation"
   let split = estimateMixed(0, 100)
   require not split.saturated and not split.exceeds and split.row == 1 and split.parts == 200 and split.total == 201,
     "Independent children must not multiply"

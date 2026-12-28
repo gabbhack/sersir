@@ -8,7 +8,7 @@
   {% set name = "JSON" %}
   {% set subtitle = "Text documents for Nimony" %}
   {% set chapters = [
-    ["01", "Read and write a record", "json/#read-and-write-a-record"],
+    ["01", "Read an order", "json/#read-an-order"],
     ["02", "Nested models", "json/models/"],
     ["03", "Recipes", "json/recipes/"],
     ["04", "Streams and limits", "json/architecture/"],
@@ -19,7 +19,7 @@
   {% set name = "MessagePack" %}
   {% set subtitle = "Binary maps for Nimony" %}
   {% set chapters = [
-    ["01", "Read and write a record", "msgpack/#read-and-write-a-record"],
+    ["01", "Track a shipment", "msgpack/#track-a-shipment"],
     ["02", "Map representations", "msgpack/#choose-a-map-representation"],
     ["03", "Recipes", "msgpack/recipes/"],
     ["04", "Wire contract", "msgpack/wire/"],
@@ -30,11 +30,11 @@
   {% set name = "Postcard" %}
   {% set subtitle = "Positional records for Nimony" %}
   {% set chapters = [
-    ["01", "Read and write a record", "postcard/#read-and-write-a-record"],
+    ["01", "Set the fan speed", "postcard/#set-the-fan-speed"],
     ["02", "Schema compatibility", "postcard/#schema-compatibility"],
     ["03", "Wire format", "postcard/#wire-format"],
     ["04", "Borrowing and buffers", "postcard/#borrow-payloads-and-reuse-output"],
-    ["05", "Decode limits", "postcard/#decode-limits"],
+    ["05", "Limit device messages", "postcard/#limit-device-messages"],
     ["A", "API reference", "api/sersir_postcard.html"]
   ] %}
 {% else %}
@@ -44,10 +44,11 @@
   {% set subtitle = "Serialization for Nimony" %}
   {% set chapters = [
     ["01", "Getting started", "guide/start/"],
-    ["02", "Models and fields", "guide/models/"],
-    ["03", "Write a codec", "guide/codecs/"],
-    ["04", "Error handling", "guide/limits/"],
-    ["05", "Write a format adapter", "guide/adapters/"],
+    ["02", "Architecture", "guide/architecture/"],
+    ["03", "Models and fields", "guide/models/"],
+    ["04", "Write a codec", "guide/codecs/"],
+    ["05", "Error handling", "guide/limits/"],
+    ["06", "Write a format adapter", "guide/adapters/"],
     ["A", "API reference", "reference/"]
   ] %}
 {% endif %}
@@ -60,16 +61,17 @@
   <script src="{{ base_url }}/paper.js"></script>
   {% if cover %}
     <section class="cover {{ volume }}" id="cover" aria-label="{{ name }} handbook">
-      <picture class="plate">
-        {% if not home %}
-          <source media="(prefers-reduced-motion: no-preference)" srcset="{{ base_url }}/guide/logo.svg#read">
+      <div class="plate">
+        {% if home %}
+          <img width="650" height="650" src="{{ base_url }}/{{ volume }}/logo.svg" alt="Punched paper tape folded into an S">
+        {% else %}
+          {% include "tape.html" %}
         {% endif %}
-        <img width="650" height="650" src="{{ base_url }}/{{ volume }}/logo.svg" alt="Punched paper tape folded into an S">
-      </picture>
+      </div>
       <div class="title-page">
         <div class="folio">
           <a href="{{ base_url }}/#contents">{{ 'Sersir' if home else 'User guide' }}</a>
-          <a href="{{ base_url }}/guide/release/">1.0.0-rc.1</a>
+          <a href="{{ repo }}/blob/main/CHANGELOG.md">1.0.0-rc.1</a>
           <button type="button" class="tone" aria-label="Switch color theme"></button>
         </div>
         <div class="mast">
@@ -78,7 +80,7 @@
         </div>
         <div class="opening md-typeset" data-md-component="content">
           {{ excerpt[1] | safe }}
-          <a class="begin" href="{{ '#read-and-write-a-record' if home else 'guide/start/' }}">Install and run <span aria-hidden="true">→</span></a>
+          <a class="begin" href="{{ base_url }}/guide/start/{% if home %}#install{% endif %}">Install and run <span aria-hidden="true">→</span></a>
         </div>
         <nav class="volumes" aria-label="Other volumes">
           {% for label, target in series if target != home %}

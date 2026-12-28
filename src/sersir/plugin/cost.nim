@@ -1,4 +1,4 @@
-## Saturating constructor-cost estimator for variant records (S11 / A84).
+## Saturating constructor-cost estimator for variant records.
 ## Computes exact counts below the budget and saturates without integer overflow.
 
 const DefaultConstructorLimit* = 4096

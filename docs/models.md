@@ -115,8 +115,7 @@ Output: `app.zip`
   An internal tag reserves its key across aliases and flattened fields.
   Duplicate styled constructor names fail at compile time.
 - **[Untagged sums](annotations.md#untagged)** need distinct field names.
-  Shared fields cannot select a branch. One empty branch can be a fallback.
-  A malformed known field fails in its own branch.
+  Once a field selects a branch, a malformed value fails in that branch.
 - **Paths follow the representation.** An invalid artifact is at
   `/ready/artifact`, `/artifact` or `/data/artifact`. The tag is at `/state`.
 
@@ -232,10 +231,9 @@ Output: `{"login":"octocat"}`
   just the outer type and their adapter alongside `sersir`. Export
   [hooks and referenced types](annotations.md#hooks-and-explicit-codecs)
   from the model module.
-- Put one grouped marker first among custom type pragmas on the original
-  declaration. Nimony 0.6.5 can drop later custom pragmas. An alias reuses
-  its target's schema. For a foreign type or a specialization such as
-  `Box[int]`, use a local nominal wrapper or an explicit codec.
+- Use the [original type declaration](annotations.md#paired-and-directional-declarations).
+  An alias reuses its target's schema. For a foreign type or a specialization
+  such as `Box[int]`, use a local nominal wrapper or an explicit codec.
 - Each private field exposed through a public model needs `skipPrivate`
   on its declaring type, `skipped` on the field or `included` to keep it.
   `included` keeps the field private to callers. It applies only to

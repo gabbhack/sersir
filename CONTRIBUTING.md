@@ -1,7 +1,7 @@
 # Contributing to Sersir
 
-Keep changes within the [compatibility contract](docs/release.md) and
-[Protocol 4 boundary](docs/design.md#compatibility-boundary). Cover regressions
+Preserve the [Protocol 4 contract](docs/design.md#compatibility-boundary).
+Cover regressions
 in `tests/t*.nim` or the diagnostic checks in [tests/check.sh](tests/check.sh).
 
 ## Guard invariants with the compiler
@@ -51,26 +51,24 @@ For the facade alone, run `nimony doc --path:src --outdir:nimcache/api src/sersi
 without adding dependencies to `import sersir`. Open
 `nimcache/docs/sersir.html` or `nimcache/docs/theindex.html`. Generated
 files stay out of Git. The index includes dependencies and internal helpers.
-Only [documented entry points](docs/release.md) are public contracts.
+The [API directory](site/reference.md.in) lists the public entry points.
 
-For all four libraries, pass the sibling adapters to `tools/ci.sh docs`.
-To preview the complete [documentation site](site/README.md), use
-`tools/ci.sh site` with the same arguments. Maintain guides and `llms.txt` in
-the package they describe. Put standalone client programs under `examples/`
-and link them from `examples/README.md`. They run without the test fixtures.
+The [site guide](site/README.md) covers the four-library build,
+the example index and `llms.txt`. Keep standalone client programs
+independent of test fixtures.
 
 Each fenced `nim` or `nimony` example in Markdown, a `site/*.md.in` template
-or a `src/` doc comment
-runs as an independent program on C and native. Place a single-line expected
-result after the fence as `` Output: `text` ``. Examples with
-`import sersir, sersir_json` run in the integration suite.
+or a `src/` doc comment runs as an independent program on C and native. Place a single-line expected
+result after the fence as `` Output: `text` ``. JSON and MessagePack examples run in the integration suite. In the
+[adapter guide](docs/adapters.md), the `nimrod` fragments form `words.nim`.
+The example runner compares the fragments with the download, joins them
+in order and runs both clients against that module.
 
 ## Verification
 
 Run from the core root on Linux x86-64 in Bash. Use Nimony `e5cbbd77`
 (`NIMONY` names the executable) and Nim 2.4.4 `nimpretty`, or install both
-with `source tools/nimony.sh pinned`. Test **C and native only**;
-[LLVM is suspended](internals/compiler.md#backend-support).
+with `source tools/nimony.sh pinned`. Test the [C and native backends](docs/compiler.md#backend-support).
 
 ```bash
 tools/ci.sh docs              # HTML API reference in nimcache/docs/
@@ -82,9 +80,9 @@ tools/ci.sh bench             # manual release benchmarks, no adapters required
 
 With sibling adapters at the [CI revisions](.github/workflows/ci.yml), run
 `tools/ci.sh integration ../sersir_json ../sersir_msgpack ../sersir_postcard`.
-This adds the JSON examples, cross-format fixtures, each adapter suite and
+This adds the JSON and MessagePack examples, cross-format fixtures, each adapter suite and
 MessagePack interoperability. Omit the last argument to test just the two
-named formats. For one adapter use `tools/ci.sh test ../sersir_json`. See [release verification](#release-verification).
+named formats. For an individual package, [test one adapter](#test-one-adapter).
 
 For a release, repeat the same commands under each memory manager.
 A temporary launcher keeps the flags local and passes the same selection
@@ -107,8 +105,23 @@ to the core, adapters and executable examples.
 ```
 
 Use an absolute path for `NIMONY` if it is outside `PATH`. Run benchmarks
-manually on an idle host; GitHub Actions workers do not provide consistent
-CPU performance. Counted builds select their own allocator instrumentation.
+manually on an idle host. CPU performance varies on GitHub Actions workers. Counted builds select their own allocator instrumentation.
+
+## Test one adapter
+
+Check out the Sersir revision in the adapter's `.nimble` manifest beside
+that adapter. Set up [the same tools as the core](#verification). From
+the adapter root, run the common suite with the pinned core.
+
+```bash
+export SERSIR="$(cd ../sersir && pwd)"
+"$SERSIR/tools/ci.sh" test .
+```
+
+Cover behavior changes with a regression test. The suite checks formatting,
+debug and release builds, rejected programs, [executable examples](#document-the-api)
+and benchmark compilation. For local measurements, run
+`"$SERSIR/tools/ci.sh" bench .` on an idle host.
 
 ## Release verification
 
@@ -116,7 +129,7 @@ Run `tools/ci.sh test`, `tools/ci.sh docs`, `tools/ci.sh integration`,
 `tools/ci.sh candidate`, and `tools/ci.sh pnak` on the exact candidate SHAs
 before tagging. Check [tpublic](tests/tpublic.nim), [tcontract](tests/tcontract.nim),
 [tprotocol4](tests/tprotocol4.nim), and the [three-format tests](tests/integration/positional/reading.nim).
-Review [compiler exceptions](internals/compiler.md) before changing the Nimony pin.
+Review [compiler constraints](internals/compiler.md) before changing the Nimony pin.
 
 Keep the tested commits reachable when merging coordinated changes. A squash
 or rebase can leave both the CI checkouts and Pnak installs pointing at
@@ -147,25 +160,8 @@ together and include the [changelog](CHANGELOG.md) in the release notes.
 
 CI checks pinned revisions on pull requests and pushes to `main`. Daily and
 manual workflows test the development compiler. Run [benchmarks](bench/compile/README.md)
-locally, not on GitHub workers. Only the exact compiler build is cached. The
+on an idle local machine. Keep raw runs and generated files under the ignored
+`bench/compile/out/` directory. Only the exact compiler build is cached. The
 [integration job](.github/workflows/ci.yml) checks out public adapters
 with read-only permissions. It needs no repository secret and does not
 persist credentials. Never use `pull_request_target` for these tests.
-
-## Research artifacts
-
-- **Benchmarks:** commit runners, deterministic fixtures and checks. Write
-  [new runs](bench/compile/README.md#compare-revisions) under ignored
-  `bench/compile/out/`. Keep CSVs, machine metadata, profiles, logs and
-  generated code out of Git. Report the conclusion, commands, full revisions,
-  flags, sample counts, medians and spread in the PR. For review or replay,
-  archive the raw run and tool versions externally; link it with a checksum.
-- **Experiments:** use a separate branch or worktree. Keep patch files,
-  scratch programs and discarded implementations outside the checkout.
-  Keep compiler and [generator notes](internals/generator.md) in `internals/`.
-  Document the public contract in [docs/design.md](docs/design.md).
-- **Compiler investigations:** reduce the case outside the checkout. Record
-  the compiler revision, command, expected and actual behavior upstream.
-  Link the issue and test the Sersir behavior here. Keep a standalone probe
-  only when it explains a current workaround that a library test cannot
-  show. Document how to run it and what to recheck on a compiler update.

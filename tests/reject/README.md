@@ -30,12 +30,12 @@ is optional and cannot satisfy `expect`.
 ## Running
 
 ```sh
-# Full suite (runs A40 runner self-tests first, then all schema/ and nimony/ cases):
+# Run the self-tests and every schema and compiler rejection case.
 nimony c -r tests/reject/runner.nim
 
-# Only the A40 negative meta-checks (proves wrong expected diagnostics fail the runner):
+# Check that incorrect expected diagnostics fail the runner.
 nimony c -o:/tmp/reject_runner tests/reject/runner.nim && /tmp/reject_runner --self-test
 
-# Single case:
+# Run one case.
 nimony c -o:/tmp/reject_runner tests/reject/runner.nim && /tmp/reject_runner --no-self-test tests/reject/schema/pairSkipSerializeIf.nim
 ```
