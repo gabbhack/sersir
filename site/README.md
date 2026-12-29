@@ -99,7 +99,10 @@ Run loads the verified program. Edit `1500` to `2000`, then choose
 **Compile and check** to download the compiler and test the new output.
 Reset returns to the prepared program.
 
-The preview uses a local mirror and a pinned script on this page only.
+Only the preview loads `nimplay.css` and the pinned script from the local
+mirror. Line numbers and highlighting leave the copied source intact.
+**Edit** shows the standard input field. If the script fails, readers
+see the original instructions and the Nimony link.
 The producer compares the Markdown fence marked `nimplay:retry-delay` with
 the highlighted HTML before preparing the program. Only build reviewed
 examples because Nim can run code during compilation. Rerun the preview

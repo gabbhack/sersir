@@ -1,0 +1,217 @@
+/* Only the local, interactive edition of the retry example loads this sheet. */
+.md-typeset .highlight.retry {
+  --edge: #ffffff20;
+  --action: #ff916a;
+  --pad: clamp(12px, 2vw, 22px);
+  --listing: #242321;
+  --quiet: #bcb8b2;
+  position: relative;
+  padding: 0;
+  background: var(--listing);
+  border: 1px solid #ffffff15;
+  border-radius: 9px;
+  box-shadow: 0 2px 6px #211b1514;
+  color-scheme: dark;
+}
+.retry-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 var(--pad);
+  min-height: 48px;
+  border-bottom: 1px solid var(--edge);
+  font: 600 14px/1.3 var(--mono);
+}
+.retry-file span { color: var(--action); font-size: 19px; letter-spacing: -.13em; }
+.retry-file small {
+  opacity: 1;
+  padding-left: 12px;
+  border-left: 1px solid #ffffff38;
+  color: var(--quiet);
+  font: 13px/1.2 var(--sans);
+}
+.retry nim-play { display: block; }
+.retry:not(:has(nim-play-controls)) .retry-file,
+.retry:has(pre[hidden]) small, .retry pre[hidden], .nimplay-hint,
+.retry:has(nim-play-controls) + p + .retry-fallback { display: none; }
+.md-typeset .retry pre > code {
+  white-space: normal;
+  padding: 16px 0;
+  background: #1c1b19;
+  counter-reset: row;
+  font: 15px/1.65 var(--mono);
+}
+.retry-line {
+  display: block;
+  white-space: pre-wrap;
+  padding: 0 var(--pad) 0 4em;
+  min-height: 1lh;
+  counter-increment: row;
+}
+.retry-line::before {
+  float: left;
+  margin-left: -3.1em;
+  width: 1.8em;
+  text-align: right;
+  font-size: .88em;
+  line-height: 1.88;
+  color: #99958e;
+  content: counter(row) / "";
+  user-select: none;
+}
+.focus-line { box-shadow: inset 3px 0 var(--action); background: #ff956414; }
+.focus-line .mi { color: #ffbe98; font-weight: bold; }
+.retry:has(nim-play-controls) + .nimplay-hint {
+  display: block;
+  font-size: .93em;
+}
+.nimplay-hint strong {
+  margin-right: .55em;
+  font: 700 12px/1.3 var(--sans);
+  text-transform: uppercase;
+  letter-spacing: .09em;
+  color: var(--accent);
+}
+
+/* This example does not read stdin. Show the input and download estimate for edits. */
+nim-play-controls { display: flow-root; font: 14px/1.5 var(--sans); }
+.retry pre:not([hidden]) + nim-play-controls::part(input-label),
+.retry pre:not([hidden]) + nim-play-controls::part(version) { display: none; }
+nim-play-controls::part(input-label), nim-play-controls::part(version) {
+  display: block;
+  padding: 10px var(--pad);
+  color: var(--quiet);
+}
+nim-play-controls::part(source), nim-play-controls::part(stdin),
+nim-play-controls::part(stdout), nim-play-controls::part(stderr), nim-play-controls::part(sample) {
+  box-sizing: border-box;
+  width: 100%;
+  color: inherit;
+  font: 15px/1.6 var(--mono);
+  background: #1c1b19;
+  border: 0;
+  border-radius: 0;
+  padding: 12px var(--pad);
+  vertical-align: top;
+  field-sizing: content;
+  resize: vertical;
+  max-height: 28rem;
+}
+nim-play-controls::part(stdin) { margin-top: 6px; min-height: 3em; border: 1px solid var(--edge); }
+nim-play-controls::part(source):focus, nim-play-controls::part(stdin):focus {
+  outline: 1px solid var(--action);
+  outline-offset: -1px;
+}
+nim-play-controls::part(actions) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 12px var(--pad) 6px;
+  border-top: 1px solid var(--edge);
+}
+nim-play-controls::part(run), nim-play-controls::part(stop), nim-play-controls::part(check),
+nim-play-controls::part(edit), nim-play-controls::part(reset), nim-play-controls::part(copy),
+nim-play-controls::part(open), nim-play-controls::part(location) {
+  cursor: pointer;
+  background: none;
+  border: none;
+  border-radius: 5px;
+  color: #e6e2db;
+  padding: 0 11px;
+  min-height: 36px;
+  font: 500 14px/1.3 var(--sans);
+}
+nim-play-controls::part(run), nim-play-controls::part(stop) {
+  background: var(--action);
+  color: #221710;
+  padding-inline: 17px;
+  font-weight: bold;
+}
+nim-play-controls::part(run)::before, nim-play-controls::part(stop)::before {
+  content: "";
+  display: inline-block;
+  margin-right: .6em;
+  width: .72em;
+  height: .78em;
+  background: currentColor;
+}
+nim-play-controls::part(run)::before { clip-path: polygon(0 0, 100% 50%, 0 100%); }
+nim-play-controls::part(check) { background: #ffffff12; }
+nim-play-controls::part(check)::before {
+  content: "";
+  display: inline-block;
+  vertical-align: 3px;
+  width: .68em;
+  height: .32em;
+  margin-right: .55em;
+  border: solid currentColor;
+  border-width: 0 0 1.5px 1.5px;
+  transform: rotate(-45deg);
+}
+nim-play-controls::part(open) { margin-left: auto; }
+nim-play-controls::part(open)::after { content: " ↗" / ""; color: var(--action); }
+nim-play-controls::part(copy) { position: absolute; top: 6px; right: 12px; color: var(--quiet); }
+nim-play-controls::part(copy)::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 10px;
+  vertical-align: -2px;
+  margin-right: 8px;
+  border: 1px solid;
+  border-radius: 2px;
+  box-shadow: -3px -3px var(--listing), -3px -3px 0 1px currentColor;
+}
+nim-play-controls::part(run):hover, nim-play-controls::part(stop):hover { background: #ffae8b; }
+nim-play-controls::part(check):hover, nim-play-controls::part(open):hover,
+nim-play-controls::part(edit):hover, nim-play-controls::part(copy):hover,
+nim-play-controls::part(reset):hover { background: #ffffff1f; }
+nim-play-controls::part(disclosure) {
+  display: block;
+  padding: 3px var(--pad) 12px;
+  color: var(--quiet);
+  font: 12px/1.5 var(--sans);
+}
+nim-play-controls::part(status), nim-play-controls::part(notice) {
+  padding: 0 var(--pad);
+  font-size: 13px;
+  line-height: 2.8;
+  color: #d7d2ca;
+}
+nim-play-controls::part(status) {
+  float: left;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding-left: calc(var(--pad) + 15px);
+  background: radial-gradient(circle, var(--action) 3px, transparent 4px) var(--pad) center / 8px 8px no-repeat;
+}
+nim-play-controls::part(output) {
+  padding: 0 var(--pad) 14px;
+  background: #151513;
+  border-top: 1px solid var(--edge);
+  border-radius: 0 0 8px 8px;
+}
+nim-play-controls::part(timing) { float: right; color: var(--quiet); font: 12px/3 var(--mono); }
+nim-play-controls::part(diagnostics) { clear: both; }
+nim-play-controls::part(stdout), nim-play-controls::part(stderr), nim-play-controls::part(sample) {
+  padding: 0;
+  background: none;
+  resize: none;
+  color: #b6e4bf;
+}
+.retry pre:not([hidden]) + nim-play-controls::part(stdout) { height: 1lh; }
+nim-play-controls::part(stderr), nim-play-controls::part(diagnostic) { color: #ffad95; }
+nim-play-controls::part(location) { color: #ffb585; padding: 0; text-decoration: underline; }
+nim-play-controls::part(verdict) { display: none; }
+nim-play-controls::part(sample) { color: var(--quiet); font-size: 13px; margin-top: 4px; }
+@media (max-width: 700px) {
+  .md-typeset .retry pre > code, nim-play-controls::part(source) { font-size: 13px; }
+  .retry-line { padding-left: var(--pad); }
+  .retry-line::before { display: none; }
+  nim-play-controls::part(actions) { gap: 5px; }
+  nim-play-controls::part(run), nim-play-controls::part(stop) { padding-inline: 12px; }
+  nim-play-controls::part(check), nim-play-controls::part(open) { padding-inline: 7px; }
+  nim-play-controls::part(open) { margin-left: 0; }
+  .retry:has(pre[hidden]) nim-play-controls::part(timing) { float: none; clear: both; line-height: 1.7; }
+}

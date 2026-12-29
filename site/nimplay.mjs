@@ -28,25 +28,34 @@ const marked = (text) => {
 };
 const source = marked(read(join(site, 'guide/conversions.md'))).match(/^```nim\n([\s\S]+?\n)```/);
 const html = read(join(site, article));
-const listing = marked(html).match(/^<div class="highlight"><pre>([\s\S]*?)<\/pre><\/div>/);
-if (!source || !listing) throw Error('Missing retry delay source or highlighted code.');
+const section = marked(html);
+const listing = section.match(/^<div class="highlight"><pre>(?:<span><\/span>)?<code>([\s\S]*?)<\/code><\/pre><\/div>/);
+const end = '<!-- /nimplay:retry-delay -->';
+if (!source || !listing || section.split(end).length !== 2) throw Error('Missing retry delay example.');
 
-// The theme otherwise puts its own copy button inside the source. Keep all other fences intact.
-const block = `<div class="highlight no-copy"><nim-play version="2.4.4" editable>
-<pre data-nim-example="retry-delay">${listing[1]}</pre>
+// Keep line numbers out of the source used by Copy, Edit and the producer.
+const version = '2.4.4';
+const rows = listing[1].replace(/^(.*)\n/gm, (_, line) =>
+  `<span class="retry-line${line.includes('>1500<') ? ' focus-line' : ''}">${line}</span>\n`,
+);
+const block = `<div class="highlight no-copy retry">
+<div class="retry-file"><span aria-hidden="true">&gt;_</span> main.nim <small>Nim ${version}</small></div>
+<nim-play version="${version}" editable>
+<pre data-nim-example="retry-delay"><code>${rows}</code></pre>
 <template data-expected>Retry-After: 2&#10;</template>
 </nim-play></div>
-<p class="nimplay-hint">Use <strong>Edit</strong> to try <code>2000</code> ms,
-then choose <strong>Compile and check</strong>.</p>`;
-const page = html.replace(listing[0], () => block);
+<p class="nimplay-hint"><strong>Try it</strong> Choose <b>Edit</b>, change <code>1500</code> to <code>2000</code>,
+then select <b>Compile and check</b>.</p>
+<div class="retry-fallback">`;
+const page = html.replace(listing[0], () => block).replace(end, '</div>');
 const work = mkdtempSync(resolve(site, '../nimplay-'));
 try {
   writeFileSync(join(work, 'index.html'), page);
-  writeFileSync(join(work, 'retry.nim'), source[1]);
+  writeFileSync(join(work, 'main.nim'), source[1]);
   const manifest = join(work, 'manifest.json');
   writeFileSync(
     manifest,
-    JSON.stringify([{ id: 'retry-delay', source: 'retry.nim', html: 'index.html', nimVersion: '2.4.4' }]),
+    JSON.stringify([{ id: 'retry-delay', source: 'main.nim', html: 'index.html', nimVersion: version }]),
   );
   const programs = join(work, 'programs');
   execFileSync(process.execPath, ['tools/precompile.mjs', manifest, programs], {
@@ -63,11 +72,12 @@ try {
 
   const staged = join(work, 'sersir');
   cpSync(site, staged, { recursive: true });
+  cpSync(join(import.meta.dirname, 'nimplay.css'), join(staged, 'nimplay.css'));
   symlinkSync(join(nimplay, 'build/sdk-site'), join(staged, 'mirror'), 'dir');
   renameSync(programs, join(staged, 'programs'));
   writeFileSync(
     join(staged, article),
-    page.replace('</head>', () => tag + '\n</head>'),
+    page.replace('</head>', () => '<link rel="stylesheet" href="../../nimplay.css">\n' + tag + '\n</head>'),
   );
 
   const previous = join(work, 'previous');

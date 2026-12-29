@@ -104,6 +104,8 @@ Output: `Expected whole seconds`
 Try the conversion in NimPlay without installing Sersir. Change
 `delayMs` to `2000` and run the program again. You should see `Retry-After: 2`.
 
+<!-- /nimplay:retry-delay -->
+
 The retry policy uses the same checks in `toWire`, where Sersir adds
 the field path to errors.
 
