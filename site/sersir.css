@@ -375,6 +375,45 @@ body, body.api {
 .colophon { width: 100%; color: var(--quiet); font: 15px/1.45 var(--serif); }
 .colophon a:last-child { margin-left: auto; }
 
+.md-typeset nim-play, .md-typeset nim-play-controls { display: block; }
+.md-typeset nim-play > pre[hidden] { display: none; }
+.nimplay-hint { display: none; }
+.highlight:has(nim-play-controls) + .nimplay-hint { display: block; }
+nim-play-controls {
+  color-scheme: dark;
+  border-top: 1px solid var(--quiet);
+  margin-top: .9em;
+  padding-top: .8em;
+  font: 15px/1.5 var(--sans);
+}
+nim-play-controls::part(actions) { display: flex; flex-wrap: wrap; gap: .45em; margin: .35em 0 .6em; }
+nim-play-controls::part(run), nim-play-controls::part(check), nim-play-controls::part(stop),
+nim-play-controls::part(edit), nim-play-controls::part(reset), nim-play-controls::part(copy),
+nim-play-controls::part(open) {
+  padding: .55em .75em;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--quiet);
+  font: 600 14px/1.35 var(--sans);
+  cursor: pointer;
+}
+nim-play-controls::part(run), nim-play-controls::part(stop) {
+  background: var(--ink);
+  color: var(--listing);
+  border-color: var(--ink);
+}
+nim-play-controls::part(source), nim-play-controls::part(stdin),
+nim-play-controls::part(stdout), nim-play-controls::part(stderr), nim-play-controls::part(sample) {
+  box-sizing: border-box;
+  width: 100%;
+  padding: .4em .6em;
+  background: #0003;
+  color: var(--ink);
+  border: 1px solid var(--quiet);
+  font: 14px/1.5 var(--mono);
+}
+nim-play-controls::part(disclosure) { color: var(--quiet); }
+
 .md-typeset a[href^="https://nimplay.eu.org/#"] {
   display: inline-block;
   padding: .52em 1em;

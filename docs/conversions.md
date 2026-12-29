@@ -82,8 +82,11 @@ The scheduler uses milliseconds. A numeric `Retry-After` header needs
 whole seconds. Check the conversion before sending a response so that
 1500 ms never turns into a one-second wait.
 
+<!-- nimplay:retry-delay -->
+
 ```nim
-import std/syncio
+when defined(nimony):
+  import std/syncio
 
 let delayMs = 1500
 if delayMs < 0 or delayMs > 86_400_000:
@@ -96,10 +99,11 @@ else:
 
 Output: `Expected whole seconds`
 
-[Run in Playground](https://nimplay.eu.org/#b=aW1wb3J0IHN0ZC9zeW5jaW8KCmxldCBkZWxheU1zID0gMTUwMAppZiBkZWxheU1zIDwgMCBvciBkZWxheU1zID4gODZfNDAwXzAwMDoKICBlY2hvICJSZXRyeSB3aXRoaW4gb25lIGRheSIKZWxpZiBkZWxheU1zIG1vZCAxMDAwICE9IDA6CiAgZWNobyAiRXhwZWN0ZWQgd2hvbGUgc2Vjb25kcyIKZWxzZToKICBlY2hvICJSZXRyeS1BZnRlcjogIiwgZGVsYXlNcyBkaXYgMTAwMAo&v=nimony-0.6.5)
+[Run in Playground](https://nimplay.eu.org/#b=d2hlbiBkZWZpbmVkKG5pbW9ueSk6CiAgaW1wb3J0IHN0ZC9zeW5jaW8KCmxldCBkZWxheU1zID0gMTUwMAppZiBkZWxheU1zIDwgMCBvciBkZWxheU1zID4gODZfNDAwXzAwMDoKICBlY2hvICJSZXRyeSB3aXRoaW4gb25lIGRheSIKZWxpZiBkZWxheU1zIG1vZCAxMDAwICE9IDA6CiAgZWNobyAiRXhwZWN0ZWQgd2hvbGUgc2Vjb25kcyIKZWxzZToKICBlY2hvICJSZXRyeS1BZnRlcjogIiwgZGVsYXlNcyBkaXYgMTAwMAo&v=nimony-0.6.5)
 
-Change `delayMs` to `2000` and press **Run** to get `Retry-After: 2`.
-You can test the conversion in NimPlay without installing Sersir.
+Try the conversion in NimPlay without installing Sersir. Change
+`delayMs` to `2000` and run the program again. You should see `Retry-After: 2`.
+
 The retry policy uses the same checks in `toWire`, where Sersir adds
 the field path to errors.
 
