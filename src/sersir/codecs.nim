@@ -6,7 +6,6 @@ import std/opt
 import sersir/[protocol, numbers]
 from sersir/fields import ssForwarder
 export numbers
-export ssForwarder
 
 proc serialize*[S: Serializer](s: var S; x: bool) {.raises: SerdeFailure.} =
   ## Write a boolean using the adapter's native representation.
