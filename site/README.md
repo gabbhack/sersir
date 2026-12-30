@@ -69,3 +69,42 @@ Only that job has Pages and OIDC write permissions. A change to an adapter
 reaches the site when the core updates its [release pins](../CONTRIBUTING.md#release-verification).
 See [GitHub's Pages workflow guide](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)
 for environment and deployment settings.
+
+## Preview the retry delay in NimPlay
+
+The [retry delay](../docs/conversions.md#check-a-retry-delay) is a standalone
+program. The handbook checks it with Nimony. The optional preview runs the
+same source with Nim 2.4.4 in the browser. Sersir examples that require
+Nimony plugins stay static. The ordinary **Run in Playground** link opens
+the original code with Nimony 0.6.5 even when the embed cannot load.
+
+Build the handbook first. Use a trusted local checkout of
+[NimPlay with Embed support](https://github.com/gabbhack/nimplay/pull/61)
+with Node 24.20+, Chromium, the installed dependencies and a built editor
+containing Nim 2.4.4. Follow the [Embed guide](https://github.com/gabbhack/nimplay/blob/9de021d840841b145aaae971c90e72e7f634fb49/EMBED.md).
+From the Sersir root, set the path and run
+
+```bash
+nimplay=$(realpath ../nimplay)
+(cd "$nimplay" && npm run build:sdk -- --version 1.0.0 \
+  --public-base https://static.example.org/nimplay/ \
+  --playground-base https://nimplay.eu.org/)
+node site/nimplay.mjs "$nimplay"
+NODE_PATH="$nimplay/node_modules" node --test site/nimplay.test.cjs
+python3 -m http.server 8080 --bind 127.0.0.1 --directory nimcache/preview
+```
+
+Open [Check a retry delay](http://127.0.0.1:8080/sersir/guide/conversions/#check-a-retry-delay).
+Run loads the verified program. Edit `1500` to `2000`, then choose
+**Compile and check** to download the compiler and test the new output.
+Reset returns to the prepared program.
+
+Only the preview loads `nimplay.css` and the pinned script from the local
+mirror. Line numbers and highlighting leave the copied source intact.
+**Edit** shows the standard input field. If the script fails, readers
+see the original instructions and the Nimony link.
+The producer compares the Markdown fence marked `nimplay:retry-delay` with
+the highlighted HTML before preparing the program. Only build reviewed
+examples because Nim can run code during compilation. Rerun the preview
+after rebuilding the handbook or SDK. Keep `nimcache/preview` local. The
+Pages artifact in `nimcache/site` contains no preview scripts or programs.
