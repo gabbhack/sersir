@@ -91,18 +91,16 @@ proc generateEnumRead(dest: var NifBuilder; members: seq[EnumMember]; name, targ
         dest.withTree StmtsS, info:
           dest.emitReject(anchor, "unknown enum value", info)
 
-proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
-  let op = pluginName(input)
-  if op notin ["ssEnumWrite", "ssEnumRead"]: bad(input, "unknown enum operation")
+proc expandEnum*(input, defs: NifCursor; writing: bool): NifBuilder {.raises: SchemaError.} =
+  ## Expand the default enum operation once both types are concrete.
   var arg = callArgs(input)
-  # Defer until both adapter and enum type are concrete.
   let inst = if arg.typeKind == TupleT: arg.firstChild else: arg
-  if inst.kind == Symbol:
-    let ad = findDecl(defs, inst.symId)
-    if not ad.hasMore: return needTypes(inst.symId)
-    if isTypevarDecl(ad): return deferExpansion()
   skip arg
   var typ = if arg.typeKind == TupleT: arg.firstChild else: arg
+  if inst.kind == Symbol:
+    let ad = findDecl(defs, inst.symId)
+    if not ad.hasMore: return requestCodecTypes(inst.symId, typ)
+    if isTypevarDecl(ad): return deferExpansion()
   var seen: seq[SymId] = @[]
   var decl = default(TypeDecl)
   while true:
@@ -122,7 +120,7 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
   let holey = decl.body.typeKind == OnumT
   skip arg
   result = createTree()
-  if op == "ssEnumWrite":
+  if writing:
     if arg.exprKind != TupconstrX: bad(arg, "expected enum write operands")
     var item = arg.firstChild
     skip item # tuple type
@@ -139,6 +137,3 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
     skip target # tuple type
     if name.kind != Symbol or target.kind != Symbol: bad(arg, "expected enum read symbols")
     result.generateEnumRead(members, name.symId, target.symId, input.info)
-
-try: saveTree expand(loadPluginInput(), loadTypeDefinitions())
-except SchemaError as e: saveTree errorTree(e.msg, e.where)

@@ -1,7 +1,7 @@
 {.feature: "staticContracts".}
 ## Runtime operations used by generated record and variant codecs.
 import std/opt
-import sersir/[protocol, codecs, fields]
+import sersir/[protocol, fields]
 
 # Test identity in both directions because a subtype can have its own codec.
 # Pass the closed overload set through each optional layer to keep lookup local.

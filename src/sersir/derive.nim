@@ -21,7 +21,7 @@
 {.feature: "staticContracts".}
 import sersir/[core, borrow, layout]
 import sersir/plugin/markers
-from sersir/codecs import ssForwarder
+from sersir/fields import ssForwarder
 export markers except CodecSite, ssWriteBody, ssReadBody, ssReadBodyWith, ssPlanDump,
     ssCheckBinding, ssCheckConst, ssBindExpr, ssHasMarker, ssCheckViaCycle, ssCheckVia
 export core, borrow

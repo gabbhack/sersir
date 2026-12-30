@@ -52,8 +52,16 @@ body plugin. The plugin extracts the original symbols without constructing
 a runtime tuple, so reads advance the same cursor and initialize `result`
 directly.
 
-The plugin requests semantic type declarations, including specialized
-ancestors and enum selectors. Nimony 0.6.5 can drop a field pragma during
+The generator and the [standard codec plugin](../src/sersir/plugin/stdops.nim)
+request the adapter and the model or enum declaration together. Each
+`needTypes` reply starts another plugin process. Further requests follow
+the declarations to specialized ancestors and enum selectors.
+
+Keep the generator independent of `codecs`. Importing it even for a single
+pragma makes Nimony build and run the standard codec plugin again while
+compiling the generator. Both sides get `ssForwarder` from `fields`.
+
+Nimony 0.6.5 can drop a field pragma during
 specialization. Match each active field by name and location in the generic
 source, including `when`, `elif` and `else` arms. Recover only its pragmas;
 keep the concrete symbol, type and visibility. Substitute concrete arguments

@@ -2,6 +2,10 @@
 {.feature: "staticContracts".}
 import sersir/[protocol, keys]
 
+# Keep the generator's marker independent of codecs and their plugins.
+template ssForwarder*() {.pragma.}
+  ## Mark generated codecs and the standard Opt reader for cycle detection.
+
 type
   Skippable* = concept of Deserializer
     proc skipValue(d: var Self) {.raises: SerdeFailure.}

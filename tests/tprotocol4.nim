@@ -9,7 +9,7 @@ when SersirProtocolVersion != 4:
 
 # ---- A85: Independent minimal 4th adapters (no accelerator, no skipValue, no peekKind, no Map) ----
 type
-  MiniNamedWriter = object
+  MiniNamedWriter {.serialize.} = object
     entries: seq[string]
   MiniNamedReader = object
     keys: seq[string]
@@ -55,7 +55,7 @@ proc finishRead*(d: var MiniNamedReader) {.raises: SerdeFailure.} =
   if d.vpos != d.vals.len or d.kpos != d.keys.len: reject(trailingData, "trailing")
 
 type
-  MiniPosWriter = object
+  MiniPosWriter {.serialize.} = object
     vals: seq[int64]
   MiniPosReader = object
     vals: seq[int64]
@@ -108,6 +108,13 @@ proc serialize*[S: Serializer](s: var S; x: ScalarId) {.raises: SerdeFailure.} =
 
 proc deserialize*[D: Deserializer](d: var D; t: typedesc[ScalarId]): ScalarId {.raises: SerdeFailure.} =
   ScalarId(deserialize(d, int))
+
+# The adapter and model can refer to the same declaration.
+block writerAsModel:
+  var named = default(MiniNamedWriter)
+  assert must(encode(named, MiniNamedWriter(entries: @["x"]))) == @["{1", "entries:", "[1", "x", "]", "}"]
+  var pos = default(MiniPosWriter)
+  assert must(encode(pos, MiniPosWriter(vals: @[7'i64]))) == @[1'i64, 1, 7]
 
 # Minimal named 4th adapter: basic record + Table[string, int] + seq[Table[string, int]]
 block minimalNamed:

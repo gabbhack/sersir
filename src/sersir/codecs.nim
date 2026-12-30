@@ -4,10 +4,8 @@
 {.feature: "staticContracts".}
 import std/opt
 import sersir/[protocol, numbers]
+from sersir/fields import ssForwarder
 export numbers
-
-# Signature witness for generated codecs and the standard Opt reader.
-template ssForwarder*() {.pragma.}
 
 proc serialize*[S: Serializer](s: var S; x: bool) {.raises: SerdeFailure.} =
   ## Write a boolean using the adapter's native representation.
@@ -154,10 +152,10 @@ proc readByteSlice*[D: Deserializer; R](d: var D;
 # Build the enum table strictly from declared members and validate injectivity
 # across the whole enum before first operation. Never rely on `$` or parseEnum.
 template ssEnumWrite[E](inst: typed; enumType: typedesc[(E, )]; operands: (E, string))
-    {.plugin: "plugin/enumcodec".}
+    {.plugin: "plugin/stdops".}
 
 template ssEnumRead[E](inst: typed; enumType: typedesc[(E, )]; name: openArray[char]; target: (E, ))
-    {.plugin: "plugin/enumcodec".}
+    {.plugin: "plugin/stdops".}
 
 proc serialize*[S: Serializer; E: OrdinalEnum](s: var S; x: E) {.raises: SerdeFailure.} =
   ## Write the enum member using its declared string representation or exact member name.

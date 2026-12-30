@@ -1,7 +1,8 @@
-## Bind standard bookkeeping operations in the plugin's scope. Never use
-## their names (or any source-level anchor) for type-bound lookup.
+## Share one plugin build for enums and standard bookkeeping operations.
+## Bind library calls here to keep them out of type-bound lookup.
 {.feature: "staticContracts".}
-import plugins, std/[tables, opt], anchors
+import plugins, std/[tables, opt], anchors, enumcodec
+from schema import SchemaError
 
 proc nilDefault(n: NifCursor): bool =
   # HasDefault accepts T(nil) even for a non-nil ref. Check the resolved
@@ -16,12 +17,14 @@ proc nilDefault(n: NifCursor): bool =
       if nilDefault(child): return true
   result = false
 
-proc expand(input: NifCursor): NifBuilder =
+proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
+  let op = pluginName(input)
+  if op in ["ssEnumWrite", "ssEnumRead"]:
+    return expandEnum(input, defs, op == "ssEnumWrite")
   var arg = callArgs(input)
   # As in derivecodec, keep the expansion until the adapter is concrete:
   # otherwise rechecking a generic body reopens the resolved call.
   let inst = arg.firstChild
-  let defs = loadTypeDefinitions()
   if inst.kind == Symbol:
     let decl = findDecl(defs, inst.symId)
     if not decl.hasMore: return needTypes(inst.symId)
@@ -34,7 +37,7 @@ proc expand(input: NifCursor): NifBuilder =
   arg = arg.firstChild
   skip arg # tuple type
   var ops = createTree()
-  case pluginName(input)
+  case op
   of "ssCheckSlot":
     if nilDefault(arg):
       return errorTree("sersir: cannot default a non-nil reference in an array or tuple", input)
@@ -62,4 +65,5 @@ proc expand(input: NifCursor): NifBuilder =
         result.addSubtree arg
         skip arg
 
-saveTree expand(loadPluginInput())
+try: saveTree expand(loadPluginInput(), loadTypeDefinitions())
+except SchemaError as e: saveTree errorTree(e.msg, e.where)

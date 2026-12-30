@@ -1,4 +1,6 @@
 import sersir
+import std/assertions, checkcalls
+from packed import PackedWriter
 
 when declared(selfConversion) or declared(convertValue) or declared(tag) or declared(content) or declared(closed) or
     declared(emptySlot) or declared(filled) or declared(present) or declared(takeField) or
@@ -20,3 +22,12 @@ when declared(fromWire) or declared(toWire) or declared(some) or declared(isSome
 
 when declared(Result) or declared(Ok) or declared(Err):
   {.error: "unexpected result export".}
+
+type Id = distinct int
+
+proc serialize*[S: Serializer](s: var S; id: Id) {.raises: SerdeFailure.} =
+  codecs.serialize(s, "ID")
+  numbers.serialize(s, int(id))
+
+var w = default(PackedWriter)
+assert must(encode(w, Id(7))) == @[2'u8, 73, 68, 7]
