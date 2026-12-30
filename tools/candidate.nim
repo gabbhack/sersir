@@ -83,13 +83,13 @@ proc adapterProtocolOf(repo: string; err: var string): string {.raises.} =
     err = "missing boundary.nim in " & repo
     return ""
   let text = readFile(boundary)
-  const Needle = "SersirProtocolVersion != "
+  const Needle = "when SersirProtocolVersion != "
   for line in text.splitLines():
-    let pos = line.find(Needle)
-    if pos >= 0:
+    let guard = line.strip()
+    if guard.startsWith(Needle):
       var digits = ""
-      for i in pos + Needle.len ..< line.len:
-        if line[i] in {'0'..'9'}: digits.add line[i]
+      for i in Needle.len ..< guard.len:
+        if guard[i] in {'0'..'9'}: digits.add guard[i]
         else: break
       if digits.len > 0: return digits
   err = "missing SersirProtocolVersion check in " & boundary
@@ -327,6 +327,13 @@ proc cmdSelftest(core, json, mp, pc: string) {.raises.} =
   for pair in [(core, mCore), (json, mJson), (mp, mMp), (pc, mPc)]:
     let (outStr, code) = execCmdEx(shell(["git", "clone", "-q", pair[0], pair[1]]))
     if code != 0: fail("selftest clone failed: " & outStr)
+
+  let boundary = mJson / "src/sersir_json/boundary.nim"
+  let guard = readFile(boundary)
+  writeFile(boundary, "# when SersirProtocolVersion != 0:\n" & guard)
+  if adapterProtocolOf(mJson, err) != protocolVersionOf(mCore):
+    fail("selftest FAIL: a commented guard hid the active protocol check")
+  writeFile(boundary, guard)
 
   let mcSha = gitOut(mCore, ["rev-parse", "HEAD"])
   let fixture = tmp / "test.nimble"
