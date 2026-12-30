@@ -149,6 +149,13 @@ proc formatLoc(info: LineInfo): string =
 proc bad*(n: NifCursor; msg: string) {.raises: SchemaError, noreturn.} =
   raise SchemaError(msg: "sersir: " & msg, where: n.info)
 
+proc requestCodecTypes*(adapter: SymId; model: NifCursor): NifBuilder =
+  ## Request both declarations in the first round, including the target of a ref.
+  let root = if model.typeKind == RefT: model.firstChild else: model
+  if root.kind == Symbol and root.symId != adapter:
+    return needTypes([adapter, root.symId])
+  result = needTypes(adapter)
+
 proc spelling*(n: NifCursor): string {.raises: SchemaError.} =
   if n.kind in {Symbol, SymbolDef}: return n.symId.symBasename
   if n.kind == Ident: return n.identText

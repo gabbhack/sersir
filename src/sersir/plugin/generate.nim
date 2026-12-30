@@ -6,7 +6,6 @@ import std/[strutils, parseutils, algorithm, tables]
 import binding
 import schema, plan
 import markers, forwarding
-from sersir/codecs import ssForwarder
 import sersir/[layout, protocol, keys, keyplan, fields]
 
 type Code = object

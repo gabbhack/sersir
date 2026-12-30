@@ -24,6 +24,13 @@ for test in tests/t*.nim tests/compiler/tnimony.nim; do
   done
 done
 
+# Building the generator must not expand the standard codecs again.
+for reply in "$tmp"/cache/*_d/*.out.nif; do
+  [ -f "$reply" ] || continue
+  echo "Unexpected nested plugin expansion: $reply" >&2
+  exit 1
+done
+
 # Verify the verifier even when ordinary assertions are off. Do not treat
 # compiler failures, loader errors or unrelated test failures as a pass.
 catchFault() {

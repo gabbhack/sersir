@@ -10,7 +10,7 @@
 import sersir/[protocol, keyplan]
 
 const
-  EmptyNames* = default(array[0, string])
+  EmptyNames*: array[0, string] = []
   EmptyPlan* = [KeyPlanEntry(-1)]
 
 func canHint*(key: string): bool {.inline.} =

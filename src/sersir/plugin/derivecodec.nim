@@ -293,7 +293,7 @@ proc expand(input, defs: NifCursor): NifBuilder {.raises: SchemaError.} =
     let adapter = adapterType.firstChild
     if adapter.kind == Symbol:
       let ad = findDecl(defs, adapter.symId)
-      if not ad.hasMore: return needTypes(adapter.symId)
+      if not ad.hasMore: return requestCodecTypes(adapter.symId, model)
       if isTypevarDecl(ad): return deferExpansion()
   let origin = markerModule()
   let dump = op == "ssPlanDump"

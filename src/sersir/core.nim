@@ -24,7 +24,8 @@
 import sersir/[protocol, codecs]
 from sersir/fields import checkWriteMode, checkReadMode
 export protocol
-export codecs except ssForwarder
+# Excluding a re-exported ssForwarder also drops overloads on the pinned compiler.
+export serialize, deserialize, readChars, readByteSlice
 
 proc encode*[O; S: Encoder[O]; T: Serializable[S]](s: var S; value: T): O {.raises: SerdeFailure.} =
   ## Write one value and return the adapter's `finishWrite` result.
