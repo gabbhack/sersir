@@ -223,6 +223,14 @@ const DefaultDecodeLimits* = DecodeLimits()
   ## stricter defaults: start from `DefaultPostcardLimits` to retain its total
   ## item ceiling.
 
+const UntrustedDecodeLimits* = DecodeLimits(
+  maxDepth: 32, maxItems: 4096, maxTotalItems: 16_384,
+  maxStringBytes: 64 * 1024, maxBinaryBytes: 256 * 1024, maxInputBytes: 1024 * 1024)
+  ## Opt-in budgets for untrusted messages up to 1 MiB.
+  ## Allow 32 levels, 4,096 items per container and 16,384 items in total.
+  ## Each string may use 64 KiB and each binary payload 256 KiB.
+  ## Tighten these limits for your schema and cap input before buffering.
+
 func checkLimits*(limits: DecodeLimits) {.raises: SerdeFailure.} =
   ## Reject negative limits with `invalidValue`, even on empty input. Zero allows only zero.
   if limits.maxDepth < 0 or limits.maxItems < 0 or limits.maxTotalItems < 0 or

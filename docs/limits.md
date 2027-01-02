@@ -42,7 +42,13 @@ when rejecting part of a value.
 ## Bound a decode
 
 Limit the input before buffering it. Then pass `limits` to the reader.
-The limit below also covers `body`, even though the model skips that field.
+For untrusted messages, `UntrustedDecodeLimits` allows 32 open containers,
+4,096 items per container and 16,384 items in total. It caps each decoded
+string (including a key) at 64 KiB, each binary payload at 256 KiB and the
+entire input at 1 MiB. This preset is opt-in. The defaults are unchanged.
+
+Copy the preset to tighten individual limits for your schema. Here the
+string limit also covers `body`, even though the model skips that field.
 
 ```nim
 import sersir, sersir_json
@@ -51,9 +57,8 @@ import std/syncio
 type Issue {.deserialize.} = object
   number: int
 
-let policy = DecodeLimits(
-  maxDepth: 4, maxItems: 16, maxTotalItems: 32,
-  maxStringBytes: 8, maxBinaryBytes: 256, maxInputBytes: 4096)
+var policy = UntrustedDecodeLimits
+policy.maxStringBytes = 8
 
 let input = """{"number":42,"body":"Fix search"}"""
 try:
@@ -92,8 +97,8 @@ reader has seen its last element.
 
 - `DecodeLimits()` and `DefaultDecodeLimits` set depth to 128 and leave
   the other settings at `high(int)`. The three adapters cap depth at 128.
-- When reading Postcard, begin with `DefaultPostcardLimits` to keep
-  that adapter's total item budget.
+- `DefaultPostcardLimits` caps the total at 1,000,000 items.
+  `UntrustedDecodeLimits` sets a lower ceiling for all three adapters.
 - Read limits apply to ordinary input, [views and borrowed documents](ownership.md)
   and streams. Budget separately for allocations, retained input and work
   in callbacks. Writers have their own format constraints.
