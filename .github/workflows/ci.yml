@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   verify:
     name: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'latest' || 'pinned' }}
@@ -20,11 +24,14 @@ jobs:
         with:
           path: sersir
           persist-credentials: false
+      - run: git ls-files -z -- '*.sh' | xargs -0 shellcheck --
+        shell: bash
+        working-directory: sersir
       - uses: ./sersir/.github/actions/nimony
         with:
           track: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'latest' || 'pinned' }}
-      - if: github.event_name == 'pull_request' || github.event_name == 'push'
-        run: sersir/tools/ci.sh docs
+      - run: sersir/tools/ci.sh docs
+        continue-on-error: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
       - run: sersir/tools/ci.sh test sersir
 
   integration:
@@ -32,26 +39,30 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - &core
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           path: sersir
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - &json
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: gabbhack/sersir_json
           ref: a078d092300953bee1674437ea0b9eb0d660cea7
           path: sersir_json
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - &msgpack
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: gabbhack/sersir_msgpack
           ref: 06a1ab4899698eb6f956e8e0c44cb929ae04b292
           path: sersir_msgpack
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - &postcard
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: gabbhack/sersir_postcard
           ref: 588710aca3c56b0fe46c6405b8925bb2e6ba882a
@@ -71,7 +82,8 @@ jobs:
         with:
           path: sersir/nimcache/site
           retention-days: 7
-      - run: sersir/tools/ci.sh integration sersir_json sersir_msgpack sersir_postcard
+      - &integration
+        run: sersir/tools/ci.sh integration sersir_json sersir_msgpack sersir_postcard
       - name: Check release tools and coordinated pins
         env:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
@@ -93,6 +105,53 @@ jobs:
             sersir/tools/ci.sh candidate check "$manifest" "${repos[@]}" --check-manifests --check-core-ci
             sersir/tools/ci.sh pnak "${repos[@]}"
           fi
+
+  latest-integration:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - *core
+      - *json
+      - *msgpack
+      - *postcard
+      - uses: ./sersir/.github/actions/nimony
+        with:
+          track: latest
+      - *integration
+
+  memory-managers:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        mm: [atomicArc, arc, orc, yrc]
+    steps:
+      - *core
+      - *json
+      - *msgpack
+      - *postcard
+      - uses: ./sersir/.github/actions/nimony
+        with:
+          track: pinned
+      - name: Run core and integration tests
+        env:
+          SERSIR_MM: ${{ matrix.mm }}
+        run: |
+          export SERSIR_REAL_NIMONY="$NIMONY"
+          launcher=$(mktemp)
+          trap 'rm -f "$launcher"' EXIT
+          cat > "$launcher" <<'EOF'
+          #!/bin/sh
+          exec "$SERSIR_REAL_NIMONY" --mm:"$SERSIR_MM" "$@"
+          EOF
+          chmod +x "$launcher"
+          export NIMONY="$launcher"
+          sersir/tools/ci.sh test sersir
+          sersir/tools/ci.sh integration sersir_json sersir_msgpack sersir_postcard
 
   pages:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'gabbhack/sersir'

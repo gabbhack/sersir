@@ -50,8 +50,17 @@ leaves out the null closing date. The model ignores `state`.
 
 ## Install
 
-With [Nimony 0.6.5 and Pnak](docs/compiler.md) on Linux x86-64, run the
-following in an empty directory. Both adapters share the same Sersir core.
+On Linux x86-64, install the pinned Nimony 0.6.5 and Pnak from the root
+of a Sersir checkout in Bash. See the [compiler setup guide](docs/compiler.md)
+for prerequisites and cloning instructions.
+
+```bash
+source tools/nimony.sh pinned
+export PATH="${NIMONY%/*}:$PATH"
+```
+
+In the same shell, move to an empty project directory and install the two
+adapters. They share the same Sersir core.
 
 ```sh
 echo 'requires "https://github.com/gabbhack/sersir_json"' >> app.nimble
