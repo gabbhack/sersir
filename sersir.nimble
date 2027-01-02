@@ -1,4 +1,4 @@
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 author = "gabbhack"
 description = "Format-independent serialization for Nimony"
 license = "MIT"

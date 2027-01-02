@@ -49,7 +49,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: gabbhack/sersir_json
-          ref: 0b4d37e747cb409bbc8e8f661632614d66ee0600
+          ref: 866f5d1e8ac54577fdf6188a9d0e10bd56bf8004
           path: sersir_json
           fetch-depth: 0
           persist-credentials: false
@@ -57,7 +57,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: gabbhack/sersir_msgpack
-          ref: f322cae173f16e22ea4b54c6d6f0c81a7bc82b83
+          ref: 40f136475b1c51954de043edfed8decfafc95359
           path: sersir_msgpack
           fetch-depth: 0
           persist-credentials: false
@@ -65,7 +65,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: gabbhack/sersir_postcard
-          ref: 3d3675f9252db0d3e1d9f498b091188d65f7b916
+          ref: 6dfe52b3341c26299143b742424607d020640078
           path: sersir_postcard
           fetch-depth: 0
           persist-credentials: false

@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.0-rc.3
+
+This candidate keeps Protocol 4 and Nimony 0.6.5. The core API is unchanged.
+
+- The three adapters report `outOfRange` when their output buffers cannot
+  grow under a recoverable heap limit. A failed write leaves a reusable
+  destination empty.
+- JSON applies string limits to escaped keys while reading them.
+  MessagePack checks manual cursor operations. Postcard applies the
+  configured depth limit to consecutive present options.
+
 ## 1.0.0-rc.2
 
 This candidate keeps Protocol 4 and Nimony 0.6.5.
