@@ -293,14 +293,43 @@ template checkBytesReader*(read, input: untyped) =
 template checkNumbers*(write, read: untyped) =
   ## Opt in only for full-width signed, unsigned and floating-point formats.
   roundTrip(write, read, "numbers/int64", low(int64), int64)
+  roundTrip(write, read, "numbers/int64Max", high(int64), int64)
   roundTrip(write, read, "numbers/uint64", high(uint64), uint64)
   roundTrip(write, read, "numbers/float32", 1.25'f32, float32)
   roundTrip(write, read, "numbers/float64", -2.5'f64, float64)
   block:
+    let aboveInt64 = uint64(high(int64)) + 1
+    let wire = success("numbers/aboveInt64", useWrite(write, aboveInt64))
+    same("numbers/aboveInt64", read(wire, uint64), aboveInt64)
+    failure("numbers/aboveInt64", read(wire, int64), outOfRange)
     let negative = success("numbers/negative", useWrite(write, -1))
     failure("numbers/negative", read(negative, uint8), outOfRange)
     let large = success("numbers/large", useWrite(write, high(uint64)))
     failure("numbers/large", read(large, int64), outOfRange)
+    let below = success("numbers/int8", useWrite(write, -129))
+    failure("numbers/int8", read(below, int8), outOfRange)
+    let above = success("numbers/uint8", useWrite(write, 256))
+    failure("numbers/uint8", read(above, uint8), outOfRange)
+
+template checkLimits*(read, nested, text: untyped) =
+  ## Check inclusive decode budgets and rejection of negative settings.
+  ## Supply `read(input, T, limits)` and reference encodings of `[[1, 2]]`
+  ## and `"é"`. The text fixture's length must count wire bytes.
+  block:
+    let exact = DecodeLimits(maxDepth: 2, maxItems: 2, maxTotalItems: 3)
+    same("limits/nested", read(nested, seq[seq[int]], exact), @[@[1, 2]])
+    let bytes = DecodeLimits(maxStringBytes: 2, maxInputBytes: text.len)
+    same("limits/text", read(text, string, bytes), "é")
+    for invalid in [DecodeLimits(maxDepth: -1), DecodeLimits(maxItems: -1),
+        DecodeLimits(maxTotalItems: -1), DecodeLimits(maxStringBytes: -1),
+        DecodeLimits(maxBinaryBytes: -1), DecodeLimits(maxInputBytes: -1)]:
+      failure("limits/negative", read(text, string, invalid), invalidValue)
+    # Length-prefixed and streaming readers can detect excess at different paths.
+    failure("limits/depth", read(nested, seq[seq[int]], DecodeLimits(maxDepth: 1)), outOfRange, "", false)
+    failure("limits/items", read(nested, seq[seq[int]], DecodeLimits(maxItems: 1)), outOfRange, "", false)
+    failure("limits/total", read(nested, seq[seq[int]], DecodeLimits(maxTotalItems: 2)), outOfRange, "", false)
+    failure("limits/string", read(text, string, DecodeLimits(maxStringBytes: 1)), outOfRange)
+    failure("limits/input", read(text, string, DecodeLimits(maxInputBytes: text.len - 1)), outOfRange)
 
 proc peekTwice[D: KindReader](d: var D; expected: ValueKind) {.raises: SerdeFailure.} =
   let first = d.peekKind()
