@@ -1,1 +1,15 @@
 nimcache/
+
+# Editor backups and temporary files
+*~
+*.swp
+*.tmp
+*.bak
+
+# Local evidence and benchmark archives
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.tar.xz
+*.tar.zst
