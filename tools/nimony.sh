@@ -9,7 +9,7 @@ case $track in
   *) echo 'expected pinned or latest' >&2; exit 2 ;;
 esac
 [[ $revision =~ ^[a-f0-9]{40}$ ]]
-nim=nim-2.4.4
+nim="nim-2.4.4"
 home="$base/$revision"
 export PATH="$home/$nim/bin:$PATH" NIMONY="$home/nimony/bin/nimony"
 if [[ ${3:-} == resolve ]]; then

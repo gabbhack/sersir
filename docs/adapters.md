@@ -260,3 +260,60 @@ The route uses `denyUnknownFields`. To ignore unknown keys, implement
 required skip fails with `unsupportedValue`. [Bound the input and traversal](limits.md)
 before accepting untrusted data. See the [protocol signatures](design.md)
 and [conformance suite](conformance.md) for a full adapter.
+
+## Optional operation signatures
+
+Replace `Writer` and `Reader` with your adapter types. Export each operation
+beside its type. The compiler selects these overloads at specialization time.
+An implementation can declare a narrower effect than `raises: SerdeFailure`.
+
+### Fields and lookahead
+
+```text
+proc writeStaticField*(s: var Writer; index: RecordPosition;
+    key: static[string]) {.raises: SerdeFailure.}
+proc nextMatchedField*(d: var Reader; index: RecordPosition;
+    names: openArray[string]; expected: SpellingHint; plan: openArray[KeyPlanEntry];
+    canSkip: bool): MatchedField {.raises: SerdeFailure.}
+proc peekKind*(d: var Reader): ValueKind {.raises: SerdeFailure.}
+proc skipValue*(d: var Reader) {.raises: SerdeFailure.}
+```
+
+Keep `writeField` and `nextField` even with [generated key dispatch](design.md#generated-key-dispatch-and-optional-accelerator).
+Repeated calls to `peekKind` must leave the same value ready to read or skip.
+Charge skipped values against the same [decode limits](limits.md) as ordinary reads.
+
+### Numbers
+
+```text
+proc readUInt*(d: var Reader): uint64 {.raises: SerdeFailure.}
+proc writeUInt*(s: var Writer; n: uint64) {.raises: SerdeFailure.}
+proc readFloat*[F: SomeFloat](d: var Reader; t: typedesc[F]): F {.raises: SerdeFailure.}
+proc writeFloat*[F: SomeFloat](s: var Writer; x: F) {.raises: SerdeFailure.}
+```
+
+Unsigned codecs fall back to checked nonnegative `int64` values. Float
+codecs pass the original width and raise `unsupportedValue` without these hooks.
+
+### Text and bytes
+
+```text
+proc applyChars*[R](d: var Reader;
+    consume: proc (text: openArray[char]): R {.raises: SerdeFailure.}): R {.raises: SerdeFailure.}
+proc writeChars*(s: var Writer; x: openArray[char]) {.raises: SerdeFailure.}
+proc readBytes*(d: var Reader): seq[byte] {.raises: SerdeFailure.}
+proc writeBytes*(s: var Writer; x: openArray[byte]) {.raises: SerdeFailure.}
+proc applyBytes*[R](d: var Reader;
+    consume: proc (bytes: openArray[byte]): R {.raises: SerdeFailure.}): R {.raises: SerdeFailure.}
+proc readTextSpan*(d: var Reader): TextSpan {.raises: SerdeFailure.}
+proc readByteSpan*(d: var Reader): ByteSpan {.raises: SerdeFailure.}
+```
+
+Call `consume` synchronously and return its result. The slice is valid only
+during that call. Without `applyChars` or `applyBytes`, Sersir holds an owned
+`string` or `seq[byte]` for the callback. Both sides must agree on native
+bytes or the [sequence fallback](codecs.md#which-types-have-a-codec).
+
+Import `sersir/borrow` for `TextSpan` and `ByteSpan`. Return offsets into
+the [original input](ownership.md#borrow-a-document). If decoding transforms
+the data or the adapter cannot lend it, reject the borrow with `unsupportedValue`.

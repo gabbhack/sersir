@@ -1,12 +1,37 @@
 # Write a codec
 
-A codec tells Sersir how to read or write one value. Start with an order
-ID that the application stores as an object and sends as a string.
+A codec tells Sersir how to read or write one value. Check the standard
+codecs before defining your own.
+
+## Which types have a codec?
+
+Import `sersir` or `sersir/core` for the standard codecs. Each child of a
+collection or option needs a codec for the direction you use.
+
+| Type | Wire representation or required action |
+| --- | --- |
+| `bool`, `string` | Boolean or text. |
+| Signed and unsigned integers, including `byte` | Range-checked integers. Unsigned values must fit in `int64` when the adapter lacks native unsigned support. |
+| `float32`, `float64`, `float` | The adapter receives the requested width. Missing float operations raise `unsupportedValue`. |
+| Enums, including enums with gaps | The declared string or the exact member name. |
+| `Opt[T]` | Presence followed by one value when present. |
+| `seq[T]` | A sequence of elements. |
+| `array[N, T]`, tuples (including named tuples) | A sequence of exactly the declared length in field order. Decoding requires [defaultable storage](design.md#collections-and-streaming). |
+| `array[N, byte]` | Always a sequence of exactly `N` unsigned integers. |
+| `seq[byte]` | Native bytes when the adapter supports them, otherwise a sequence of unsigned integers. |
+| `openArray[char]`, `openArray[byte]` | Write a text or byte slice. Use [callbacks](ownership.md#text-and-bytes) for temporary reads. |
+| `TextSpan`, `ByteSpan` | Import `sersir` or `sersir/borrow` to read [ranges of the original input](ownership.md#borrow-a-document) with a compatible adapter. |
+| `Table[K, V]` | Import `sersir/maps`. String keys prefer named records. Other keys require native maps. |
+| `object`, `ref object` | Import `sersir` and [mark the type](annotations.md#paired-and-directional-declarations) for generated codecs. |
+| `char` | No built-in scalar codec. Choose text or a byte and validate the conversion. |
+| `set[T]`, `HashSet[T]` | No built-in codec. Define an element order and a policy for duplicate input when converting to a sequence. |
+| `distinct` types | No automatic base-type codec. [Write overloads](adapters.md#4-add-a-codec-for-a-stop) or use a field codec. |
 
 ## 1. Start with the wire value
 
-Mark the wrapper as `transparent` to encode it as `"A17"`. Use `validate`
-to reject an empty order ID on both input and output.
+Store an order ID as an object. Mark the wrapper as `transparent` to
+encode it as `"A17"`. Use `validate` to reject an empty order ID on both
+input and output.
 
 ```nim
 import sersir, sersir_json

@@ -1,7 +1,8 @@
 #!/bin/bash
 # Shared entry point; use the checked-out core, not a package installed globally.
 set -euo pipefail
-export SERSIR=$(cd "$(dirname "$0")/.." && pwd)
+SERSIR=$(cd "$(dirname "$0")/.." && pwd)
+export SERSIR
 bench_check() (
   local pkg=$1 tmp
   tmp=$(mktemp -d)
@@ -82,7 +83,8 @@ case ${1:-} in
     for test in "${fixtures[@]}"; do
       echo "$test"
       for mode in check c 'c -d:release' n 'n -d:release'; do
-        "${NIMONY:-nimony}" --silentMake $mode -r --nimcache:"$tmp/cache" "${paths[@]}" "$test"
+        read -r -a flags <<< "$mode"
+        "${NIMONY:-nimony}" --silentMake "${flags[@]}" -r --nimcache:"$tmp/cache" "${paths[@]}" "$test"
       done
     done
     (cd "$SERSIR" && tools/examples.sh --json "$json" --msgpack "$msgpack")
@@ -138,7 +140,7 @@ case ${1:-} in
     for module in binary borrow codecs conformance core derive errors keys maps numbers plugin/markers protocol series; do
       grep -q 'class="doc"' "$tmp/html/sersir/$module.html" || { echo "Missing API docs: $module" >&2; exit 1; }
     done
-    (cd "$tmp/html" && shopt -s globstar && LC_ALL=C awk -f "$SERSIR/tools/doclinks.awk" **/*.html)
+    (cd "$tmp/html" && shopt -s globstar && LC_ALL=C awk -f "$SERSIR/tools/doclinks.awk" -- **/*.html)
     if [[ $1 == site ]]; then
       "${NIMONY:-nimony}" --silentMake c --nimcache:"$tmp/build" -o:"$tmp/assemble" "$SERSIR/tools/site.nim"
       "$tmp/assemble" "$tmp" "$SERSIR" "$2" "$3" "$4"
