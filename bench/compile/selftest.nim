@@ -66,7 +66,7 @@ proc settings() {.raises.} =
   const
     Old = """{"sersir":"old","sersir_json":"j","sersir_msgpack":"m"}"""
     New = """{"sersir":"new","sersir_json":"j2","sersir_msgpack":"m2"}"""
-    Base = """{"jobs":4,"date":"now","pins":"""
+    Base = """{"jobs":4,"date":"now","suite":"cold","cases":["both"],"reps":3,"backends":["c"],"pins":"""
   let pair = ",\"pair\":{\"before\":" & Old & ",\"after\":" & New & "},\"run_id\":\"id\",\"arm\":"
   let before = Base & Old & pair & "\"before\"}"
   let after = Base & New & pair & "\"after\"}"
@@ -85,6 +85,20 @@ proc settings() {.raises.} =
   for key in Repos:
     let bad = before.replace("\"" & key & "\"", "\"missing\"")
     rejects: verify(bad, bad)
+  let left = work() / "before"
+  let right = work() / "after"
+  for dir in [left, right]: mkdir(dir)
+  let header = "rep,backend,case,phase,ms,need\n"
+  writeFile(left / "raw.csv", header & "1,c,both,cold,10,1\n2,c,both,cold,90,0\n3,c,both,cold,20,2\n")
+  writeFile(right / "raw.csv", header & "3,c,both,cold,25,2\n2,c,both,cold,80,1\n1,c,both,cold,100,1\n")
+  writeFile(left / "meta.json", before)
+  writeFile(right / "meta.json", after)
+  let compareArgs = @[getAppFilename(), "compare", left, right]
+  require command(compareArgs).endsWith("+25.0%"), "Pair builds by repetition, not CSV order"
+  require command(compareArgs & @["--column", "need"]).endsWith("-"), "Undefined change for a zero baseline"
+  writeFile(left / "meta.json", Base & Old & "}")
+  writeFile(right / "meta.json", Base & Old.replace("old", "new") & "}")
+  require command(compareArgs).endsWith("+300.0%"), "Compare independent build medians"
   rejects: discard versions(parse(@["run", "project", "path", "--base-ref", "old"]))
   rejects: discard versions(parse(@["run", "project", "path", "--paired", "--base-json-ref", "j"]))
   rejects: discard parse(@["run", "project", "path", "--cases", "both", "both"])
@@ -122,19 +136,25 @@ proc samples() {.raises.} =
   for name in ["sersir", "sersir_postcard"]: mkdir(dir / name / "bench")
   for name in ["sersir/bench/measure.nim", "sersir/bench/counted.nim", "sersir_postcard/bench/records.nim"]:
     writeFile(dir / name, "a")
-  let initial = inputs(dir, @["postcard"])
+  let initial = prepareInputs(dir, @["postcard"], "a")
   require initial.len == 3 and "--mm:../sersir/bench/counted.nim" in flags("sersir_postcard"), "Unexpected timers"
   writeFile(dir / "sersir/bench/measure.nim", "b")
-  require quoted(initial) != quoted(inputs(dir, @["postcard"])), "Timer hash not checked"
-  var tree = parseJson("""{"cases":{"core":["read","write"]},"fixtures":[["sersir","core","codecs",[]]],"reps":2,"compare_allocations":true}""")
+  require quoted(initial) == quoted(prepareInputs(dir, @["postcard"], "a")), "Exported timer leaked into comparison"
+  require quoted(initial) != quoted(prepareInputs(dir, @["postcard"], "b")), "Timer hash not checked"
+  writeFile(dir / "sersir/bench/counted.nim", "b")
+  require quoted(initial) != quoted(prepareInputs(dir, @["postcard"], "a")), "Counter hash not checked"
+  writeFile(dir / "meta.json", """{"cases":{"core":["read","write"]},"fixtures":[["sersir","core","codecs",[]]],"reps":2,"compare_allocations":true}""")
+  var tree = readJson(dir / "meta.json")
   var rows = @[RuntimeCols.replace(' ', ',')]
   var sigs, strict = default(Signatures)
-  for rep in 1 .. 2:
-    for backend in ["c", "n"]:
-      for version in ["before", "after"]:
+  for version in ["before", "after"]:
+    let order = if version == "before": [2, 1] else: [1, 2]
+    let timings = if version == "before": ["10.75", "100"] else: ["21.50", "80"]
+    for rep in order:
+      for backend in ["c", "n"]:
         let prefix = [$rep, version, backend, "core"].join(",")
         let value = if version == "before": "7" else: "0"
-        let line = "read\t80 ns/op\t" & value & " allocations / 7 ops\tchecksum=42"
+        let line = "read\t" & timings[rep - 1] & " ns/op\t" & value & " allocations / 7 ops\tchecksum=42"
         if version == "before": discard strict.sample(line, prefix, false)
         else:
           rejects: discard strict.sample(line, prefix, false)
@@ -143,6 +163,7 @@ proc samples() {.raises.} =
   let path = dir / "raw.csv"
   writeFile(path, rows.join("\n"))
   compareRuntime(dir, tree.root, true)
+  require "+40.0%" in command([getAppFilename(), "compare", dir]), "Median of paired runtime changes"
   var missingCases = parseJson("""{"fixtures":[["sersir","core","codecs",[]]],"reps":2,"compare_allocations":true}""")
   rejects: compareRuntime(dir, missingCases.root, true)
   for drop in [",c,core,\"read\"", ",core,\"read\""]:
@@ -153,9 +174,13 @@ proc samples() {.raises.} =
     rejects: compareRuntime(dir, tree.root, true)
   writeFile(path, rows.join("\n").replace("\"read\"", "\"other\""))
   rejects: compareRuntime(dir, tree.root, true)
-  for bad in ["0,7,43", "0,6,42", "1,7,42"]:
-    writeFile(path, rows.join("\n").replace("2,after,n,core,\"read\",80,0,7,42", "2,after,n,core,\"read\",80," & bad))
+  for bad in ["80,0,7,43", "80,0,6,42", "80,1,7,42", "-1,0,7,42", "NaN,0,7,42", "1e1000,0,7,42"]:
+    writeFile(path, rows.join("\n").replace("2,after,n,core,\"read\",80,0,7,42", "2,after,n,core,\"read\"," & bad))
     rejects: compareRuntime(dir, tree.root, true)
+  writeFile(path, rows.join("\n").replace(",0,7,42", ",0.5,7,42"))
+  rejects: compareRuntime(dir, tree.root, true)
+  writeFile(path, rows.join("\n").replace("2,after,n,core", "1,after,n,core"))
+  rejects: compareRuntime(dir, tree.root, true)
   writeFile(path, rows[0 .. ^2].join("\n"))
   rejects: compareRuntime(dir, tree.root, true)
 

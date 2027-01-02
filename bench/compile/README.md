@@ -1,8 +1,11 @@
 # Compile and runtime benchmarks
 
 Run `tools/ci.sh bench` from the core root to time the
-[core codecs](../codecs.nim) on C and native. The fixtures check results
-and count allocations. Use an idle Linux x86-64 machine with the
+[core codecs](../codecs.nim) on C and native. Both `bench/run.sh` and
+`study.sh runtime` time **instrumented release builds** with allocation
+counting enabled (`--mm:./bench/counted.nim`). The counters can affect
+timings. Use `study.sh memory` for stock release timings and separate
+allocation counts. Use an idle Linux x86-64 machine with the
 [pinned Nimony compiler](../../docs/compiler.md).
 
 ## Check a build
@@ -44,7 +47,15 @@ Use `--core-ref`, `--json-ref` and `--msgpack-ref` to replay specific commits.
 
 The build comparison alternates independent builds. The runtime command
 compiles once per revision, backend and fixture, then alternates executions.
-Compare medians and median absolute deviations. Keep input checksums,
+The driver copies its current `bench/measure.nim` into both temporary
+exports, including the selected adapter benchmarks. It records the timer's
+hash in `meta.json` and rejects differences in fixture or counter sources.
+
+The report shows each revision's median and median absolute deviation (MAD).
+For runtime and paired builds, `change` is the median of
+`after[rep] / before[rep] - 1` across matching repetitions, expressed as a
+percentage. Independent builds use the ratio of the two medians. A zero
+denominator makes the change undefined (`-`). Keep input checksums,
 operation counts and allocation counts equal. Use `--compare-allocations`
 when measuring a change in allocations.
 

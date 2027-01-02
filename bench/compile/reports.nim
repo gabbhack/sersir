@@ -33,12 +33,20 @@ proc deviation(xs: Series; center: float): float {.raises.} =
   for x in xs: diffs.add abs(x - center)
   result = median(diffs)
 
-proc display(name: string; lhs, rhs: Series) {.raises.} =
+proc change(before, after: Series): string {.raises.} =
+  require before.len == after.len, "Unpaired samples"
+  var ratios: Series = @[]
+  for i, baseline in before:
+    if baseline == 0.0: return "-"
+    ratios.add after[i] / baseline - 1.0
+  let percent = median(ratios) * 100.0
+  if not (percent < Inf): return "-"
+  result = (if percent >= 0.0: "+" else: "") & formatFloat(percent, ffDecimal, 1) & "%"
+
+proc display(name: string; lhs, rhs: Series; paired: bool) {.raises.} =
   let a = median(lhs)
   let b = median(rhs)
-  var pct = "-"
-  if a != 0:
-    pct = (if b >= a: "+" else: "") & formatFloat((b / a - 1.0) * 100.0, ffDecimal, 1) & "%"
+  let pct = if paired: change(lhs, rhs) else: change(@[a], @[b])
   echo name.alignLeft(36), " ", formatFloat(a, ffDecimal, 1).align(9), " ", formatFloat(deviation(lhs, a), ffDecimal,
       1).align(7),
     " ", formatFloat(b, ffDecimal, 1).align(9), " ", formatFloat(deviation(rhs, b), ffDecimal, 1).align(7), " ",
@@ -89,10 +97,10 @@ proc compileRows(path: string; meta: JsonNode): Groups {.raises.} =
   for key, rows in result: require rows.len == reps, "Incomplete sample: " & key
 
 proc series(rows: seq[Fields]; col: string): Series {.raises.} =
-  result = @[]
+  result = newSeq[float](rows.len)
   for row in rows:
     require row.hasKey(col), "Unknown metric: " & col
-    result.add number(row[col])
+    result[integer(row["rep"]) - 1] = number(row[col])
 
 proc summary*(cfg: Options) {.raises.} =
   let cols = cfg.list("cols", "n ms mad pluginbuild nimsem hexer arkham cc link new_out".splitWhitespace())
@@ -125,7 +133,8 @@ proc validateOutput*(sigs: var Signatures; row: Fields; allowChanges: bool): str
   let key = if allowChanges: result & "/" & row["version"] else: result
   let signature = row["ops"] & ":" & row["checksum"]
   require row["case"].len > 0 and counter(row["ops"]) > 0, "Invalid runtime row: " & result
-  for name in ["ns", "allocs", "checksum"]: discard counter(row[name])
+  discard number(row["ns"])
+  for name in ["allocs", "checksum"]: discard counter(row[name])
   require sigs.checks.getOrDefault(result, signature) == signature, "Changed output: " & result
   require sigs.allocations.getOrDefault(key, row["allocs"]) == row["allocs"], "Allocation count changed: " & result
   sigs.checks[result] = signature
@@ -175,7 +184,7 @@ proc compareRuntime*(path: string; meta: JsonNode; validateOnly = false) {.raise
     for rep in 1 .. reps:
       old.add times["before" & $rep]
       current.add times["after" & $rep]
-    display(key, old, current)
+    display(key, old, current, paired = true)
     if changes:
       let a = sigs.allocations[key & "/before"]
       let b = sigs.allocations[key & "/after"]
@@ -194,4 +203,4 @@ proc compare*(cfg: Options) {.raises.} =
     let current = compileRows(cfg.paths[1], b.root)
     for key, rows in old:
       if cfg.flag("phase") and key.split('/')[2] notin cfg.list("phase"): continue
-      display(key, series(rows, col), series(current[key], col))
+      display(key, series(rows, col), series(current[key], col), paired = a.root.has("pair"))
