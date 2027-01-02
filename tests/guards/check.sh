@@ -20,6 +20,18 @@ reject() {
   fi
   echo "$backend: rejected $* ($pattern)"
 }
+# Deliberately break the checked scalar scanner in disposable copies.
+scan="$json/src/sersir_json/scan.nim"
+sed 's/let c = text\[i\]/let c = text[i + 1]/' "$scan" >"$tmp/badindex.nim"
+if cmp -s "$scan" "$tmp/badindex.nim"; then
+  echo "Failed to mutate the scanner index in $scan" >&2
+  exit 1
+fi
+sed 's/result = text\.len$/result = text.len + 1/' "$scan" >"$tmp/badreturn.nim"
+if cmp -s "$scan" "$tmp/badreturn.nim"; then
+  echo "Failed to mutate the scanner return value in $scan" >&2
+  exit 1
+fi
 for backend in c n; do
   build -r borrow.nim
   reject 'escapes the proc' -d:leak borrow.nim
@@ -55,10 +67,6 @@ NIM
     reject "'=dup' is not available" "$file"
     reject "'=dup' is not available" -d:assign "$file"
   done
-  # Deliberately break the checked scalar scanner in a disposable copy.
-  scan="$json/src/sersir_json/scan.nim"
-  sed 's/let c = text\[i\]/let c = text[i + 1]/' "$scan" >"$tmp/badindex.nim"
-  sed 's/result = text.len$/result = text.len + 1/' "$scan" >"$tmp/badreturn.nim"
   reject 'cannot prove contract' "$tmp/badindex.nim"
   reject 'postcondition violated' "$tmp/badreturn.nim"
   for mode in debug release; do
