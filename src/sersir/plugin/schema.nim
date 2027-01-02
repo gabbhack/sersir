@@ -309,7 +309,7 @@ proc options*(pragmas: NifCursor; name, origin: string; onType: bool; owner = ""
   var deny = false
   var report = default(NifCursor)
   let label = if onType: name else: owner & "." & name
-  result = Options(origin: origin, label: label)
+  result = Options(origin: origin, label: label, ownerNode: pragmas)
   template invalid(where: NifCursor; message: string) = bad(where, message & " on " & label)
   var used: seq[string] = @[]
   var nodes: seq[NifCursor] = @[]
@@ -563,6 +563,7 @@ proc specialize(dest: var NifBuilder; n, parameters, arguments: NifCursor) =
 
 proc specialize*(opts: var Options; generic, instance: NifCursor) =
   if not generic.hasMore: return
+  opts.ownerNode = generic.asTypeDecl.name
   let parameters = generic.asTypeDecl.typevars
   template substitute(expr: var NifCursor) =
     if expr.hasMore:
@@ -633,7 +634,6 @@ proc parts(ctx: Context; hierarchy: seq[TypeDecl]; flattening = false;
       let head = findTypeDecl(ctx.declarations, decl.genericHead.symId)
       if head.hasMore:
         opts.generic = head
-        opts.ownerNode = head.asTypeDecl.name
         var instance = decl.genericHead
         skip instance
         opts.instance = instance
@@ -1000,11 +1000,13 @@ proc addRange(arm: var Arm; span, tag, declarations: NifCursor; label: string) {
   bad(span, "case range requires bool literals or enum members on " & label & "; list the labels explicitly")
 
 proc remaining(tag, declarations: NifCursor; arms: seq[Arm]): seq[NifCursor] {.raises: SchemaError.} =
+  let names = selectorValues(tag, declarations)
+  if names.len == 0: return @[]
   var used: seq[string] = @[]
   for arm in arms:
     for label in arm.labels: used.add spelling(label)
   result = @[]
-  for name in selectorValues(tag, declarations):
+  for name in names:
     if spelling(name) notin used: result.add name
 
 proc isUntaggedSelector(typ, declarations: NifCursor): bool =

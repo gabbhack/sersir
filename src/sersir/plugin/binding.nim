@@ -3,15 +3,19 @@
 ## here. Only sem chooses overloads and types; never look up a free name in
 ## the client or pass an unrecognized subtree through unchanged.
 import plugins, schema, markers, anchors
-import std/strutils
+import std/[cmdline, os, strutils]
 from std/opt import Opt
+from "../gear2/modnames" import uhashBase36
+from nifcore import pool
+from nifcoreparse import peekRootInfo
+from nifreader import nil
 
 type
   OwnerOp = tuple[owner, file, op: string; info: LineInfo; query: QueryId]
   Bindings* = object
     client*: string
     anchor: string
-    imports: seq[string]
+    imports: seq[Scope]
     symImports: seq[string]
     opImports: seq[OwnerOp]
     prelude, addresses, checks: seq[NifCursor]
@@ -36,25 +40,47 @@ proc systemModule(): string =
 
 func alias(owner: string): string = "ssModule" & owner
 
-func filename(n: NifCursor): string =
-  let path = n.info.filePath
-  path[path.rfind('/') + 1 .. ^1]
+func filename(info: LineInfo): string =
+  let path = info.filePath
+  path[max(path.rfind('/'), path.rfind('\\')) + 1 .. ^1]
 
-proc localModule(c: var Bindings; n: NifCursor; owner, file: string): string =
+proc moduleSource(owner: string; declaration: NifCursor): LineInfo =
+  # An include keeps the fragment's path. Nimony's parsedPath gives us
+  # the enclosing module root even while sem is still checking it.
+  let cwd = try: getCurrentDir() except ErrorCode: return declaration.info
+  let base = parentDir(paramStr(1)) / (owner & "." & uhashBase36(cwd))
+  for suffix in [".p.nif", ".pc.nif"]:
+    let path = base & suffix
+    if fileExists(path):
+      dependsOn(path)
+      var reader = nifreader.open(path)
+      defer: nifreader.close(reader)
+      let root = peekRootInfo(reader, declaration.pool)
+      if root.filePath != "" and root.filePath != declaration.info.filePath: return root
+      break
+  result = declaration.info
+
+proc localModule(c: var Bindings; n: NifCursor; owner: string; path = ""): Scope =
+  for existing in c.imports:
+    if existing.owner == owner: return existing
+  let source = if path != "": n.info else: moduleSource(owner, n)
+  let file = if path != "": path else: source.filename
+  result = Scope(owner: owner, file: file, info: source)
   # The implicit self-module can see its own private declarations. Never
   # import self, and never identify a foreign module by its basename.
-  if owner == c.client: return file[0 .. ^5]
-  result = alias(owner)
-  if owner notin c.imports:
-    c.imports.add owner
+  if owner == c.client:
+    result.module = if file.endsWith(".nim"): file[0 .. ^5] else: file
+  else:
+    result.module = alias(owner)
     var node = createTree()
-    node.withTree FromimportS, n.info:
-      node.withTree InfixX, n.info:
+    node.withTree FromimportS, source:
+      node.withTree InfixX, source:
         node.addIdent "as"
         node.addStrLit file
-        node.addIdent result
-      node.withTree NilX, n.info: discard
+        node.addIdent result.module
+      node.withTree NilX, source: discard
     c.prelude.add snapshot(node)
+  c.imports.add result
 
 proc importOwnerSymbol(c: var Bindings; info: LineInfo; owner, file, name: string; symNode: NifCursor) =
   # `from "owner.nim" as ssModule import nil` does not populate symbols that
@@ -74,11 +100,11 @@ proc importOwnerSymbol(c: var Bindings; info: LineInfo; owner, file, name: strin
     node.addSubtree symNode
   c.prelude.add snapshot(node)
 
-proc scope(c: var Bindings; n: NifCursor; opts: Options; role: string): Scope =
-  # The import is relative to the pragma's file, not to the client or plugin.
-  let file = n.filename
-  Scope(module: c.localModule(n, opts.source, file), owner: opts.source, file: file, label: opts.label, role: role,
-      info: n.info)
+proc scope(c: var Bindings; opts: Options; role: string): Scope =
+  # A substituted argument can carry the client's location.
+  result = c.localModule(opts.ownerNode, opts.source)
+  result.label = opts.label
+  result.role = role
 
 proc isName(n: NifCursor): bool = n.kind == Ident or n.exprKind == QuotedX
 
@@ -248,7 +274,7 @@ proc qualifier(n: NifCursor; s: Scope; callable: bool): string =
     if name == "system": return systemModule()
     if name == "opt": return optModule()
     # The model's short name is allowed on named hooks and qualified owner refs.
-    if callable and name & ".nim" == n.filename: return s.owner
+    if callable and name & ".nim" == s.file: return s.owner
   result = ""
 
 proc unsupported(n: NifCursor; s: Scope): NifCursor =
@@ -532,7 +558,7 @@ proc reexportedType(a: var Answers; refNode: NifCursor; module, label: string): 
   var matches: seq[NifCursor] = @[]
   for sym in found.syms:
     let decl = findTypeDecl(a.declarations, sym.symId)
-    if decl.hasMore and decl.asTypeDecl.name.filename == module & ".nim":
+    if decl.hasMore and decl.asTypeDecl.name.info.filename == module & ".nim":
       matches.add sym
   if matches.len == 1: return matches[0]
   var err = errorTree("sersir: cannot resolve " & module & "." & renderNode(refNode.firstChild) &
@@ -795,7 +821,7 @@ proc resolveExpr*(input, defs: NifCursor): NifBuilder =
 
 proc hook*(c: var Bindings; node: NifCursor; opts: Options; role: string): NifCursor =
   let n = node.ungroup
-  let s = c.scope(n, opts, role)
+  let s = c.scope(opts, role)
   let head = if n.exprKind == AtX: n.firstChild.ungroup else: n
   if head.isName: result = c.reference(s, head, s.owner, callable = true)
   elif qualifier(head, s, true) == s.owner:
@@ -823,24 +849,23 @@ proc typeRef*(c: var Bindings; node: NifCursor; opts: Options; role: string): Ni
   if n.kind == Symbol:
     c.checks.verify(c.anchor, n, "typeRef", role & " on " & opts.label)
     return n
-  let s = c.scope(n, opts, role)
+  let s = c.scope(opts, role)
   if n.isLiteral: return unsupported(n, s)
   discard c.localModule(n, optModule(), "std/opt")
   result = c.typeArg(n, s)
   c.checks.verify(c.anchor, result, "typeRef", role & " on " & opts.label)
 
-proc ownerImport*(c: var Bindings; node: NifCursor; opts: Options; opName: string) =
+proc ownerImport*(c: var Bindings; _: NifCursor; opts: Options; opName: string) =
   if opts.source == c.client: return
   for existing in c.opImports:
     if existing.owner == opts.source and existing.op == opName: return
-  let file = node.filename
-  let modAlias = c.localModule(node, opts.source, file)
+  let s = c.scope(opts, opName)
   var ident = createTree()
   ident.addIdent opName
   let opNode = snapshot(ident)
-  c.importOwnerSymbol(node.info, opts.source, file, opName, opNode)
-  let q = c.request(modAlias, opNode)
-  c.opImports.add (owner: opts.source, file: file, op: opName, info: node.info, query: q)
+  c.importOwnerSymbol(s.info, s.owner, s.file, opName, opNode)
+  let q = c.request(s.module, opNode)
+  c.opImports.add (owner: s.owner, file: s.file, op: opName, info: s.info, query: q)
 
 proc withOp*(c: var Bindings; node: NifCursor; opts: Options; opName: string): NifCursor =
   if opts.source == c.client:
@@ -864,7 +889,7 @@ proc withOp*(c: var Bindings; node: NifCursor; opts: Options; opName: string): N
 proc defaultExpr*(c: var Bindings; n: NifCursor; opts: Options): NifCursor =
   ## Allowed defaultValue forms include literals, named constants, or simple
   ## enum members of a compatible type. Everything else must use `defaultWith`.
-  let s = c.scope(n, opts, "defaultValue")
+  let s = c.scope(opts, "defaultValue")
   if n.isLiteral:
     if n.kind == TagLit and n.tagText == "prefix":
       var op = n.firstChild
@@ -924,7 +949,7 @@ proc defaultExpr*(c: var Bindings; n: NifCursor; opts: Options): NifCursor =
   result = unsupported(n, s)
 
 proc implicitDefault*(c: var Bindings; f: Field): NifCursor =
-  let s = c.scope(f.decl.name, f.opts, "default(T)")
+  let s = c.scope(f.opts, "default(T)")
   var ident = createTree()
   ident.addIdent "default"
   var call = createTree()
