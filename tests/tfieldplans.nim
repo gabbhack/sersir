@@ -1,6 +1,7 @@
 ## Validate the optional capabilities independently of a wire format.
 import checkcalls, std/assertions
 import sersir, sersir/keys, named
+from models import User
 
 var
   planned {.threadvar.}: int
@@ -14,8 +15,9 @@ proc nextMatchedField*(d: var Named; index: RecordPosition; names: openArray[str
   for i, name in names:
     let match = matchKey(name, names, plan)
     assert match.found and int(match.id) == i
-  if names.len == 16:
-    assert plan.len > 1
+  if names.len == 16 or names.len == 5:
+    # Without even seeds Wide grows to 32 slots and User falls back.
+    assert plan.len == 17, "expected 16 slots for " & $names.len & " fields"
     inc perfect
   elif names.len == 9:
     assert plan.len == 1
@@ -108,6 +110,8 @@ var many = script(@["f15", "f25", "f01"], @[15, 25, 1])
 assert must(decode(many, Wide)).f15 == 15 and many.skipped == 1 and perfect == 4
 var collision = script(@["fh00", "fx00", "fa00"], @[1, 2, 3])
 assert must(decode(collision, Colliding)).fa00 == 3 and collision.skipped == 1 and fallback == 4
+var emptyUser = script(@[], @[])
+assert rejected(decode(emptyUser, User)).kind == missingField and perfect == 5
 
 type HintKeys {.deserialize.} = object
   first {.renamed("").}: int

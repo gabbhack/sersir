@@ -32,9 +32,10 @@ when defined(nimonyPlugin):
     while size <= names.len * 4:
       table.setLen(size + 1)
       if table.len == 0: return
-      # Try length alone, then only odd multipliers modulo a power of two.
+      # Try length alone, then odd multipliers, then even ones before growing.
+      let limit = min(size, 64)
       var seed = 0
-      while seed < min(size, 64):
+      while seed < limit:
         for i in 1 ..< table.len: table[i] = -1
         table[0] = seed
         var perfect = true
@@ -46,5 +47,6 @@ when defined(nimonyPlugin):
           table[slot] = i
         if perfect: return table
         if seed == 0: seed = 1
+        elif seed == limit - 1: seed = 2
         else: seed += 2
       size *= 2
