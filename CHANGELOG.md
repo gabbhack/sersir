@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.0.0-rc.2
+
+This candidate keeps Protocol 4 and Nimony 0.6.5.
+
+- Use [`UntrustedDecodeLimits`](docs/limits.md#bound-a-decode) to bound
+  all six decoding budgets. The default limits are unchanged.
+- Resolve hooks and defaults for generic models in the module that
+  declares them. Report unsupported integer selectors with an `else` branch.
+- Improve field lookup for keys that share prefixes or suffixes and
+  preserve the original exception when adding an error path.
+- Test adapter budgets with `checkLimits` and more integer boundaries
+  with `checkNumbers` in [the conformance suite](src/sersir/conformance.nim).
+- Avoid redundant compiler plugin builds and compare matching repetitions
+  in [runtime benchmarks](bench/compile/README.md#compare-revisions).
+
 ## 1.0.0-rc.1
 
 First release candidate for Nimony 0.6.5.

@@ -1,6 +1,6 @@
 # Sersir
 
-> Typed serialization for Nimony 0.6.5 (e5cbbd77). The 1.0 release candidate uses Sersir Protocol 4 on Linux x86-64, C and native.
+> Typed serialization for Nimony 0.6.5 (e5cbbd77). Sersir 1.0.0-rc.2 uses Sersir Protocol 4 on Linux x86-64, C and native.
 
 Install an adapter with Pnak. Put `requires "https://github.com/gabbhack/sersir_json"` in the project manifest and run `pnak fetch`. The [cover example](https://gabbhack.github.io/sersir/index.md) also uses `sersir_msgpack`. Keep the adapters on the same core revision. Compile with `nimony c -r file.nim` or `nimony n -r file.nim`.
 
@@ -8,7 +8,7 @@ Install an adapter with Pnak. Put `requires "https://github.com/gabbhack/sersir_
 - Named readers skip unknown keys and reject repeated fields. A bare `Opt[T]` requires a key. Use `omitNone` for optional keys on named formats or supply a default.
 - In a nested codec, delegate exactly one value to `serialize` or `deserialize`. Reserve `encode`, `decode` and finish calls for message boundaries.
 - For a new format, import `sersir/protocol`. Implement the reader and writer beside their types. Let the codecs handle each child. Use `finishRead` to reject trailing input and `finishWrite` to return the encoded result.
-- Propagate `{.raises: SerdeFailure.}` or catch it and inspect `diagnostic(failure)`. Preserve the kind and path. Set finite `DecodeLimits` on external input. Prefer owned results.
+- Propagate `{.raises: SerdeFailure.}` or catch it and inspect `diagnostic(failure)`. Preserve the kind and path. Start with `UntrustedDecodeLimits` for external input. Prefer owned results.
 
 ## Start here
 
