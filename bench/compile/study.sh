@@ -2,7 +2,7 @@
 # Build outside the checkout; keep study setup and timed compiles isolated.
 set -eu
 export LC_ALL=C
-STUDY_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+STUDY_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 STUDY_TMP=$(mktemp -d "${TMPDIR:-/tmp}/sersir-study.XXXXXXXX")
 STUDY_TMP=$(cd "$STUDY_TMP" && pwd)
 export STUDY_DIR STUDY_TMP

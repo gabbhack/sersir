@@ -24,7 +24,8 @@ jobs:
         with:
           path: sersir
           persist-credentials: false
-      - run: shellcheck tools/*.sh tests/*.sh
+      - run: git ls-files -z -- '*.sh' | xargs -0 shellcheck --
+        shell: bash
         working-directory: sersir
       - uses: ./sersir/.github/actions/nimony
         with:
