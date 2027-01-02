@@ -136,10 +136,13 @@ proc samples() {.raises.} =
   for name in ["sersir", "sersir_postcard"]: mkdir(dir / name / "bench")
   for name in ["sersir/bench/measure.nim", "sersir/bench/counted.nim", "sersir_postcard/bench/records.nim"]:
     writeFile(dir / name, "a")
-  let initial = inputs(dir, @["postcard"])
+  let initial = prepareInputs(dir, @["postcard"], "a")
   require initial.len == 3 and "--mm:../sersir/bench/counted.nim" in flags("sersir_postcard"), "Unexpected timers"
   writeFile(dir / "sersir/bench/measure.nim", "b")
-  require quoted(initial) != quoted(inputs(dir, @["postcard"])), "Timer hash not checked"
+  require quoted(initial) == quoted(prepareInputs(dir, @["postcard"], "a")), "Exported timer leaked into comparison"
+  require quoted(initial) != quoted(prepareInputs(dir, @["postcard"], "b")), "Timer hash not checked"
+  writeFile(dir / "sersir/bench/counted.nim", "b")
+  require quoted(initial) != quoted(prepareInputs(dir, @["postcard"], "a")), "Counter hash not checked"
   writeFile(dir / "meta.json", """{"cases":{"core":["read","write"]},"fixtures":[["sersir","core","codecs",[]]],"reps":2,"compare_allocations":true}""")
   var tree = readJson(dir / "meta.json")
   var rows = @[RuntimeCols.replace(' ', ',')]

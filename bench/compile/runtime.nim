@@ -32,12 +32,15 @@ func flags*(repo: string): Strings =
     result.add "--path:../sersir/bench"
   else: result.add "--mm:./bench/counted.nim"
 
-proc inputs*(root: string; names: Strings): Fields {.raises.} =
+proc prepareInputs*(root: string; names: Strings; timer: string): Fields {.raises.} =
+  ## Install the study driver's timer and hash the files each fixture will compile.
   result = default(Fields)
   for name in names:
     let f = fixture(name)
-    let timer = if f.repo == "sersir_postcard": "sersir" else: f.repo
-    for path in [f.repo / "bench" / (f.source & ".nim"), timer / "bench/measure.nim", timer / "bench/counted.nim"]:
+    let owner = if f.repo == "sersir_postcard": "sersir" else: f.repo
+    let measure = owner / "bench/measure.nim"
+    if not result.hasKey(measure): writeFile(root / measure, timer)
+    for path in [f.repo / "bench" / (f.source & ".nim"), measure, owner / "bench/counted.nim"]:
       if not result.hasKey(path): result[path] = digest(root / path)
 
 proc readers*(): string {.raises.} =
@@ -120,6 +123,7 @@ proc runtime*(cfg: Options) {.raises.} =
   meta["cpu_model"] = meta["cpu"]
   meta["cpu"] = cfg.opt("cpu", "null")
   meta["compare_allocations"] = $allow
+  let timer = readFile(here().parentDir / "measure.nim")
   for arm, pins in versions:
     let root = work() / arm
     cfg.exportSources(root, pins, true)
@@ -127,7 +131,7 @@ proc runtime*(cfg: Options) {.raises.} =
     if "json" in names: writeFile(bench / "readers.nim", readers())
     for name in ["traversal", "sequences", "streamwrite"]:
       if name in names: writeFile(bench / (name & ".nim"), readFile(here() / (name & ".nim")))
-    let hashes = quoted(inputs(root, names))
+    let hashes = quoted(prepareInputs(root, names, timer))
     require hashes == meta.getOrDefault("inputs", hashes), "Different benchmark inputs or counters across revisions"
     meta["inputs"] = hashes
     var paths: Strings = @[]

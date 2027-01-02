@@ -47,7 +47,9 @@ Use `--core-ref`, `--json-ref` and `--msgpack-ref` to replay specific commits.
 
 The build comparison alternates independent builds. The runtime command
 compiles once per revision, backend and fixture, then alternates executions.
-The benchmark sources, timer and counters must match across revisions.
+The driver copies its current `bench/measure.nim` into both temporary
+exports, including the selected adapter benchmarks. It records the timer's
+hash in `meta.json` and rejects differences in fixture or counter sources.
 
 The report shows each revision's median and median absolute deviation (MAD).
 For runtime and paired builds, `change` is the median of
