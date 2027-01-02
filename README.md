@@ -85,4 +85,4 @@ Save [the program](examples/issue_cache.nim) as `example.nim` and run `nimony c 
 - [Explore the architecture](docs/architecture.md) · [Write a codec](docs/codecs.md) · [Build a format reader and writer](docs/adapters.md)
 - [Handle errors](docs/limits.md) · [Reuse a buffer](docs/ownership.md)
 
-[1.0.0-rc.2](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)
+[1.0.0-rc.3](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)

@@ -1,6 +1,6 @@
 # Sersir
 
-> Typed serialization for Nimony 0.6.5 (e5cbbd77). Sersir 1.0.0-rc.2 uses Sersir Protocol 4 on Linux x86-64, C and native.
+> Typed serialization for Nimony 0.6.5 (e5cbbd77). Sersir 1.0.0-rc.3 uses Sersir Protocol 4 on Linux x86-64, C and native.
 
 Install an adapter with Pnak. Put `requires "https://github.com/gabbhack/sersir_json"` in the project manifest and run `pnak fetch`. The [cover example](https://gabbhack.github.io/sersir/index.md) also uses `sersir_msgpack`. Keep the adapters on the same core revision. Compile with `nimony c -r file.nim` or `nimony n -r file.nim`.
 
