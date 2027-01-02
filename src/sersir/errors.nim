@@ -76,4 +76,4 @@ template atPath*(name: string; body: void) =
     body
   except SerdeFailure as e:
     prepend(e, name)
-    raise e
+    raise

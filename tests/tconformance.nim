@@ -20,6 +20,25 @@ let rawBytes = @[3'u8, 0, 128, 255]
 checkBytesWriter(pack, rawBytes)
 checkBytesReader(unpack, rawBytes)
 
+proc unpackLimited(input: openArray[byte]; t: typedesc[string]; limits: DecodeLimits): string {.raises: SerdeFailure.} =
+  limits.checkLimits()
+  if input.len > limits.maxInputBytes: reject(outOfRange, "input too long")
+  result = unpack(input, string)
+  if result.len > limits.maxStringBytes: reject(outOfRange, "string too long")
+
+proc unpackLimited(input: openArray[byte]; t: typedesc[seq[seq[int]]];
+    limits: DecodeLimits): seq[seq[int]] {.raises: SerdeFailure.} =
+  limits.checkLimits()
+  result = unpack(input, seq[seq[int]])
+  var total = result.len
+  for row in result:
+    if limits.maxDepth < 2: reject(outOfRange, "nested sequence")
+    if row.len > limits.maxItems: reject(outOfRange, "too many elements")
+    total += row.len
+  if total > limits.maxTotalItems: reject(outOfRange, "too many elements in total")
+
+checkLimits(unpackLimited, [1'u8, 2, 1, 2], [2'u8, 0xc3, 0xa9])
+
 include named
 from sersir/keys import matchField, matchKey
 
